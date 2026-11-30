@@ -1782,3 +1782,32 @@ async def test_switch_caller_resets_displaced_panel_to_idle_without_ended(
     assert [
         p["state"] for p in _call_state_payloads(c._hass) if p["access_control_id"] == "A"
     ] == [CALL_STATE_RINGING, CALL_STATE_IDLE, CALL_STATE_RINGING]
+
+
+@pytest.mark.parametrize("end_first", ["fcm_ended", "sip_cancel"])
+def test_ended_panel_resets_to_idle_when_another_panel_rings(controller, end_first):
+    """Звонок второй панели не оставляет первую в `ended`.
+
+    После конца вызова фазу в `idle` возвращает таймер через несколько
+    секунд. Если в эти секунды звонит другая панель, её `ringing` таймер
+    отменяет, а сброс вытесненной панели (A-121) срабатывал только для
+    звонящей, не для уже завершённой. Сенсор первой панели оставался в
+    `ended` до её следующего звонка.
+    """
+    controller.handle_signal(_ring(place="P1", ac="A", call_id="c1"))
+    if end_first == "fcm_ended":
+        controller.handle_signal(_ended(place="P1", ac="A", call_id="c1"))
+    else:
+        controller._on_ring_cancelled()
+    controller.handle_signal(_ring(place="P1", ac="B", call_id="c2"))
+
+    payloads = _call_state_payloads(controller._hass)
+    assert [(p["access_control_id"], p["state"]) for p in payloads] == [
+        ("A", CALL_STATE_RINGING),
+        ("A", CALL_STATE_ENDED),
+        ("A", CALL_STATE_IDLE),
+        ("B", CALL_STATE_RINGING),
+    ]
+    assert payloads[2]["place_id"] == "P1"
+    assert payloads[2]["call_id"] is None
+    assert payloads[2]["started_at"] is None

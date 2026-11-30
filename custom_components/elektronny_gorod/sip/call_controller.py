@@ -211,20 +211,19 @@ class DoorbellCallController:
         task = self._start_or_switch_ring_task(active)
         if task is None:
             return
-        prev_active = self._active
+        displaced = self._displaced_panel()
         self._active = active
-        if (
-            prev_active is not None
-            and (prev_active.place_id, prev_active.access_control_id)
-            != (active.place_id, active.access_control_id)
+        if displaced is not None and displaced != (
+            active.place_id, active.access_control_id
         ):
-            # Вытесняемый домофон сходит с `ringing` в `idle` (не `ended`, чтобы
-            # общая карточка переключилась на новый вызов без экрана «Завершён», A-121).
+            # Вытесняемый домофон сходит в `idle` (не `ended`, чтобы общая
+            # карточка переключилась на новый вызов без экрана «Завершён», A-121).
+            place_id, access_control_id = displaced
             self._hass.bus.async_fire(
                 EVENT_CALL_STATE,
                 {
-                    "place_id": prev_active.place_id,
-                    "access_control_id": prev_active.access_control_id,
+                    "place_id": place_id,
+                    "access_control_id": access_control_id,
                     "state": CALL_STATE_IDLE,
                     "call_id": None,
                     "started_at": None,
@@ -233,6 +232,20 @@ class DoorbellCallController:
         self._emit_call_state(CALL_STATE_RINGING)
         self._schedule_ring_timeout()  # страховка залипшего ringing (нет `ended`)
         self._hass.async_create_task(task)
+
+    @callback
+    def _displaced_panel(self) -> tuple[str | None, str | None] | None:
+        """Панель, чью фазу вытесняет новый `ring`: (place_id, access_control_id).
+
+        Это звонящая панель (A-121) либо панель, чей вызов уже кончился, но
+        ещё не вернулся в `idle`: `ringing` нового звонка отменит таймер
+        этого возврата (`_emit_call_state`), и без сброса здесь её сенсор
+        остался бы в `ended`/`error`."""
+        if self._active is not None:
+            return self._active.place_id, self._active.access_control_id
+        if self._call_state in (CALL_STATE_ENDED, CALL_STATE_ERROR):
+            return self._last_place_id, self._last_ac
+        return None
 
     def _start_or_switch_ring_task(self, active: ActiveCall) -> Any:
         """Validate ring ownership against any live SIP manager and return hold coroutine."""
