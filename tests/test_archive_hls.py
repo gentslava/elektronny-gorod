@@ -1496,11 +1496,24 @@ async def test_async_ensure_archive_pyav_paths(hass) -> None:
             return await real_get_reqs(target_hass, domain)
 
         av_ready = False
+        # Что увидела каждая проба импорта. Проба идёт в потоке executor-а, а
+        # `av_ready` переключает цикл событий: без ожидания пробы потребитель,
+        # чей поток стартовал позже переключения, находит PyAV сам и не
+        # присоединяется к bootstrap — тогда проверки ниже зависят от
+        # планировщика потоков, а не от кода.
+        probes: list[bool] = []
 
         def _fake_import_when_ready():
-            if not av_ready:
+            ready = av_ready
+            probes.append(ready)
+            if not ready:
                 raise ModuleNotFoundError("still installing")
             return SimpleNamespace()
+
+        async def _until(predicate) -> None:
+            async with asyncio.timeout(1):
+                while not predicate():
+                    await asyncio.sleep(0.001)
 
         try:
             with (
@@ -1513,9 +1526,11 @@ async def test_async_ensure_archive_pyav_paths(hass) -> None:
                     side_effect=_spy_ha_get,
                 ),
             ):
+                probes.clear()
                 consumer_1 = asyncio.create_task(async_ensure_archive_pyav(hass))
                 consumer_2 = asyncio.create_task(async_ensure_archive_pyav(hass))
-                await asyncio.sleep(0)
+                await _until(lambda: len(probes) == 2 and install_calls == 1)
+                assert probes == [False, False]
                 bootstrap_task = hass.data.get(_ARCHIVE_PYAV_BOOTSTRAP_KEY)
                 assert bootstrap_task is not None and not bootstrap_task.done()
                 assert install_calls == 1
@@ -1534,6 +1549,7 @@ async def test_async_ensure_archive_pyav_paths(hass) -> None:
                 assert await consumer_2 is True
                 await asyncio.sleep(0)
                 assert _ARCHIVE_PYAV_BOOTSTRAP_KEY not in hass.data
+                assert install_calls == 1
         finally:
             manager.integrations_with_reqs.pop("stream", None)
 
@@ -1564,14 +1580,17 @@ async def test_async_ensure_archive_pyav_paths(hass) -> None:
                 await asyncio.wait_for(first, timeout=0.02)
             bootstrap_task = hass.data.get(_ARCHIVE_PYAV_BOOTSTRAP_KEY)
             assert bootstrap_task is not None and not bootstrap_task.done()
+            probes.clear()
             second = asyncio.create_task(async_ensure_archive_pyav(hass))
-            await asyncio.sleep(0)
+            await _until(lambda: len(probes) == 1)
+            assert probes == [False]
             assert slow_req_mock.await_count == 1
             av_ready = True
             pip_release.set()
             assert await second is True
             await asyncio.sleep(0)
             assert _ARCHIVE_PYAV_BOOTSTRAP_KEY not in hass.data
+            assert slow_req_mock.await_count == 1
     finally:
         if saved_av is not None:
             sys.modules["av"] = saved_av
