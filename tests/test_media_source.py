@@ -1960,6 +1960,41 @@ async def test_unload_right_after_archive_ready_stops_session_without_storing(
     assert not (hass.data.get(_ARCHIVE_STREAMS_KEY) or {})
 
 
+async def test_unresolvable_from_archive_start_is_not_reported_as_start_failure(
+    hass, caplog
+) -> None:
+    """`Unresolvable` уходящей записи доходит до вызывающего как есть.
+
+    Он подкласс `HomeAssistantError`, и общий `except` запуска сессии
+    принимал его за сбой старта: писал ложное «failed to start … live view»
+    и возвращал `None`. Отказ держался только на повторной проверке
+    выгрузки в `async_resolve_media`.
+    """
+    import logging
+
+    caplog.set_level(logging.DEBUG)
+    _coord, entry, day_str = _realtime_archive_entry(hass)
+    created: list = []
+
+    def _unload_during_start(sess, _url):
+        sess.add_segment(2.0, b"SEG0")
+        entry.mock_state(hass, ConfigEntryState.UNLOAD_IN_PROGRESS)
+
+    with (
+        _patch_archive_start(side_effect=_unload_during_start, created=created),
+        _patch_camera_resolve() as camera_resolve,
+        pytest.raises(Unresolvable),
+    ):
+        await _source(hass).async_resolve_media(
+            _resolve_item(hass, entry, day_str=day_str)
+        )
+
+    camera_resolve.assert_not_awaited()
+    assert created[0][0].alive is False
+    assert "failed to start" not in caplog.text
+    assert "live view" not in caplog.text
+
+
 async def test_stop_archive_streams_stops_only_that_entry(hass, freezer) -> None:
     from custom_components.elektronny_gorod.media_source import (
         async_stop_archive_streams,
