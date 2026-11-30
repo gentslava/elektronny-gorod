@@ -308,16 +308,20 @@ async def test_broken_access_controls_payload_keeps_the_rest_of_the_place(
 ) -> None:
     """Испорченный ответ по домофонам не уносит баланс и остальные данные.
 
-    Внешний фронт сборки камер — единственное, что удерживает обновление
-    места от падения, когда оператор присылает не ту форму: `data` в ответе
-    по домофонам типом не проверяется. После разведения источников камер по
-    своим фронтам его перестали исполнять тесты — и сломать его можно было
-    бы, не уронив ни одного.
+    Строка не той формы теперь отбрасывается на границе нормализации и до
+    сборки не доходит: исправный домофон рядом с ней остаётся, жалобы нет.
+    Внешний фронт сборки камер остаётся страховкой на непредвиденный отказ
+    внутри сборки; данными оператора до него больше не достать, поэтому
+    отказ подставлен в саму сборку. Без этой проверки фронт можно было бы
+    сломать, не уронив ни одного теста.
     """
     entry = _make_config_entry()
     entry.add_to_hass(hass)
     api = _api(
-        query_access_controls=["строка вместо объекта"],
+        query_access_controls=[
+            "строка вместо объекта",
+            {"id": "2000", "externalCameraId": "CAM-GATE"},
+        ],
         query_balance={"balance": 100},
     )
 
@@ -325,9 +329,26 @@ async def test_broken_access_controls_payload_keeps_the_rest_of_the_place(
     with caplog.at_level(logging.INFO):
         data = await coordinator._async_update_data()
 
+    assert not [
+        r for r in caplog.records if r.getMessage().startswith("Сборка камер:")
+    ], "битая строка отброшена, сборка не сорвана"
+    assert [c["id"] for c in data["cameras"]] == ["CAM-GATE"]
+    assert data["balances"]
+
+    caplog.clear()
+    with (
+        patch(
+            "custom_components.elektronny_gorod.coordinator._collect_intercom_cameras",
+            side_effect=AttributeError("непредвиденная форма"),
+        ),
+        caplog.at_level(logging.INFO),
+    ):
+        data = await coordinator._async_update_data()
+
     complaints = [r for r in caplog.records if r.getMessage().startswith("Сборка камер:")]
     assert len(complaints) == 1, "о сорванной сборке камер сказано ровно один раз"
     assert "AttributeError" in complaints[0].getMessage(), "нужен тип, а не текст"
+    assert "непредвиденная форма" not in complaints[0].getMessage()
     assert data["cameras"] == []
     assert data["balances"], "баланс места пережил отказ по камерам"
 
@@ -335,9 +356,6 @@ async def test_broken_access_controls_payload_keeps_the_rest_of_the_place(
     # остаётся в отметках навсегда, и следующая пропажа дедуплицируется в
     # тишину.
     caplog.clear()
-    api.query_access_controls = AsyncMock(
-        return_value=[{"id": "2000", "externalCameraId": "CAM-GATE"}]
-    )
     with caplog.at_level(logging.INFO):
         data = await coordinator._async_update_data()
 

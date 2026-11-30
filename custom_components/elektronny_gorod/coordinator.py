@@ -23,7 +23,7 @@ UA — load-bearing fingerprint). Поэтому ВЕСЬ refresh идёт **п�
 """
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 from datetime import timedelta
 import json
 from typing import Any, TypeVar
@@ -363,8 +363,10 @@ class ElektronnyGorodUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if screens_failed:
             screens_failed_places.add(str(place_id))
 
-        access_controls = await self._run_place_step(
-            "Домофоны", place_id, self._api.query_access_controls(place_id), []
+        access_controls = _access_control_rows(
+            await self._run_place_step(
+                "Домофоны", place_id, self._api.query_access_controls(place_id), []
+            )
         )
         cameras.extend(
             await self._run_place_step(
@@ -727,15 +729,13 @@ def _collect_intercom_cameras(
 def _append_camera_entries(
     cameras: list[dict[str, Any]],
     place_id: str,
-    raw_cameras: Sequence[object],
+    raw_cameras: object,
     *,
     source: str,
     hidden_ids: set[str] | None = None,
 ) -> None:
     """Normalize place or public camera records and skip malformed rows."""
-    for cam in raw_cameras:
-        if not isinstance(cam, dict):
-            continue
+    for cam in _dict_rows(raw_cameras):
         cid = cam.get("externalCameraId") or cam.get("id")
         cameras.append({
             "id": cid,
@@ -744,6 +744,37 @@ def _append_camera_entries(
             "source": source,
             "hidden": bool(hidden_ids is not None and str(cid) in hidden_ids),
         })
+
+
+def _dict_rows(raw: object) -> list[dict[str, Any]]:
+    """Return the object rows of an operator list; anything else counts as empty.
+
+    `api.py` отдаёт поле `data` ответа как есть, а оператор может прислать и
+    `{"data": null}`, и `null` среди строк. Обходить такое значение без
+    проверки нельзя: исключение на одной строке уносит под фронтом сборки
+    все камеры и замки адреса, хотя остальные строки исправны.
+    """
+    if not isinstance(raw, list):
+        return []
+    return [row for row in raw if isinstance(row, dict)]
+
+
+def _access_control_rows(raw: object) -> list[dict[str, Any]]:
+    """Normalize access controls once for both camera and lock collectors.
+
+    После нормализации `entrances` каждого домофона — список объектов.
+    Домофон, у которого подъезды пришли, но ни один не разобрался,
+    пропускается целиком: без этого он выглядел бы дверью без подъездов и
+    дал бы камеру и замок уровня домофона, которых у адреса нет.
+    """
+    access_controls: list[dict[str, Any]] = []
+    for ac in _dict_rows(raw):
+        raw_entrances = ac.get("entrances")
+        entrances = _dict_rows(raw_entrances)
+        if raw_entrances and not entrances:
+            continue
+        access_controls.append({**ac, "entrances": entrances})
+    return access_controls
 
 
 def _extract_screens_list(screens: Any, drift: set[str]) -> tuple[list[Any], bool]:
