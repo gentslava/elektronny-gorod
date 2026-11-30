@@ -568,6 +568,11 @@ async def test_servicepipe_detection_is_linear_on_hostile_body(
             id="shape1-multiline-tag",
         ),
         pytest.param(
+            '<p id="REQUEST-ID">\n</p>\n<p id="REQUEST-ID">ID: sp-req-eeee4444ffff</p>',
+            "sp-r...ffff",
+            id="shape1-empty-first-tag",
+        ),
+        pytest.param(
             "<div id='info'>ip: 0<br>datetime: 0<br>\r\n\t id: sp-info-cccc2222</div>",
             "sp-i...2222",
             id="shape2-br-then-crlf",
@@ -582,7 +587,11 @@ async def test_servicepipe_detection_is_linear_on_hostile_body(
 async def test_servicepipe_request_id_layout_variants(
     http_client, fake_session, body: str, expected_id: str
 ) -> None:
-    """Номер запроса находится при переносах внутри тега и после `<br>`."""
+    """Номер запроса находится при переносах внутри тега и после `<br>`.
+
+    Тег `REQUEST-ID` без текста не обрывает поиск: номер берётся из
+    следующего такого тега.
+    """
     fake_session.get = AsyncMock(return_value=_html_response(403, body))
 
     with pytest.raises(ServicePipeBlockError) as exc_info:
