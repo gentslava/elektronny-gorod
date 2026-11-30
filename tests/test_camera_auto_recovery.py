@@ -1463,9 +1463,7 @@ async def test_background_refresh_stops_for_a_hidden_camera(
     assert instance.query_camera_snapshot.await_count == 1
 
 
-async def test_indoor_camera_gets_its_own_model(
-    hass: HomeAssistant, mock_api, device_info_fields
-):
+async def test_indoor_camera_gets_its_own_model(hass: HomeAssistant, mock_api):
     """Личная камера отличается от общедомовой моделью и зоной.
 
     Оператор их не разделяет в одном списке, а в интерфейсе разница видна.
@@ -1482,7 +1480,8 @@ async def test_indoor_camera_gets_its_own_model(
         stream_manager=None,
     )
 
-    assert device_info_fields(cam.device_info)["model"] == "Indoor Camera"
+    assert cam.device_info is not None
+    assert cam.device_info.model == "Indoor Camera"
 
 
 async def test_doorbell_lookup_finds_the_camera_of_the_call(

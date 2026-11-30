@@ -12,12 +12,13 @@ HA 2026.8 объявил `via_device` устаревшим, а 2026.9 убрал
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from typing import Any, TypedDict
+from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.typing import Undefined
 
 from .const import AREA_INTERCOM, DOMAIN
 
@@ -43,14 +44,21 @@ def intercom_device_info(
     name: str,
     via_device_id: str | None,
 ) -> DeviceInfo:
-    """Собрать `DeviceInfo` домофона, привязанного к устройству адреса."""
+    """Собрать `DeviceInfo` домофона, привязанного к устройству адреса.
+
+    Связь с адресом либо задана, либо остаётся `Undefined`, если `device_id`
+    адреса ещё неизвестен. Разница существенная — явный `None` ядро понимает
+    как «отвязать», а незаданное поле оставляет существующую связь
+    нетронутой. Благодаря этому установки с прежней плоской версией получают
+    иерархию на первом же старте, без отдельной миграции.
+    """
     return DeviceInfo(
         identifiers={entrance_identifier(place_id, access_control_id, entrance_id)},
         name=name,
         manufacturer=MANUFACTURER,
         model="Intercom",
         suggested_area=AREA_INTERCOM,
-        **_place_link(via_device_id),
+        via_device_id=via_device_id or Undefined,
     )
 
 
@@ -72,7 +80,7 @@ def neighbor_camera_device_info(
         manufacturer=MANUFACTURER,
         model="Neighbor Entrance Camera",
         suggested_area=AREA_INTERCOM,
-        **_place_link(via_device_id),
+        via_device_id=via_device_id or Undefined,
     )
 
 
@@ -183,22 +191,3 @@ def place_device_id(hass: HomeAssistant, entry_id: str, place_id: str) -> str | 
     except ValueError:
         return None
 
-
-class _PlaceLink(TypedDict, total=False):
-    via_device_id: str
-
-
-def _place_link(via_device_id: str | None) -> _PlaceLink:
-    """Аргумент связи с адресом для `DeviceInfo`, если `device_id` уже известен.
-
-    Поле либо задано, либо отсутствует. Разница существенная — явный `None`
-    ядро понимает как «отвязать», а пропуск поля оставляет существующую связь
-    нетронутой. Благодаря этому установки с прежней плоской версией получают
-    иерархию на первом же старте, без отдельной миграции.
-
-    Связь передаётся в конструктор, а не дописывается после: до 2026.11
-    `DeviceInfo` — `TypedDict`, с 2026.11 — dataclass, и запись ключом с 2026.12
-    ядро помечает устаревшей (перестанет работать в 2027.12), а атрибута у
-    словаря нет. Конструктор принимает поле на всех поддерживаемых линиях.
-    """
-    return {"via_device_id": via_device_id} if via_device_id else {}
