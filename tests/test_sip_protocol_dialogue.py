@@ -32,6 +32,11 @@ class _Transport:
 
 
 def _protocol(**kwargs) -> tuple[SipProtocol, _Transport]:
+    """Протокол на подключённом транспорте.
+
+    `connection_made` создаёт future на работающем цикле, как в проде, где
+    его зовёт сам цикл. Поэтому тесты, которые строят протокол, асинхронные.
+    """
     protocol = SipProtocol(_CREDS, "10.0.0.2", "FCM", "Myhome/android", **kwargs)
     transport = _Transport()
     protocol.connection_made(transport)  # type: ignore[arg-type]
@@ -83,7 +88,7 @@ async def test_second_invite_does_not_break_the_first() -> None:
     assert protocol.invite.done()
 
 
-def test_trying_keeps_the_call_ringing() -> None:
+async def test_trying_keeps_the_call_ringing() -> None:
     """`100 Trying` удерживает вызов, не отвечая на него.
 
     Без этого домофон считает, что мы не отвечаем, и снимает звонок раньше,
@@ -98,7 +103,7 @@ def test_trying_keeps_the_call_ringing() -> None:
     assert "100 Trying" in _sent_text(transport)
 
 
-def test_trying_without_a_call_sends_nothing() -> None:
+async def test_trying_without_a_call_sends_nothing() -> None:
     protocol, transport = _protocol()
     protocol.send_trying()
     assert transport.sent == []
@@ -107,7 +112,7 @@ def test_trying_without_a_call_sends_nothing() -> None:
 # ─── Отмена и отбой ─────────────────────────────────────────────────────────
 
 
-def test_cancel_ends_the_ringing_and_notifies() -> None:
+async def test_cancel_ends_the_ringing_and_notifies() -> None:
     """Гость ушёл до ответа: подтверждаем отмену и гасим экран вызова.
 
     `487` на удерживаемый вызов обязателен — иначе домофон продолжает считать
@@ -125,7 +130,7 @@ def test_cancel_ends_the_ringing_and_notifies() -> None:
     assert cancelled == [True]
 
 
-def test_bye_ends_the_conversation() -> None:
+async def test_bye_ends_the_conversation() -> None:
     """Домофон повесил трубку — подтверждаем и сообщаем наверх."""
     ended: list[bool] = []
     protocol, transport = _protocol(on_bye=lambda: ended.append(True))
@@ -137,7 +142,7 @@ def test_bye_ends_the_conversation() -> None:
 
 
 @pytest.mark.parametrize("method", ["OPTIONS", "NOTIFY", "INFO"])
-def test_service_requests_are_acknowledged(method: str) -> None:
+async def test_service_requests_are_acknowledged(method: str) -> None:
     """Служебные запросы подтверждаем, иначе домофон считает нас мёртвыми."""
     protocol, transport = _protocol()
 
@@ -146,13 +151,13 @@ def test_service_requests_are_acknowledged(method: str) -> None:
     assert "200 OK" in _sent_text(transport)
 
 
-def test_unknown_method_is_ignored() -> None:
+async def test_unknown_method_is_ignored() -> None:
     protocol, transport = _protocol()
     protocol.datagram_received(_request("MESSAGE"), ("10.0.0.9", 5060))
     assert transport.sent == []
 
 
-def test_broken_packet_does_not_kill_the_socket() -> None:
+async def test_broken_packet_does_not_kill_the_socket() -> None:
     """Битый пакет не должен обрывать приём вызовов.
 
     Сокет один на всё время ожидания звонка: исключение здесь означало бы,
@@ -188,7 +193,7 @@ def _challenge(code: str, params: str) -> bytes:
 
 
 @pytest.mark.parametrize("code", ["401", "407"])
-def test_challenge_is_answered_with_credentials(code: str) -> None:
+async def test_challenge_is_answered_with_credentials(code: str) -> None:
     """На запрос пароля отвечаем повторной регистрацией с подписью."""
     protocol, transport = _protocol()
 
@@ -201,7 +206,7 @@ def test_challenge_is_answered_with_credentials(code: str) -> None:
     assert "secret" not in text, "пароль уходит только подписью"
 
 
-def test_challenge_without_nonce_is_not_answered() -> None:
+async def test_challenge_without_nonce_is_not_answered() -> None:
     """Без одноразового значения подписать нечем — молчим, а не шлём мусор."""
     protocol, transport = _protocol()
 
@@ -251,7 +256,7 @@ async def test_registration_failure_leaves_us_waiting() -> None:
 # ─── Ответ на вызов и завершение ────────────────────────────────────────────
 
 
-def test_answering_sends_media_details_and_remembers_the_dialog() -> None:
+async def test_answering_sends_media_details_and_remembers_the_dialog() -> None:
     """В ответе уходят адрес и порт для звука, а диалог запоминается для отбоя."""
     protocol, transport = _protocol()
     protocol.datagram_received(_request("INVITE"), ("10.0.0.9", 5060))
@@ -265,7 +270,7 @@ def test_answering_sends_media_details_and_remembers_the_dialog() -> None:
     assert protocol.dialog is not None, "без диалога отбой отправить не выйдет"
 
 
-def test_ack_after_answer_is_reported() -> None:
+async def test_ack_after_answer_is_reported() -> None:
     """ACK на наш 200 OK подтверждает ответ: только после него можно слать BYE."""
     protocol, transport = _protocol()
     protocol.datagram_received(_request("INVITE"), ("10.0.0.9", 5060))
@@ -279,7 +284,7 @@ def test_ack_after_answer_is_reported() -> None:
     assert transport.sent == [], "на ACK не отвечают"
 
 
-def test_ack_without_answer_is_ignored() -> None:
+async def test_ack_without_answer_is_ignored() -> None:
     """ACK до нашего ответа ничего не значит и не должен ничего ломать."""
     protocol, transport = _protocol()
     protocol.datagram_received(_request("INVITE"), ("10.0.0.9", 5060))
@@ -291,7 +296,7 @@ def test_ack_without_answer_is_ignored() -> None:
     assert transport.sent == []
 
 
-def test_repeated_ack_is_harmless(caplog: pytest.LogCaptureFixture) -> None:
+async def test_repeated_ack_is_harmless(caplog: pytest.LogCaptureFixture) -> None:
     """Сервер может повторить ACK (ретрансмит) — второй не должен падать.
 
     Ошибку разбора `datagram_received` глотает в журнал, поэтому падение
@@ -308,7 +313,7 @@ def test_repeated_ack_is_harmless(caplog: pytest.LogCaptureFixture) -> None:
     assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
 
 
-def test_ack_of_another_dialog_does_not_confirm_the_answer() -> None:
+async def test_ack_of_another_dialog_does_not_confirm_the_answer() -> None:
     """ACK чужого диалога (другой Call-ID) наш `200 OK` не подтверждает.
 
     Иначе ожидание ACK закончится раньше времени, и BYE уйдёт панели до того,
@@ -323,7 +328,7 @@ def test_ack_of_another_dialog_does_not_confirm_the_answer() -> None:
     assert protocol.acked is not None and not protocol.acked.done()
 
 
-def test_resent_answer_repeats_the_first_one() -> None:
+async def test_resent_answer_repeats_the_first_one() -> None:
     """Потерянный `200 OK` повторяется дословно и туда же — иначе панель не узнает об ответе."""
     protocol, transport = _protocol()
     protocol.datagram_received(_request("INVITE"), ("10.0.0.9", 5060))
@@ -336,7 +341,7 @@ def test_resent_answer_repeats_the_first_one() -> None:
     assert transport.sent == [first]
 
 
-def test_resend_without_answer_sends_nothing() -> None:
+async def test_resend_without_answer_sends_nothing() -> None:
     protocol, transport = _protocol()
     protocol.datagram_received(_request("INVITE"), ("10.0.0.9", 5060))
     transport.sent.clear()
@@ -346,7 +351,7 @@ def test_resend_without_answer_sends_nothing() -> None:
     assert transport.sent == []
 
 
-def test_cancel_after_answer_does_not_terminate_the_invite() -> None:
+async def test_cancel_after_answer_does_not_terminate_the_invite() -> None:
     """CANCEL, разминувшийся с нашим `200 OK`: INVITE уже отвечен, `487` на него не шлём.
 
     CANCEL всё равно подтверждаем и сообщаем наверх.
@@ -365,13 +370,13 @@ def test_cancel_after_answer_does_not_terminate_the_invite() -> None:
     assert cancelled == [True]
 
 
-def test_hangup_without_a_dialog_sends_nothing() -> None:
+async def test_hangup_without_a_dialog_sends_nothing() -> None:
     protocol, transport = _protocol()
     protocol.send_bye()
     assert transport.sent == []
 
 
-def test_hangup_uses_the_remembered_dialog() -> None:
+async def test_hangup_uses_the_remembered_dialog() -> None:
     protocol, transport = _protocol()
     protocol.datagram_received(_request("INVITE"), ("10.0.0.9", 5060))
     protocol.answer(protocol._invite_msg, ("10.0.0.9", 5060), "10.0.0.2", 40000, 0, "PCMU")
@@ -382,7 +387,7 @@ def test_hangup_uses_the_remembered_dialog() -> None:
     assert "BYE" in _sent_text(transport)
 
 
-def test_close_releases_the_socket() -> None:
+async def test_close_releases_the_socket() -> None:
     protocol, transport = _protocol()
     protocol.close()
     assert transport.closed and protocol.transport is None
