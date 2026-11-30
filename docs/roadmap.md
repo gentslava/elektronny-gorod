@@ -1,4 +1,4 @@
-Status: Active Owner: Lead Architect Agent Last reviewed: 2026-11-30 (backlog reconciled with master d4e0512; HA minimum raise as a separate 5.x)
+Status: Active Owner: Lead Architect Agent Last reviewed: 2026-11-30 (backlog reconciled with master d4e0512; HA minimum raise to 2026.12.0 in 5.0 as a separate PR)
 
 Source files:
 - `audit/project-audit.md` (источник find-ов)
