@@ -97,35 +97,44 @@ def test_render_event_playlist_anchors_sequence_zero_and_preserves_first_segment
     assert finished.splitlines()[-1] == "#EXT-X-ENDLIST"
 
 
-def test_archive_token_binding_expiry_and_clip_scope_isolation(hass) -> None:
-    tok = sign_archive_token(
-        hass, "sess-1", _ENTRY_ID, _CAMERA_ID, _EVENT_ID, now=1000.0
-    )
-    assert verify_archive_token(
-        hass, tok, "sess-1", _ENTRY_ID, _CAMERA_ID, _EVENT_ID, now=1001.0
+def test_archive_token_binding_and_scope_isolation(hass) -> None:
+    """Подпись привязана к сессии, записи, камере и событию; срок — у сессии.
+
+    Срок ссылки проверяет `test_archive_link_lives_as_long_as_its_session`
+    через view: он равен жизни зарегистрированной сессии.
+    """
+    from custom_components.elektronny_gorod.clip_proxy import sign_scoped_token
+
+    tok = sign_archive_token(hass, "sess-1", _ENTRY_ID, _CAMERA_ID, _EVENT_ID)
+    assert verify_archive_token(hass, tok, "sess-1", _ENTRY_ID, _CAMERA_ID, _EVENT_ID)
+    assert not verify_archive_token(
+        hass, tok, "sess-2", _ENTRY_ID, _CAMERA_ID, _EVENT_ID
     )
     assert not verify_archive_token(
-        hass, tok, "sess-2", _ENTRY_ID, _CAMERA_ID, _EVENT_ID, now=1001.0
+        hass, tok, "sess-1", "entry-2", _CAMERA_ID, _EVENT_ID
+    )
+    assert not verify_archive_token(hass, tok, "sess-1", _ENTRY_ID, "222", _EVENT_ID)
+    assert not verify_archive_token(
+        hass, tok, "sess-1", _ENTRY_ID, _CAMERA_ID, "3002"
     )
     assert not verify_archive_token(
-        hass, tok, "sess-1", "entry-2", _CAMERA_ID, _EVENT_ID, now=1001.0
+        hass, "non-ascii-дайджест", "sess-1", _ENTRY_ID, _CAMERA_ID, _EVENT_ID
     )
-    assert not verify_archive_token(
-        hass, tok, "sess-1", _ENTRY_ID, "222", _EVENT_ID, now=1001.0
+    assert not verify_archive_token(hass, "", "sess-1", _ENTRY_ID, _CAMERA_ID, _EVENT_ID)
+
+    # Токен со сроком, чья подписанная строка совпадает с привязкой архива
+    # (срок подобран равным event_id), не подходит ни целиком, ни дайджестом.
+    scoped = sign_scoped_token(
+        hass, "archive", f"sess-1:{_ENTRY_ID}:{_CAMERA_ID}", float(_EVENT_ID), now=0.0
     )
-    assert not verify_archive_token(
-        hass, tok, "sess-1", _ENTRY_ID, _CAMERA_ID, "3002", now=1001.0
-    )
-    assert not verify_archive_token(
-        hass, tok, "sess-1", _ENTRY_ID, _CAMERA_ID, _EVENT_ID, now=1601.0
-    )
-    assert not verify_archive_token(
-        hass, "1000000.non-ascii-дайджест", "sess-1", _ENTRY_ID, _CAMERA_ID, _EVENT_ID
-    )
+    for foreign in (scoped, scoped.split(".", 1)[1]):
+        assert not verify_archive_token(
+            hass, foreign, "sess-1", _ENTRY_ID, _CAMERA_ID, _EVENT_ID
+        )
 
     clip_tok = sign_clip_token(hass, _ENTRY_ID, _EVENT_ID, now=1000.0)
     assert not verify_archive_token(
-        hass, clip_tok, "sess-1", _ENTRY_ID, _CAMERA_ID, _EVENT_ID, now=1001.0
+        hass, clip_tok, "sess-1", _ENTRY_ID, _CAMERA_ID, _EVENT_ID
     )
     assert not verify_clip_token(hass, tok, _ENTRY_ID, _EVENT_ID, now=1001.0)
 
@@ -614,18 +623,19 @@ async def test_archive_views_security_headers_and_client_disconnect(
         )
     ).status == 404
 
-    # Foreign / tampered / missing / clip-scoped / expired tokens -> 403.
+    # Foreign-session / tampered / missing / clip-scoped tokens -> 403.
+    # Срок ссылки — жизнь сессии: test_archive_link_lives_as_long_as_its_session.
     clip_tok = sign_clip_token(hass, entry.entry_id, _EVENT_ID)
-    expired_tok = sign_archive_token(
-        hass, sess.session_id, entry.entry_id, _CAMERA_ID, _EVENT_ID, now=1.0
+    foreign_tok = sign_archive_token(
+        hass, "other-session", entry.entry_id, _CAMERA_ID, _EVENT_ID
     )
     for bad_url in (
         f"/api/elektronny_gorod/archive/{sess.session_id}/playlist.m3u8",
         f"/api/elektronny_gorod/archive/{sess.session_id}/playlist.m3u8?t=tampered",
         f"/api/elektronny_gorod/archive/{sess.session_id}/playlist.m3u8?t={clip_tok}",
-        f"/api/elektronny_gorod/archive/{sess.session_id}/playlist.m3u8?t={expired_tok}",
+        f"/api/elektronny_gorod/archive/{sess.session_id}/playlist.m3u8?t={foreign_tok}",
         f"/api/elektronny_gorod/archive/{sess.session_id}/0.ts?t={clip_tok}",
-        f"/api/elektronny_gorod/archive/{sess.session_id}/0.ts?t={expired_tok}",
+        f"/api/elektronny_gorod/archive/{sess.session_id}/0.ts?t={foreign_tok}",
     ):
         assert (await archive_client.get(bad_url)).status == 403
 
@@ -659,6 +669,60 @@ async def test_archive_views_security_headers_and_client_disconnect(
     await hass.async_block_till_done()
     assert sess.alive is False
     assert _OPERATOR_URL not in caplog.text
+
+
+async def test_archive_link_lives_as_long_as_its_session(
+    hass, archive_client
+) -> None:
+    """Ссылка живой сессии не истекает по часам, а умирает вместе с сессией.
+
+    Плеер перечитывает плейлист по исходному адресу, поэтому срок в подписи
+    обрывал воспроизведение через десять минут — у медленного потока или
+    длинного события — при живой сессии. Предел жизни ссылки задают сама
+    сессия, её таймер простоя и вытеснение.
+    """
+    from custom_components.elektronny_gorod import clip_proxy
+
+    entry = _loaded_entry(hass)
+    sess = ArchiveHlsSession(
+        hass,
+        entry_id=entry.entry_id,
+        camera_id=_CAMERA_ID,
+        event_id=_EVENT_ID,
+        coordinator=entry.runtime_data,
+    )
+    archive_sessions_by_id(hass)[sess.session_id] = sess
+    sess.add_segment(2.0, b"SEG0DATA")
+    url = sess.playlist_url(hass)
+    tok = url.split("?t=", 1)[1]
+    segment_url = f"/api/elektronny_gorod/archive/{sess.session_id}/0.ts?t={tok}"
+
+    hour_later = SimpleNamespace(time=lambda: dt_util.utcnow().timestamp() + 3600)
+    with patch.object(clip_proxy, "time", hour_later):
+        playlist = await archive_client.get(url)
+        assert playlist.status == 200
+        assert f"0.ts?t={tok}" in await playlist.text()
+        segment = await archive_client.get(segment_url)
+        assert segment.status == 200
+        assert await segment.read() == b"SEG0DATA"
+
+    await stop_archive_session_in_background(hass, sess)
+    assert (await archive_client.get(url)).status == 404
+    assert (await archive_client.get(segment_url)).status == 404
+
+    # Новая сессия того же события не принимает ссылку прежней.
+    fresh = ArchiveHlsSession(
+        hass,
+        entry_id=entry.entry_id,
+        camera_id=_CAMERA_ID,
+        event_id=_EVENT_ID,
+        coordinator=entry.runtime_data,
+    )
+    archive_sessions_by_id(hass)[fresh.session_id] = fresh
+    fresh.add_segment(2.0, b"SEG0DATA")
+    stale = f"/api/elektronny_gorod/archive/{fresh.session_id}/playlist.m3u8?t={tok}"
+    assert (await archive_client.get(stale)).status == 403
+    await stop_archive_session_in_background(hass, fresh)
 
 
 async def test_session_caps_eviction_idle_and_upstream_errors(

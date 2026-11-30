@@ -10,7 +10,8 @@ anchored at sequence 0 (`#EXT-X-START:TIME-OFFSET=0.000,PRECISE=YES`).
 The operator's signed URL stays strictly server-side inside `aiohttp` (`av`
 reads from an in-memory `_BytePipe`, so even `libav.*` logs never see the
 operator URL). Client requests use opaque session IDs and HMAC-signed tokens
-scoped to `"archive"` and bound to `(session_id, entry_id, camera_id, event_id)`.
+scoped to `"archive"` and bound to `(session_id, entry_id, camera_id, event_id)`;
+a link stays valid exactly as long as its registered live session.
 """
 
 from __future__ import annotations
@@ -38,7 +39,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_call_later
 from homeassistant.requirements import async_get_integration_with_requirements
 
-from .clip_proxy import sign_scoped_token, verify_scoped_token
+from .clip_proxy import sign_session_token, verify_session_token
 from .const import DOMAIN, LOGGER
 from .coordinator import async_get_coordinator
 
@@ -51,7 +52,6 @@ ARCHIVE_IN_FLIGHT_KEY = f"{DOMAIN}_archive_in_flight"
 _ARCHIVE_STOP_TASKS_KEY = f"{DOMAIN}_archive_stop_tasks"
 
 _ARCHIVE_TOKEN_SCOPE = "archive"
-_ARCHIVE_TOKEN_TTL = 600.0
 
 _SEGMENT_DURATION_SEC = 2.0
 _TARGET_DURATION_SEC = 6
@@ -122,16 +122,18 @@ def sign_archive_token(
     entry_id: str,
     camera_id: str,
     event_id: str,
-    *,
-    now: float | None = None,
 ) -> str:
-    """Sign one archive HLS token bound to session, entry, camera and event."""
-    return sign_scoped_token(
+    """Sign one archive HLS token bound to session, entry, camera and event.
+
+    Срока в подписи нет: плеер перечитывает плейлист по исходному адресу, и
+    срок от момента выдачи обрывал воспроизведение живой сессии. Ссылка
+    действует, пока сессия зарегистрирована и жива (`_authorize`), а жизнь
+    сессии ограничивают таймер простоя, лимиты и вытеснение.
+    """
+    return sign_session_token(
         hass,
         _ARCHIVE_TOKEN_SCOPE,
         f"{session_id}:{entry_id}:{camera_id}:{event_id}",
-        _ARCHIVE_TOKEN_TTL,
-        now=now,
     )
 
 
@@ -142,16 +144,13 @@ def verify_archive_token(
     entry_id: str,
     camera_id: str,
     event_id: str,
-    *,
-    now: float | None = None,
 ) -> bool:
     """Verify an archive HLS token in constant time."""
-    return verify_scoped_token(
+    return verify_session_token(
         hass,
         token,
         _ARCHIVE_TOKEN_SCOPE,
         f"{session_id}:{entry_id}:{camera_id}:{event_id}",
-        now=now,
     )
 
 
@@ -1079,7 +1078,7 @@ class _BaseArchiveView(HomeAssistantView):
             session.camera_id,
             session.event_id,
         ):
-            return self.json_message("Invalid or expired archive link", 403)
+            return self.json_message("Invalid archive link", 403)
         if async_get_coordinator(hass, session.entry_id) is not session.coordinator:
             stop_archive_session_in_background(hass, session)
             return self.json_message("Unknown media item", 404)

@@ -232,11 +232,39 @@ def sign_scoped_token(
 ) -> str:
     """Sign one scoped HMAC token over `scope`, `subject` and expiry."""
     exp = int((time.time() if now is None else now) + ttl)
-    payload = f"{scope}:{subject}:{exp}"
-    digest = hmac.new(
+    return f"{exp}.{_scoped_digest(hass, f'{scope}:{subject}:{exp}')}"
+
+
+def _scoped_digest(hass: HomeAssistant, payload: str) -> str:
+    return hmac.new(
         _get_secret(hass).encode(), payload.encode(), hashlib.sha256
     ).hexdigest()
-    return f"{exp}.{digest}"
+
+
+def _digest_matches(digest: str, expected: str) -> bool:
+    # bytes-compare: str-версия бросает TypeError на non-ASCII digest
+    # (unauthenticated 500 — security-auditor I-1, 2026-08-30).
+    return hmac.compare_digest(digest.encode(), expected.encode())
+
+
+def sign_session_token(hass: HomeAssistant, scope: str, subject: str) -> str:
+    """Sign an HMAC token that lives exactly as long as the session it names.
+
+    В подписи нет срока: `subject` обязан включать случайный идентификатор
+    сессии, а вызывающий — принимать токен только для живой
+    зарегистрированной сессии. Остановленная сессия не возвращается, и её
+    идентификатор не выдаётся повторно, поэтому ссылка гаснет вместе с ней.
+    """
+    return _scoped_digest(hass, f"session:{scope}:{subject}")
+
+
+def verify_session_token(
+    hass: HomeAssistant, token: str, scope: str, subject: str
+) -> bool:
+    """Constant-time verification of a session-bound token."""
+    return _digest_matches(
+        token, _scoped_digest(hass, f"session:{scope}:{subject}")
+    )
 
 
 def verify_scoped_token(
@@ -253,13 +281,7 @@ def verify_scoped_token(
         exp = int(exp_str)
     except (AttributeError, ValueError):
         return False
-    payload = f"{scope}:{subject}:{exp}"
-    expected = hmac.new(
-        _get_secret(hass).encode(), payload.encode(), hashlib.sha256
-    ).hexdigest()
-    # bytes-compare: str-версия бросает TypeError на non-ASCII digest
-    # (unauthenticated 500 — security-auditor I-1, 2026-08-30).
-    if not hmac.compare_digest(digest.encode(), expected.encode()):
+    if not _digest_matches(digest, _scoped_digest(hass, f"{scope}:{subject}:{exp}")):
         return False
     return (time.time() if now is None else now) < exp
 
