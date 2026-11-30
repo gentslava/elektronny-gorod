@@ -359,15 +359,23 @@ def _place_entry(
     перепутать. Искать адрес перебором записей было бы можно, но тогда
     совпадение id в чужом аккаунте увело бы запрос под чужой токен.
     """
-    device = dr.async_get(hass).async_get(device_id)
+    registry = dr.async_get(hass)
+    device = registry.async_get(device_id)
     place_id = place_id_from_identifiers(device.identifiers if device else None)
     if device is None or place_id is None:
         raise ServiceValidationError(
             translation_domain=DOMAIN, translation_key="invite_not_a_place"
         )
 
-    for entry_id in device.config_entries:
-        entry = hass.config_entries.async_get_entry(entry_id)
+    # С HA 2026.8 устройство принадлежит одной записи (`config_entry_id`);
+    # `config_entries` с 2026.10 предупреждает и уйдёт в 2027.10. Исключение —
+    # id устройства до этого разделения (адрес двух аккаунтов, id сохранён в
+    # скрипте): реестр собирает его из частей, а `config_entry_id` у сборки —
+    # только бывшая основная запись. Перебираем части, чтобы выгруженная
+    # основная запись не закрыла живую вторую.
+    owners = registry.async_get_devices_for_composite_device_id(device_id) or [device]
+    for owner in owners:
+        entry = hass.config_entries.async_get_entry(owner.config_entry_id)
         if (
             entry is not None
             and entry.domain == DOMAIN

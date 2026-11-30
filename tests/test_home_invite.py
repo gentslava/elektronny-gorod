@@ -15,13 +15,15 @@ import json
 import logging
 import pathlib
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
+import attr
 import pytest
 from aiohttp import ClientError, ClientResponse
 
 from homeassistant.core import Context, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import device_registry as dr
 
 from custom_components.elektronny_gorod.api import ElektronnyGorodAPI
 from custom_components.elektronny_gorod.const import (
@@ -482,6 +484,61 @@ async def test_invite_goes_to_the_account_that_owns_the_place(hass) -> None:
     with pytest.raises(ServiceValidationError) as err:
         await _call(hass, _place_device(hass, second_entry, other_place))
     assert err.value.translation_key == "invite_operator_unsupported"
+
+
+async def test_routing_reads_the_owner_without_the_deprecated_field(hass) -> None:
+    """Запись-владельца адреса берём не из устаревшего `config_entries`.
+
+    С HA 2026.10 каждое обращение интеграции к `DeviceEntry.config_entries`
+    пишет в журнал предупреждение, а в 2027.10 поле уберут. Устройство с
+    2026.8 принадлежит одной записи, и она есть в `config_entry_id`.
+    """
+    api, entry = await _setup(hass)
+    device_id = _place_device(hass, entry)
+
+    with patch.object(
+        dr.DeviceEntry,
+        "config_entries",
+        new_callable=PropertyMock,
+        side_effect=AssertionError("DeviceEntry.config_entries устарело в HA 2026.10"),
+    ):
+        await _call(hass, device_id)
+
+    api.create_home_invite.assert_awaited_once_with(_PLACE, _NTK_APP)
+
+
+async def test_pre_migration_device_id_still_reaches_a_loaded_owner(hass) -> None:
+    """Id адреса из времён до разделения устройств доводит до живой записи.
+
+    Два аккаунта одного адреса до HA 2026.8 делили одно устройство. Реестр
+    разделил его по записям, а старый id, сохранённый в скрипте, собирает
+    обратно в составное устройство. Его `config_entry_id` — только бывшая
+    основная запись. Если она выгружена, а вторая работает, искать надо
+    среди всех частей, иначе действие отказало бы, хотя адрес доступен.
+    """
+    first_api, first_entry = await _setup(hass)
+    second_api, second_entry = await _setup(hass, subscriber="S2")
+    registry = dr.async_get(hass)
+    devices = getattr(registry, "_devices", registry.devices)
+    legacy_id = "legacy-shared-place-device"
+    for owner in (first_entry, second_entry):
+        device = registry.async_get(_place_device(hass, owner))
+        devices[device.id] = attr.evolve(
+            device,
+            composite_device_id=legacy_id,
+            composite_primary_config_entry=first_entry.entry_id,
+        )
+    composite = registry.async_get(legacy_id)
+    assert composite is not None, "реестр не собрал составное устройство"
+    assert composite.config_entry_id == first_entry.entry_id
+
+    assert await hass.config_entries.async_unload(first_entry.entry_id)
+    await hass.async_block_till_done()
+
+    await _call(hass, legacy_id)
+
+    first_api.create_home_invite.assert_not_awaited()
+    second_api.create_home_invite.assert_awaited_once_with(_PLACE, _NTK_APP)
 
 
 @pytest.mark.parametrize(
