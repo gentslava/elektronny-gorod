@@ -302,7 +302,7 @@ async def test_answer_after_window_during_conversation_names_the_conversation(
         assert err.value.translation_key == "call_already_active"
 
 
-_CC ="custom_components.elektronny_gorod.sip.call_controller"
+_CC = "custom_components.elektronny_gorod.sip.call_controller"
 
 
 async def test_answer_with_go2rtc_sets_up_bridge():
