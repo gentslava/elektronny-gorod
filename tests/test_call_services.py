@@ -17,7 +17,7 @@ from pytest_homeassistant_custom_component.common import (
 )
 
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.util import dt as dt_util
 
 from custom_components.elektronny_gorod import (
@@ -51,6 +51,21 @@ def _real_controller(hass: HomeAssistant, *, token: str | None) -> DoorbellCallC
         return_value={"login": "l", "password": "p", "realm": "r"}
     )
     return DoorbellCallController(hass, api, lambda: token)
+
+
+@pytest.fixture
+def make_controller(hass: HomeAssistant):
+    """Настоящие контроллеры, чьи таймеры гасятся и при упавшем тесте."""
+    made: list[DoorbellCallController] = []
+
+    def _make(*, token: str | None) -> DoorbellCallController:
+        controller = _real_controller(hass, token=token)
+        made.append(controller)
+        return controller
+
+    yield _make
+    for controller in made:
+        controller.shutdown()
 
 
 def _controller(*, ringing: bool = False, live: bool | None = None) -> MagicMock:
@@ -120,6 +135,117 @@ async def test_answer_picks_the_ringing_intercom(hass: HomeAssistant) -> None:
     assert silent.async_answer.await_count == 0
 
 
+async def _answer(hass: HomeAssistant) -> None:
+    await hass.services.async_call(DOMAIN, SERVICE_ANSWER, {}, blocking=True)
+
+
+async def test_answer_without_push_token_is_reported(
+    hass: HomeAssistant, make_controller
+) -> None:
+    """Без push-токена ответить нельзя — и действие так и говорит.
+
+    REGISTER несёт push-параметры, без токена его не отправить. Раньше
+    контроллер молча возвращал отказ, а действие завершалось успехом:
+    автоматизация считала звонок принятым, а карточка продолжала звонить.
+    """
+    controller = make_controller(token=None)
+    _register(hass, controller)
+    controller.handle_signal(_ring())
+    await hass.async_block_till_done()
+
+    with pytest.raises(HomeAssistantError) as err:
+        await _answer(hass)
+
+    assert err.value.translation_key == "answer_failed"
+    assert not isinstance(err.value, ServiceValidationError)
+
+
+@pytest.mark.parametrize(
+    "sip_answer",
+    [AsyncMock(return_value=False), AsyncMock(side_effect=OSError("sip"))],
+    ids=["refused", "raised"],
+)
+async def test_answer_reports_a_link_that_did_not_come_up(
+    hass: HomeAssistant, make_controller, sip_answer: AsyncMock
+) -> None:
+    """REGISTER/INVITE не прошли — отказ, а не успех без разговора.
+
+    Держимое плечо не поднялось, и ответ идёт запасным путём
+    register-on-answer. Если и он не поднял связь (отказ или исключение
+    сети), разговора нет, и действие обязано сказать об этом.
+    """
+    controller = make_controller(token="FCMTOK")
+    _register(hass, controller)
+    with patch(_MGR_PATH) as manager_cls:
+        manager = manager_cls.return_value
+        manager.register_and_hold = AsyncMock(return_value=False)
+        manager.async_answer = sip_answer
+        manager.async_hangup = AsyncMock()
+        controller.handle_signal(_ring())
+        await hass.async_block_till_done()
+
+        with pytest.raises(HomeAssistantError) as err:
+            await _answer(hass)
+
+    assert err.value.translation_key == "answer_failed"
+    assert not isinstance(err.value, ServiceValidationError)
+    sip_answer.assert_awaited_once()
+
+
+async def test_second_answer_during_a_conversation_is_refused(
+    hass: HomeAssistant, make_controller
+) -> None:
+    """Второй ответ во время разговора — отказ с причиной, разговор цел."""
+    controller = make_controller(token="FCMTOK")
+    _register(hass, controller)
+    with patch(_MGR_PATH) as manager_cls:
+        manager = manager_cls.return_value
+        manager.register_and_hold = AsyncMock(return_value=False)
+        manager.async_answer = AsyncMock(return_value=True)
+        manager.in_call = False
+        controller.handle_signal(_ring())
+        await hass.async_block_till_done()
+        await _answer(hass)
+        manager.in_call = True
+
+        with pytest.raises(ServiceValidationError) as err:
+            await _answer(hass)
+
+    assert err.value.translation_key == "call_already_active"
+    manager.async_answer.assert_awaited_once()
+
+
+async def test_guest_hanging_up_during_answer_is_named(
+    hass: HomeAssistant, make_controller
+) -> None:
+    """Гость повесил трубку, пока шёл ответ, — так и сказать.
+
+    Это не сбой связи и не ошибка человека: звонок кончился раньше, чем
+    его успели принять. Отдельная причина не отправит искать неполадку.
+    """
+    controller = make_controller(token="FCMTOK")
+    _register(hass, controller)
+
+    async def _accept_after_cancel(**_kwargs) -> bool:
+        controller._on_ring_cancelled()  # CANCEL с панели во время ответа
+        return False
+
+    with patch(_MGR_PATH) as manager_cls:
+        manager = manager_cls.return_value
+        manager.register_and_hold = AsyncMock(return_value=True)
+        manager.holding = True
+        manager.in_call = False
+        manager.accept = AsyncMock(side_effect=_accept_after_cancel)
+        controller.handle_signal(_ring())
+        await hass.async_block_till_done()
+
+        with pytest.raises(ServiceValidationError) as err:
+            await _answer(hass)
+
+    assert err.value.translation_key == "call_ended_during_answer"
+    manager.accept.assert_awaited_once()
+
+
 async def test_hangup_asks_every_controller(hass: HomeAssistant) -> None:
     """Отбой спрашивает все контроллеры: снимать умеет только каждый сам.
 
@@ -145,7 +271,13 @@ async def test_refusal_message_is_translated() -> None:
     for name in ("strings.json", "translations/ru.json", "translations/en.json"):
         data = json.loads((base / name).read_text(encoding="utf-8"))
         exceptions = data.get("exceptions", {})
-        for key in ("no_active_call", "integration_not_loaded"):
+        for key in (
+            "no_active_call",
+            "integration_not_loaded",
+            "answer_failed",
+            "call_already_active",
+            "call_ended_during_answer",
+        ):
             assert exceptions.get(key, {}).get("message"), f"{name}: {key}"
 
 

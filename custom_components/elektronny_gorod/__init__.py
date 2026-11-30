@@ -321,6 +321,8 @@ def _loaded_controllers(hass: HomeAssistant) -> list[DoorbellCallController]:
 async def _service_answer(hass: HomeAssistant, _call: ServiceCall) -> None:
     for controller in _loaded_controllers(hass):
         if controller.current_call() is not None:
+            # Отказ (связь не поднялась, уже идёт разговор, гость повесил
+            # трубку) контроллер поднимает сам: причину знает только он.
             await controller.async_answer()
             return
     # Успешно завершиться, ничего не сделав, — значит соврать вызывающему.
