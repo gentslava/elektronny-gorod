@@ -1,4 +1,4 @@
-Status: Active Owner: Home Assistant Expert Agent Last reviewed: 2026-11-26 (waf_blocked translation parity synced for A-92)
+Status: Active Owner: Home Assistant Expert Agent Last reviewed: 2026-11-30 (pre-5.0 hardening: reauth account check, deprecated core APIs, CI matrix 2026.8/2026.10, archive memory budget)
 
 Source files:
 - `custom_components/elektronny_gorod/manifest.json`
@@ -68,8 +68,11 @@ Quality gates:
 ### Структура
 
 ```
+async_step_reauth (ConfigEntryAuthFailed на 401)
+  └── restore user_agent + operator_id из entry.data → async_step_reauth_confirm
+        └── та же форма входа → async_step_user
 async_step_user
-  ├── (advanced) access_token → get_account
+  ├── (свёрнутая секция «advanced») access_token → get_account
   ├── phone → query_contracts
   │     ├── password=True → async_step_password
   │     └── password=False → async_step_contract
@@ -77,8 +80,10 @@ async_step_user
   ├── async_step_contract → request_sms_code → async_step_sms
   ├── async_step_sms → verify_sms_code → get_account
   ├── get_account:
+  │     ├── SOURCE_REAUTH: другой account_id/subscriber_id → abort wrong_account
+  │     ├── SOURCE_REAUTH: тот же аккаунт → async_update_reload_and_abort
   │     ├── duplicate by access_token → abort already_configured
-  │     ├── match by account+subscriber+name → reauth → abort reauth_successful
+  │     ├── match by account+subscriber+name → update entry → abort reauth_successful
   │     └── store _entry_data → async_step_go2rtc_menu
   ├── async_step_go2rtc_menu (menu)
   │     ├── go2rtc → async_step_go2rtc → validate_go2rtc → create_entry
@@ -92,19 +97,19 @@ async_step_user
 
 | Критерий | Статус | Файл:строка |
 |---|---|---|
-| `config_flow: true` в manifest | ✅ | `manifest.json:7` |
-| UI-настройка | ✅ | `config_flow.py:43` |
-| `VERSION` | `=3` | `config_flow.py:46` |
-| Миграции | ✅ v1→2→3 | `__init__.py:47-81` |
-| Проверка соединения до сохранения | ⚠️ Частично: `query_profile` ходит до create_entry; `validate_go2rtc` отдельно | `config_flow.py:265-279, 343-347` |
-| Защита от дубликатов | ✅ по `access_token`; ✅ по `account+subscriber+name` (reauth) | `config_flow.py:281-310` |
-| Обработка ошибок | ⚠️ есть `errors`-словарь, но широкие `except Exception` | `api.py:61-66` etc |
+| `config_flow: true` в manifest | ✅ | `manifest.json` |
+| UI-настройка | ✅ | `config_flow.py:ElektronnyGorodConfigFlow` |
+| `VERSION` | `=3` | `config_flow.py:ElektronnyGorodConfigFlow.VERSION` |
+| Миграции | ✅ v1→2→3 | `__init__.py:async_migrate_entry` |
+| Проверка соединения до сохранения | ⚠️ Частично: `query_profile` ходит до create_entry; `validate_go2rtc` отдельно | `config_flow.py:get_account`, `async_step_go2rtc` |
+| Защита от дубликатов | ✅ по `access_token`; повторное добавление той же учётной записи (`account+subscriber+name`) обновляет существующую запись — с новым User-Agent, остаток [S-14](../audit/security.md#s-14-uuid-не-привязан-к-ha-install_id) | `config_flow.py:get_account` |
+| Обработка ошибок | ⚠️ есть `errors`-словарь, но широкие `except Exception` | `api.py` (A-19) |
 | Translations всех steps | ✅ ru/en | `translations/*.json` |
-| **Native reauth step** (`async_step_reauth`) | ✅ — при 401 координатор поднимает `ConfigEntryAuthFailed`, HA запускает `async_step_reauth` → `async_step_reauth_confirm` | `coordinator.py`, `config_flow.py`; тесты `test_operator_failures.py`, `test_config_flow.py` |
+| **Native reauth step** (`async_step_reauth`) | ✅ — при 401 координатор поднимает `ConfigEntryAuthFailed`, HA запускает `async_step_reauth` → `async_step_reauth_confirm`. Reauth входит от имени устройства записи (User-Agent и `operator_id` восстанавливаются из `entry.data`) и сверяет `account_id`/`subscriber_id`: вход в другой аккаунт → abort `wrong_account`, запись не меняется ([S-31](../audit/security.md#s-31-повторный-вход-молча-перепривязывал-запись-к-другому-аккаунту)). Ошибки формы пока рисуются шагом `user` без описания аккаунта ([A-142](../audit/project-audit.md#a-142-ошибки-повторного-входа-показываются-на-шаге-user-без-описания-аккаунта)) | `coordinator.py`, `config_flow.py`; тесты `test_operator_failures.py`, `test_config_flow.py` |
 | **Reconfigure flow** | ❌ | требуется `async_step_reconfigure` |
 | Tests | ✅ реальные config-flow/migration tests | `tests/test_config_flow.py`, `tests/test_init.py` |
 | External RTSP options | ✅ default-off + dependency + initial/options tests | `tests/test_config_flow_keep_warm.py` |
-| `show_advanced_options` ветка | ✅ есть | `config_flow.py:111-117` |
+| Поле access-токена | ✅ в свёрнутой секции формы (`data_entry_flow.section`), не зависит от устаревшего `show_advanced_options` (A-107) | `config_flow.py:_credentials_schema` |
 
 ## Coordinator / Data Fetching
 
@@ -116,7 +121,8 @@ async_step_user
 | `_async_update_data` реализован | ✅ единый snapshot places/balances/cameras/locks/dnd | `coordinator.py:_async_update_data` |
 | Возвращаемое `data` используется entity | ✅ через `CoordinatorEntity` | `camera.py`, `lock.py`, `sensor.py`, `switch.py` |
 | `UpdateFailed` при ошибке | ✅ fatal places; per-place partial data | `coordinator.py:_async_update_data` |
-| Timeout per request | ✅ REST 30с / binary 60с / connect 10с | `http.py:15-22,120-126` |
+| Timeout per request | ✅ REST 30с / binary 60с / connect 10с; DELETE стрима go2rtc — 10с (A-132) | `http.py:_REST_TIMEOUT`, `_BINARY_TIMEOUT`; `go2rtc.py:_STREAM_API_TIMEOUT` |
+| Битые строки ответа оператора | ✅ одна граница нормализации: от списков камер, домофонов и подъездов остаются только объекты, не-список считается пустым (A-128) | `coordinator.py:_dict_rows`, `_access_control_rows` |
 | Retry / backoff | 🟡 нет; history error изолируется до следующего poll/UI refresh | `api.py`, `history.py`, `history_ws.py`, A-21 |
 | Rate limiting | 🔴 нет | — |
 | Caching | 🔴 нет | — |
@@ -124,7 +130,7 @@ async_step_user
 | `async_unsubscribe` вызывается при unload | ✅ через `entry.async_on_unload` | `__init__.py:async_setup_entry` |
 | History interval cleanup | ✅ `HistoryManager.async_stop` через config-entry unload; overlapping tick пропускается | `history.py`, `__init__.py` |
 | Camera-history request bound | ✅ motion entities disabled-by-default; API poll выполняется только для enabled registry entries | `__init__.py`, `event.py`, `history.py` |
-| Использование `async_get_clientsession(hass)` | ✅ shared HA session | `http.py:96` |
+| Использование `async_get_clientsession(hass)` | ✅ shared HA session; ответы без тела освобождаются (`request_sms_code` — A-55; `delete_temp_pass` — открыт, A-141) | `http.py:HTTP.__init__`, `api.py` |
 | External RTSP lifecycle | ✅ HA-managed tasks/timers/listeners; manager stopped on unload | `stream_manager.py`, `__init__.py`, `test_stream_manager_lifecycle.py` |
 
 ## Entities
@@ -144,6 +150,8 @@ async_step_user
 | Корректное обновление через coordinator | ✅ | ✅ (+ локальный synthetic unlock timer) | ✅ |
 | Хардкод русского имени | нет | нет | нет — translation key ru/en |
 
+Исключение из строки про русское имя — устройство камеры вызова `camera.*_intercom_call`: `call_camera.py` задаёт `DeviceInfo(name="Вызов домофона")`, и имя остаётся русским в английском интерфейсе ([A-144](../audit/project-audit.md#a-144-имя-устройства-вызова-захардкожено-по-русски)).
+
 History `EventEntity` additive и не требует config-entry migration: stable unique IDs строятся из place/access-control или camera ID, device identity совпадает с существующим intercom/camera device. `_trigger_event` получает только allowlisted attributes; backend message не копируется. Durable accepted/missed streams не объявляют `device_class=doorbell`, потому что этот HA-класс требует поддержку `ring`; doorbell-класс остаётся только у realtime сущности вызова. Dispatcher signal включает config-entry ID, baseline хранится по source, а camera-motion history по умолчанию отключена и не создаёт API нагрузку до явного включения entity.
 
 ## Diagnostics / Repairs / Services
@@ -153,7 +161,7 @@ History `EventEntity` additive и не требует config-entry migration: st
 | `diagnostics.py` | ✅ redacted | `TO_REDACT ⊇ SENSITIVE_KEYS`, counters-only snapshot |
 | `repairs.py` | ❌ | P2 |
 | FCM degraded Repairs issue | ✅ persistent error per config entry | non-fixable; title identifies the affected entry; auto-delete after confirmed recovery, deliberate disable, or entry removal |
-| `services.yaml` (свои сервисы) | ✅ `answer` / `hangup`; `create_home_invite`; `create_temporary_access` / `list_temporary_access` / `revoke_temporary_access` | SIP-вызов; приглашение в дом (A-93); временный доступ (A-118) |
+| `services.yaml` (свои сервисы) | ✅ `answer` / `hangup`; `create_home_invite`; `create_temporary_access` / `list_temporary_access` / `revoke_temporary_access` | SIP-вызов; приглашение в дом (A-93); временный доступ (A-118). `answer` отказывает переведённой причиной и тогда, когда связь не поднялась (`answer_failed` — `HomeAssistantError`; `no_active_call`, `call_already_active`, `call_ended_during_answer` — `ServiceValidationError`, A-129). Отказ не-администратору сейчас `ServiceValidationError`, а не `Unauthorized` (A-143) |
 | Поддержка `system_health` | ❌ | P3 |
 
 ## Translations
@@ -183,11 +191,26 @@ PLATFORMS: `[BINARY_SENSOR, CAMERA, EVENT, LOCK, SENSOR, SWITCH]` (`__init__.py:
 |---|---|---|
 | `hassfest.yaml` | manifest validation | ✅ есть |
 | `hacs.yaml` | HACS validation | ✅ есть |
-| `python-tests.yaml` | pytest + coverage (matrix min/current HA) | ✅ есть |
+| `python-tests.yaml` | pytest + coverage (matrix: HA 2026.8 min / HA 2026.10 current, PyAV по пину `stream` в обоих плечах) + job pyright против current-ядра | ✅ есть |
 | `prerelease.yaml` | PR pre-release zip в артефакт (filtered: paths + draft) | ✅ есть |
 | `prerelease-publish.yaml` | публикация pre-release `pr-N` (workflow_run) | ✅ есть |
 | `prerelease-cleanup.yaml` | удаление pre-release при закрытии PR | ✅ есть |
 | `release.yaml` | release zip + autocommit | ✅ есть |
+
+Current-плечо закреплено на последней сборке PHC, которая ставит выпущенное ядро (HA 2026.10.x); бета ядра в плече gate «current HA» не закрывает (A-140). Для HA 2026.11 совместимого PHC пока нет. Точные пины — только в `python-tests.yaml`.
+
+## Устаревшие API ядра
+
+| API ядра | Срок | Состояние в интеграции |
+|---|---|---|
+| `show_advanced_options` во flow | удаление в 2027.6 | ✅ не используется: поле токена в свёрнутой секции (A-107) |
+| `DeviceInfo.via_device` | убран в 2026.9 | ✅ `via_device_id`, иерархия адресов в `device.py` (A-100) |
+| `DeviceEntry.config_entries` | `WARNING` с 2026.10, удаление в 2027.10 | ✅ запись-владелец берётся из `config_entry_id`; составной id устройства до разделения разбирается `async_get_devices_for_composite_device_id` (A-134) |
+| `voluptuous` → `probatio` | ядро подменяет модуль с 2026.10 | 🟡 рантайм работает через подмену ядра; pyright её не видит, поэтому CI кладёт стаб `typings/voluptuous/__init__.pyi` с `from probatio import *`. CI-only обход до подъёма минимальной HA до 2026.10, после чего интеграция переходит на `import probatio` (A-140) |
+
+## Ограничения ресурсов архива
+
+Каждый буфер архива и прокси клипов ограничен, но лимиты складываются: до 4 архивных сессий по 64 MiB плюс 2 MiB pipe, кэш клипов до 128 MiB и до двух загрузок клипов по 32 MiB одновременно. В худшем случае это около 0,5 GiB резидентной памяти HA — заметно на одноплатниках с 1–2 GiB. Общего бюджета на оба механизма нет ([A-145](../audit/project-audit.md#a-145-худший-бюджет-памяти-архива-и-прокси-клипов--около-05-gib)). Архивная сессия живёт, пока её опрашивают, и гаснет через 60 с простоя; ссылка на неё действует ровно столько же ([S-21](../audit/security.md#s-21-mobile-app-parity-credential-surfaces)).
 
 ## Brand assets
 

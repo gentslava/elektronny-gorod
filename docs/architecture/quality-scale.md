@@ -1,4 +1,4 @@
-Status: Active Owner: Home Assistant Expert Agent Last reviewed: 2026-10-05 (Silver заявлен: все правила уровня закрыты, каждый модуль выше порога 95%, порог держит CI)
+Status: Active Owner: Home Assistant Expert Agent Last reviewed: 2026-11-30 (reauth сверяет аккаунт, `answer` отказывает при несостоявшейся связи, `entity-disabled-by-default` выполнено)
 
 Source files:
 - `custom_components/elektronny_gorod/**`
@@ -67,7 +67,7 @@ External reference:
 
 | Правило | Статус | Что нужно |
 |---|---|---|
-| `action-exceptions` | ✅ отказывают внятно: `answer`/`hangup` без вызова и при незагруженной записи, замок на «Закрыть» и на неудавшемся открытии, переключатели «не беспокоить» при отказе оператора, приглашение в дом — не-администратору, неподтверждённому оператору, не-адресу, выгруженной записи, сетевому отказу и ответу без ссылки; временный доступ — не-администратору, недопустимому сроку, чужому объекту, неизвестному `pass_id`, адресу без подключённой услуги, сетевому отказу, ответу без ссылки и пропуску, оставшемуся после отзыва | `__init__.py`, `lock.py`, `switch.py` |
+| `action-exceptions` | ✅ отказывают внятно: `answer`/`hangup` без вызова и при незагруженной записи, `answer` — и при несостоявшейся связи, втором ответе во время разговора и вызове, закончившемся во время ответа (A-129), замок на «Закрыть» и на неудавшемся открытии, переключатели «не беспокоить» при отказе оператора, приглашение в дом — не-администратору, неподтверждённому оператору, не-адресу, выгруженной записи, сетевому отказу и ответу без ссылки; временный доступ — не-администратору, недопустимому сроку, чужому объекту, неизвестному `pass_id`, адресу без подключённой услуги, сетевому отказу, ответу без ссылки и пропуску, оставшемуся после отзыва | `__init__.py`, `lock.py`, `switch.py` |
 | `config-entry-unloading` | ✅ есть | — |
 | `docs-configuration-parameters` | ✅ таблица параметров go2rtc с умолчаниями и назначением | README (ru/en) |
 | `docs-installation-parameters` | ✅ что нужно до начала + таблица полей каждого шага настройки | README (ru/en) |
@@ -75,7 +75,7 @@ External reference:
 | `integration-owner` | ✅ `codeowners` | — |
 | `log-when-unavailable` | ✅ по фронту, одна строка на пропажу и одна на возвращение, с гранулярностью «вид данных + место»: баланс, домофоны, настройки экранов, камеры места, общедомовые камеры, сборка камер, замки, режим «не беспокоить» и пустой список адресов. О полной недоступности пишет ядро (`Error fetching … data` / `… recovered`), своего лога рядом нет; транспорт об отказах говорит только на `debug` — значимость определяет вызывающий | `coordinator.py:_note_failure`, `_note_success` |
 | `parallel-updates` | ✅ задано во всех шести платформах: `1` у `lock`/`switch` (координатор централизует входящие данные, но не ограничивает исходящие вызовы действий), `0` у остальных — у `camera` осознанно, потому что превью идёт мимо семафора и наплыв держат кэш снимка и `_snapshot_retry_after` | платформы |
-| `reauthentication-flow` | ✅ `async_step_reauth` / `async_step_reauth_confirm`; 401 поднимает `ConfigEntryAuthFailed` | `config_flow.py`, `coordinator.py` |
+| `reauthentication-flow` | ✅ `async_step_reauth` / `async_step_reauth_confirm`; 401 поднимает `ConfigEntryAuthFailed`. Правило требует, чтобы reauth чинил ту же учётную запись: у записей нет `unique_id`, поэтому `get_account` сверяет `account_id`/`subscriber_id` и при расхождении отказывает `wrong_account`, не меняя запись (S-31); устройство и `operator_id` записи сохраняются (S-14). Ошибки формы пока рисуются шагом `user` (A-142) | `config_flow.py`, `coordinator.py` |
 | `test-coverage` | ✅ «above 95% for all integration modules»: **каждый модуль выше 95%** | помодульный порог держит шаг CI «Enforce the per-module coverage floor»; текущие проценты — в отчёте coverage последнего CI-прогона (ADR-0015 §7) |
 
 **Silver blockers:** нет.
@@ -94,10 +94,10 @@ External reference:
 | `discovery-update-info` | n/a |
 | `docs-data-update` | ⚠️ нет описания update flow |
 | `docs-examples` | ✅ есть пример автоматизации в README |
-| `docs-known-limitations` | ⚠️ есть в feature/release docs; сверить canonical README |
+| `docs-known-limitations` | ⚠️ есть в feature/release docs; сверить canonical README. Кандидат в README — худший бюджет памяти архива и прокси клипов (около 0,5 GiB, [`ha-compatibility.md`](ha-compatibility.md#ограничения-ресурсов-архива), A-145) |
 | `docs-supported-devices` | ⚠️ нечётко |
 | `dynamic-devices` | 🟡 частично в master (A-125): новые camera IDs добавляются на обновлениях координатора; остальные платформы создают сущности при setup. Полное Gold-правило не закрыто |
-| `entity-disabled-by-default` | n/a |
+| `entity-disabled-by-default` | ✅ сущности истории движения камер (`event.py:ElektronnyGorodCameraHistoryEvent`) выключены по умолчанию: каждая включённая добавляет опрос API камеры, а нужна не всем. Камера, появившаяся после setup, получает такую же выключенную сущность (A-139) |
 | `exception-translations` | 🟡 частично: через `translation_key` переведены отказы замка (`cannot_lock`/`cannot_unlock`), вызова (`answer`/`hangup`), приглашения в дом (`invite_*`), временного доступа (`temp_access_*`) и DND (`dnd_*`); без перевода — около 17 `BrowseError`/`Unresolvable` в `media_source.py` (их текст человек видит в медиабраузере, например «Archive is temporarily unavailable»), `ConfigEntryAuthFailed` и `UpdateFailed` в `coordinator.py`, голый `Unauthorized` в `history_ws.py` и исключения самого HA |
 | `icon-translations` | n/a |
 | `reconfiguration-flow` | 🔴 нет |
