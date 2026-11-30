@@ -101,6 +101,20 @@ jobs:
           pip install pytest-homeassistant-custom-component==${{ matrix.phc-version }}
           pip install -r requirements_test.txt
 
+      # PyAV нужна remux-тестам `test_archive_hls.py`: PHC её не тянет, и без
+      # неё они молча пропускаются через importorskip. В рантайме PyAV ставит
+      # сам HA по requirements интеграции `stream`, поэтому пин берём из её
+      # manifest в установленном ядре — каждое плечо проверяет ту PyAV, с
+      # которой работает его версия HA, и пин не надо поднимать руками вместе
+      # с PHC. Импорт сразу после установки — гарантия, что тесты не уйдут в
+      # skip из-за сломанного колеса.
+      - name: Install PyAV pinned by HA stream
+        run: |
+          AV_REQ=$(python -c 'import importlib.util, json, pathlib; m = pathlib.Path(importlib.util.find_spec("homeassistant").origin).parent / "components/stream/manifest.json"; print(next(r for r in json.loads(m.read_text())["requirements"] if r.startswith("av==")))')
+          echo "PyAV из manifest stream: $AV_REQ"
+          pip install "$AV_REQ"
+          python -c 'import av; print("PyAV", av.__version__)'
+
       - name: Run pytest
         run: |
           pytest tests/ -v \
