@@ -36,16 +36,23 @@ _PREAUTH_PATH_PREFIXES = (
 _MAX_BLOCK_BODY_BYTES = 65536
 
 # Сигнатуры HTML-заглушки ServicePipe / WAF (APK 9.9.0 ve/c.java, ve/d.java + issue #107/#102).
-_SP_SHAPE1_RE = re.compile(r"""<p[^>]*\bid\s*=\s*["']REQUEST-ID["']""", re.IGNORECASE)
+#
+# S-32: разбор идёт синхронно в event loop, поэтому выражения обязаны быть
+# линейными на любом теле до 64 KiB. Атрибуты тега ограничены `[^<>]*`, а не
+# `[^>]*`: иначе с каждого `<p` перебор уходил до конца тела, и тело из
+# одних `<p` держало loop десятки секунд. По той же причине между переводом
+# строки и `id:` допускаются только пробелы и табуляция — `\s*` захватывал
+# все следующие переводы строки с каждого стартового.
+_SP_SHAPE1_RE = re.compile(r"""<p\b[^<>]*\bid\s*=\s*["']REQUEST-ID["']""", re.IGNORECASE)
 _SP_SHAPE1_ID_RE = re.compile(
-    r"""<p[^>]*\bid\s*=\s*["']REQUEST-ID["'][^>]*>\s*(?:ID:\s*)?([^<\r\n]+)""",
+    r"""<p\b[^<>]*\bid\s*=\s*["']REQUEST-ID["'][^<>]*>\s*(?:ID:\s*)?([^<\r\n]+)""",
     re.IGNORECASE,
 )
 _SP_SHAPE2_INFO_RE = re.compile(r"""\bid\s*=\s*["']info["']""", re.IGNORECASE)
 _SP_SHAPE2_DATETIME_RE = re.compile(r"""\bdatetime\s*:""", re.IGNORECASE)
 _SP_SHAPE2_IP_RE = re.compile(r"""\bip\s*:""", re.IGNORECASE)
 _SP_SHAPE2_ID_RE = re.compile(
-    r"""(?:<br\s*/?>\s*|\n\s*)id:\s*([^\s<]+)""",
+    r"""(?:<br\s*/?>|\n)[ \t]*id:\s*([^\s<]+)""",
     re.IGNORECASE,
 )
 

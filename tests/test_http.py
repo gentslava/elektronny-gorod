@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -498,6 +499,81 @@ async def test_servicepipe_detected_on_binary_error(http_client, fake_session) -
 
     assert exc_info.value.status == 403
     assert exc_info.value.request_id == "sp-r...90ab"
+
+
+_SHAPE2_PREFIX = "<div id='info'>ip: 0<br>datetime: 0"
+
+
+@pytest.mark.parametrize(
+    ("body", "is_block"),
+    [
+        pytest.param("<p" * 32768, False, id="shape1-open-tags"),
+        pytest.param("<p " * 21845, False, id="shape1-open-tags-spaced"),
+        pytest.param("<p id='REQUEST-ID'" * 3640, True, id="shape1-id-unclosed"),
+        pytest.param(
+            _SHAPE2_PREFIX + "\n" * (65536 - len(_SHAPE2_PREFIX)),
+            True,
+            id="shape2-newlines",
+        ),
+        pytest.param(
+            _SHAPE2_PREFIX + "\n " * ((65536 - len(_SHAPE2_PREFIX)) // 2),
+            True,
+            id="shape2-indented-newlines",
+        ),
+    ],
+)
+async def test_servicepipe_detection_is_linear_on_hostile_body(
+    http_client, fake_session, body: str, is_block: bool
+) -> None:
+    """Разбор 64 KiB тела не замирает (S-32).
+
+    Распознавание идёт синхронно в event loop: регулярное выражение с
+    квадратичным перебором на таком теле держало весь Home Assistant
+    десятки секунд. Порог щедрый — линейный разбор занимает миллисекунды.
+    """
+    fake_session.get = AsyncMock(return_value=_html_response(200, body))
+
+    started = time.perf_counter()
+    if is_block:
+        with pytest.raises(ServicePipeBlockError):
+            await http_client.get("/rest/v3/subscriber-places")
+    else:
+        await http_client.get("/rest/v3/subscriber-places")
+    elapsed = time.perf_counter() - started
+
+    assert elapsed < 1.0, f"разбор тела занял {elapsed:.1f} с"
+
+
+@pytest.mark.parametrize(
+    ("body", "expected_id"),
+    [
+        pytest.param(
+            "<html>\n<p class='x'\n id=\"REQUEST-ID\" data-a='1'>\n  ID: sp-req-aaaa1111bbbb</p>",
+            "sp-r...bbbb",
+            id="shape1-multiline-tag",
+        ),
+        pytest.param(
+            "<div id='info'>ip: 0<br>datetime: 0<br>\r\n\t id: sp-info-cccc2222</div>",
+            "sp-i...2222",
+            id="shape2-br-then-crlf",
+        ),
+        pytest.param(
+            "<div id='info'>ip: 0<br>datetime: 0<br />id: sp-info-dddd3333</div>",
+            "sp-i...3333",
+            id="shape2-self-closing-br",
+        ),
+    ],
+)
+async def test_servicepipe_request_id_layout_variants(
+    http_client, fake_session, body: str, expected_id: str
+) -> None:
+    """Номер запроса находится при переносах внутри тега и после `<br>`."""
+    fake_session.get = AsyncMock(return_value=_html_response(403, body))
+
+    with pytest.raises(ServicePipeBlockError) as exc_info:
+        await http_client.get("/rest/v3/subscriber-places")
+
+    assert exc_info.value.request_id == expected_id
 
 
 @pytest.mark.parametrize("status", [400, 500])
