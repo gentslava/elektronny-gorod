@@ -392,7 +392,7 @@ class DoorbellCallController:
             # accept/async_answer парсят SDP-offer из сети (untrusted). При сбое, отказе или
             # отмене на любом шаге откатываем только ресурсы этой попытки (локальный stop
             # непубликованного моста без remote DELETE, sink, принадлежащий held-менеджер)
-            # и выводим фазу из `connecting` в `error` (P1-1 / A-122).
+            # и выводим фазу из `connecting` (P1-1 / A-122, `_fail_answer`).
             try:
                 bridge, on_downlink = await self._setup_audio_bridge(call)
                 if held_manager is not None:
@@ -419,11 +419,7 @@ class DoorbellCallController:
             except Exception:  # noqa: BLE001 — degrade: мост и held снять, экран живёт от FCM
                 LOGGER.warning("SIP answer: accept/register упал — снимаю мост (degrade)",
                                exc_info=True)
-                # Контракт `error` (review P2): терминальное состояние неудачного
-                # ответа. Естественно сбрасывается следующим `ended`/CANCEL/новым
-                # `ring`; карточка вызова (Slice 3b) сама гасит error по таймеру —
-                # авто-переход в `ended` намеренно отложен до появления потребителя.
-                self._emit_call_state(CALL_STATE_ERROR)
+                self._fail_answer()
                 await self._rollback_aborted_answer(bridge, held_manager)
                 return False
             except BaseException:
@@ -441,9 +437,21 @@ class DoorbellCallController:
                 self._fire_call_state(True)
                 self._schedule_call_timeout()
             else:
-                self._emit_call_state(CALL_STATE_ERROR)
+                self._fail_answer()
                 await self._rollback_aborted_answer(bridge, held_manager)
             return ok
+
+    @callback
+    def _fail_answer(self) -> None:
+        """Неудачный ответ — терминальная фаза `error`.
+
+        Из `error` фазу возвращает в `idle` `_schedule_idle_reset` (A-72).
+        Если за время ответа фаза ушла из `connecting`, вызов кончился без
+        нас: гость повесил трубку (CANCEL/BYE) или пришёл FCM `ended`, и
+        `ended` уже опубликован. `error` поверх него сообщил бы о сбое связи
+        на звонке, который просто закончился."""
+        if self._call_state == CALL_STATE_CONNECTING:
+            self._emit_call_state(CALL_STATE_ERROR)
 
     @callback
     def handle_door_opened(self, access_control_id: str) -> None:

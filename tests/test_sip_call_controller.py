@@ -376,6 +376,43 @@ async def test_answer_tears_down_bridge_when_accept_raises():
     assert c._bridge is None
 
 
+async def test_guest_hanging_up_during_answer_ends_call_not_error():
+    """Гость повесил трубку, пока поднимался мост, — вызов `ended`, не `error`.
+
+    CANCEL с панели приходит, пока ответ ещё строит мост: держимое плечо
+    уже отпущено, и `accept` ему отказывает. Раньше контроллер принимал
+    этот отказ за сбой связи и после «Завершён» показывал «Ошибка» — на
+    звонке, который просто закончился. Ресурсы попытки ответа при этом
+    всё равно откатываются.
+    """
+    c = _go2rtc_controller()
+    c.handle_signal(_ring())
+    held = _manager_mock(holding=True, in_call=False)
+    held.accept = AsyncMock(return_value=False)  # плечо отпущено CANCEL-ом
+    c._manager = held
+
+    async def _start_while_guest_hangs_up() -> None:
+        c._on_ring_cancelled()  # CANCEL пришёл, пока мост поднимался
+
+    with patch(f"{_CC}.AudioBridge") as BridgeCls, patch(
+        f"{_CC}.detect_lan_ip", return_value="1.2.3.4"
+    ), patch(f"{_CC}.remove_audio_stream", new=AsyncMock()), patch(
+        f"{_CC}.async_get_clientsession"
+    ):
+        bridge = BridgeCls.return_value
+        bridge.start = AsyncMock(side_effect=_start_while_guest_hangs_up)
+        bridge.stop = AsyncMock()
+        ok = await c.async_answer()
+
+    assert ok is False
+    assert _call_states(c._hass) == [
+        CALL_STATE_RINGING, CALL_STATE_CONNECTING, CALL_STATE_ENDED,
+    ]
+    bridge.stop.assert_awaited_once()  # мост попытки не утёк
+    assert c._bridge is None
+    assert c._uplink_sink is None
+
+
 async def test_hangup_tears_down_manager(controller):
     controller._manager = MagicMock()
     controller._manager.async_end = AsyncMock()
