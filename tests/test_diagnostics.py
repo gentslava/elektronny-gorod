@@ -26,21 +26,21 @@ _SENSITIVE_MARKERS = (
     "go2rtc-pass-secret",
     "go2rtc-user-secret",
     "Иван Иванов",
-    "1131686",
-    "Pixel 7; account=1131686",  # user_agent несёт account_id
+    "1000001",
+    "Pixel 7; account=1000001",  # user_agent несёт account_id
 )
 
 
 def _make_entry() -> MockConfigEntry:
     return MockConfigEntry(
         domain=DOMAIN,
-        title="Иван Иванов (1131686)",
+        title="Иван Иванов (1000001)",
         data={
             "access_token": "supersecret-access",
             "refresh_token": "supersecret-refresh",
-            "user_agent": "Pixel 7; account=1131686",
+            "user_agent": "Pixel 7; account=1000001",
             "operator_id": 42,
-            "account_id": 1131686,
+            "account_id": 1000001,
             "subscriber_id": 999,
             "use_go2rtc": True,
             "go2rtc_base_url": "http://127.0.0.1:1984",

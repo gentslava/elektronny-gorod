@@ -147,14 +147,14 @@ def test_auth_path_markers_contains_auth():
 
 @pytest.mark.parametrize("path,expected", [
     # numeric identifier (phone / contract / account)
-    ("/auth/v2/login/1131686", "/auth/v2/login/***"),
+    ("/auth/v2/login/1000001", "/auth/v2/login/***"),
     ("/auth/v2/login/79991234567", "/auth/v2/login/***"),
     ("/auth/v2/login/+79991234567", "/auth/v2/login/***"),
     ("/auth/v2/auth/79991234567/password", "/auth/v2/auth/***/password"),
     ("/auth/v3/auth/+79991234567/confirmation", "/auth/v3/auth/***/confirmation"),
     ("/auth/v2/confirmation/79991234567", "/auth/v2/confirmation/***"),
     # full URL
-    ("https://myhome.proptech.ru/auth/v2/login/1131686",
+    ("https://myhome.proptech.ru/auth/v2/login/1000001",
      "https://myhome.proptech.ru/auth/v2/login/***"),
 ])
 def test_redact_path_masks_auth_identifiers(path, expected):

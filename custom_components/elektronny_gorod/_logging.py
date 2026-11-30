@@ -105,7 +105,7 @@ def is_auth_path(url_or_path: str) -> bool:
 # camera_id и т.д.) не маскируются, т.к. это не PII, а internal references.
 #
 # Примеры:
-#   /auth/v2/login/1131686                  → /auth/v2/login/***
+#   /auth/v2/login/1000001                  → /auth/v2/login/***
 #   /auth/v2/auth/+79991234567/password     → /auth/v2/auth/***/password
 #   /auth/v3/auth/79991234567/confirmation  → /auth/v3/auth/***/confirmation
 #

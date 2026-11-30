@@ -86,7 +86,7 @@ async def test_bearer_omitted_on_preauth_login(http_client, fake_session):
     """Pre-auth /auth/v2/login/{phone} не должен получать Authorization header,
     даже если access_token присутствует. Иначе backend видит expired Bearer
     и отдаёт 401 — блокируя reauth flow."""
-    await http_client.get("/auth/v2/login/1131686")
+    await http_client.get("/auth/v2/login/1000001")
 
     fake_session.get.assert_awaited_once()
     sent_headers = fake_session.get.await_args.kwargs["headers"]
@@ -95,7 +95,7 @@ async def test_bearer_omitted_on_preauth_login(http_client, fake_session):
 
 async def test_bearer_omitted_on_preauth_password(http_client, fake_session):
     """Pre-auth /auth/v2/auth/{phone}/password — то же, без Bearer."""
-    await http_client.post("/auth/v2/auth/1131686/password", '{"login": "x"}')
+    await http_client.post("/auth/v2/auth/1000001/password", '{"login": "x"}')
 
     fake_session.post.assert_awaited_once()
     sent_headers = fake_session.post.await_args.kwargs["headers"]
@@ -131,7 +131,7 @@ async def test_bearer_does_not_leak_across_requests(http_client, fake_session):
     assert "authorization" in first_headers
 
     # Запрос #2 — pre-auth, Bearer НЕ должен утечь.
-    await http_client.get("/auth/v2/login/1131686")
+    await http_client.get("/auth/v2/login/1000001")
     second_headers = fake_session.get.await_args.kwargs["headers"]
     assert "authorization" not in {k.lower() for k in second_headers}
 
@@ -147,9 +147,9 @@ async def test_error_log_redacts_phone_in_auth_path(http_client, fake_session, c
 
     with caplog.at_level(logging.DEBUG, logger="custom_components.elektronny_gorod.const"):
         with pytest.raises(Exception):
-            await http_client.get("/auth/v2/login/1131686")
+            await http_client.get("/auth/v2/login/1000001")
 
-    assert "1131686" not in caplog.text
+    assert "1000001" not in caplog.text
     assert "/auth/v2/login/***" in caplog.text
 
 
