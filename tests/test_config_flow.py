@@ -814,6 +814,79 @@ async def _reauth_with_token(hass: HomeAssistant, entry: MockConfigEntry):
     return result
 
 
+@pytest.mark.parametrize(
+    "subscriber",
+    [
+        pytest.param({"name": "Ivan", "accountId": "999", "id": 2104659}, id="account"),
+        pytest.param({"name": "Ivan", "accountId": "1131686", "id": 777}, id="subscriber"),
+    ],
+)
+async def test_reauth_into_another_account_leaves_entry_untouched(
+    hass: HomeAssistant, mock_api: MagicMock, subscriber: dict
+) -> None:
+    """Вход в чужой аккаунт не переписывает запись (S-31).
+
+    Иначе запись под прежним именем молча начинает показывать камеры и
+    замки другого счёта, а её собственный аккаунт пропадает из HA.
+    """
+    entry = _existing_entry(hass, access_token="OLD_AT")
+    before = dict(entry.data)
+    mock_api.query_profile = AsyncMock(return_value={"subscriber": subscriber})
+
+    result = await _reauth_with_token(hass, entry)
+
+    assert result["type"] == FlowResultType.ABORT
+    assert result["reason"] == "wrong_account"
+    assert result["description_placeholders"] == {"account": entry.title}
+    assert dict(entry.data) == before
+
+
+async def test_reauth_matches_account_across_stored_types(
+    hass: HomeAssistant, mock_api: MagicMock
+) -> None:
+    """Тот же аккаунт узнаётся, даже если номера в записи хранятся иначе.
+
+    Профиль отдаёт `accountId` строкой, а `id` числом; запись, заведённая
+    другой версией, может хранить их наоборот — это не другой аккаунт.
+    """
+    entry = _existing_entry(
+        hass, access_token="OLD_AT", account_id=1131686, subscriber_id="2104659"
+    )
+
+    result = await _reauth_with_token(hass, entry)
+
+    assert result["reason"] == "reauth_successful"
+    assert entry.data[CONF_ACCESS_TOKEN] == "FRESH_AT"
+
+
+async def test_reauth_of_entry_without_account_ids_still_works(
+    hass: HomeAssistant, mock_api: MagicMock
+) -> None:
+    """Запись без номеров счёта и абонента чинится, как и раньше.
+
+    Самые первые версии их не сохраняли, а миграции не дописывают: сверять
+    не с чем, и отказ оставил бы такую запись без способа починки.
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=3,
+        title="Ivan",
+        data={
+            CONF_NAME: "Ivan",
+            CONF_ACCESS_TOKEN: "OLD_AT",
+            CONF_REFRESH_TOKEN: "OLD_RT",
+            CONF_OPERATOR_ID: "1",
+            CONF_USER_AGENT: json.dumps(_STORED_UA),
+        },
+    )
+    entry.add_to_hass(hass)
+
+    result = await _reauth_with_token(hass, entry)
+
+    assert result["reason"] == "reauth_successful"
+    assert entry.data[CONF_ACCESS_TOKEN] == "FRESH_AT"
+
+
 async def test_reauth_keeps_the_stored_device(
     hass: HomeAssistant, mock_api: MagicMock
 ) -> None:

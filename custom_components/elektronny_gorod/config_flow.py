@@ -51,6 +51,24 @@ from .time import Time
 from .go2rtc import entry_option_or_data, normalize_base_url, validate_go2rtc
 
 
+def _is_same_account(stored: Mapping[str, Any], fresh: Mapping[str, Any]) -> bool:
+    """Вошли ли в тот же счёт и того же абонента, что сохранены в записи.
+
+    Канон Home Assistant сверяет `unique_id`, но у записей интеграции его
+    нет, поэтому сверяются сами номера. Сравнение строковое: профиль отдаёт
+    `accountId` строкой, а `id` числом, и запись могла сохранить их иначе.
+    Номер, которого в записи нет, не сверяется: самые первые версии их не
+    сохраняли, миграции не дописывают, и отказ оставил бы такую запись без
+    способа починки. Имя аккаунта не сверяется вовсе — оператор вправе его
+    сменить.
+    """
+    return all(
+        str(stored[key]) == str(fresh[key])
+        for key in (CONF_ACCOUNT_ID, CONF_SUBSCRIBER_ID)
+        if stored.get(key) is not None
+    )
+
+
 class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
     """Elektronny Gorod config flow."""
 
@@ -337,9 +355,17 @@ class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
         # Переавторизация: ядро знает, какую запись чинить, поэтому искать её
         # сравнением полей не нужно. `data_updates` дописывает поверх
         # существующих данных, так что настройки go2rtc сохраняются сами.
+        # Но вошли ли в тот же аккаунт, ядро не знает (S-31): без проверки
+        # запись под прежним именем молча переезжала на чужой счёт.
         if self.source == SOURCE_REAUTH:
+            reauth_entry = self._get_reauth_entry()
+            if not _is_same_account(reauth_entry.data, data):
+                return self.async_abort(
+                    reason="wrong_account",
+                    description_placeholders={"account": reauth_entry.title},
+                )
             return self.async_update_reload_and_abort(
-                self._get_reauth_entry(), data_updates=data
+                reauth_entry, data_updates=data
             )
 
         # Повторная настройка руками: ту же учётную запись добавляют ещё раз.
