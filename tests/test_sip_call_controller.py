@@ -12,6 +12,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+
 from custom_components.elektronny_gorod.const import (
     CALL_STATE_ACTIVE,
     CALL_STATE_CONNECTING,
@@ -222,7 +224,9 @@ def test_switch_detaches_old_manager_callbacks(controller):
 
 
 async def test_answer_refused_without_active_call(controller):
-    assert await controller.async_answer() is False
+    with pytest.raises(ServiceValidationError) as err:
+        await controller.async_answer()
+    assert err.value.translation_key == "no_active_call"
     controller._api.mint_sip_device.assert_not_called()
 
 
@@ -231,7 +235,9 @@ async def test_answer_refused_without_fcm_token():
     api.mint_sip_device = AsyncMock()
     c = DoorbellCallController(_hass(), api, lambda: None)
     c.handle_signal(_ring())
-    assert await c.async_answer() is False
+    with pytest.raises(HomeAssistantError) as err:
+        await c.async_answer()
+    assert err.value.translation_key == "answer_failed"
     api.mint_sip_device.assert_not_called()
 
 
@@ -241,9 +247,8 @@ async def test_answer_mints_for_active_call_and_drives_manager(controller):
         mgr = MgrCls.return_value
         mgr.in_call = False
         mgr.async_answer = AsyncMock(return_value=True)
-        ok = await controller.async_answer()
+        await controller.async_answer()
 
-    assert ok is True
     # SipManager сконструирован с FCM-токеном (для REGISTER push-params).
     assert MgrCls.call_args.args[0] == "FCMTOK"
     # mint привязан к ids активного вызова (Call-ID binding).
@@ -259,12 +264,42 @@ async def test_answer_refused_when_already_in_call(controller):
         mgr = MgrCls.return_value
         mgr.in_call = False
         mgr.async_answer = AsyncMock(return_value=True)
-        assert await controller.async_answer() is True
+        await controller.async_answer()
         # второй answer при активном разговоре → отказ, новый mint не вызывается.
         mgr.in_call = True
         controller._api.mint_sip_device.reset_mock()
-        assert await controller.async_answer() is False
+        with pytest.raises(ServiceValidationError) as err:
+            await controller.async_answer()
+        assert err.value.translation_key == "call_already_active"
         controller._api.mint_sip_device.assert_not_called()
+
+
+async def test_answer_after_window_during_conversation_names_the_conversation(
+    controller, freezer
+):
+    """Второй answer, дождавшийся лока после окна ответа, видит разговор.
+
+    Окно ответа истекает, а разговор идёт: `current_call()` уже `None`.
+    Проверка разговора стоит первой, иначе причина была бы «нет вызова»
+    на экране, где идёт разговор."""
+    from datetime import timedelta
+
+    from custom_components.elektronny_gorod.const import (
+        DOORBELL_CALL_WINDOW_FALLBACK_SEC,
+    )
+
+    controller.handle_signal(_ring())
+    with patch(_MGR_PATH) as MgrCls:
+        mgr = MgrCls.return_value
+        mgr.in_call = False
+        mgr.async_answer = AsyncMock(return_value=True)
+        await controller.async_answer()
+        mgr.in_call = True
+        freezer.tick(timedelta(seconds=DOORBELL_CALL_WINDOW_FALLBACK_SEC + 1))
+        assert controller.current_call() is None
+        with pytest.raises(ServiceValidationError) as err:
+            await controller.async_answer()
+        assert err.value.translation_key == "call_already_active"
 
 
 _CC = "custom_components.elektronny_gorod.sip.call_controller"
@@ -292,9 +327,8 @@ async def test_answer_with_go2rtc_sets_up_bridge():
         mgr = MgrCls.return_value
         mgr.in_call = False
         mgr.async_answer = AsyncMock(return_value=True)
-        ok = await c.async_answer()
+        await c.async_answer()
 
-    assert ok is True
     bridge.start.assert_awaited_once()
     assert mgr.async_answer.await_args.kwargs["on_downlink"] is bridge.feed_downlink
     # upsert на accept не происходит — gw проверяется отсутствием патча upsert_audio_stream; реальная проверка в test_call_camera.py
@@ -344,9 +378,10 @@ async def test_answer_tears_down_bridge_when_accept_returns_false():
         bridge = BridgeCls.return_value
         bridge.start = AsyncMock()
         bridge.stop = AsyncMock()
-        ok = await c.async_answer()
+        with pytest.raises(HomeAssistantError) as err:
+            await c.async_answer()
 
-    assert ok is False
+    assert err.value.translation_key == "answer_failed"
     bridge.stop.assert_awaited_once()  # мост закрыт на неуспешном accept
     assert c._bridge is None  # не сохранён → не течёт
 
@@ -369,11 +404,50 @@ async def test_answer_tears_down_bridge_when_accept_raises():
         bridge = BridgeCls.return_value
         bridge.start = AsyncMock()
         bridge.stop = AsyncMock()
-        ok = await c.async_answer()
+        with pytest.raises(HomeAssistantError) as err:
+            await c.async_answer()
 
-    assert ok is False
+    assert err.value.translation_key == "answer_failed"
     bridge.stop.assert_awaited_once()  # мост закрыт несмотря на исключение в accept
     assert c._bridge is None
+
+
+async def test_guest_hanging_up_during_answer_ends_call_not_error():
+    """Гость повесил трубку, пока поднимался мост, — вызов `ended`, не `error`.
+
+    CANCEL с панели приходит, пока ответ ещё строит мост: держимое плечо
+    уже отпущено, и `accept` ему отказывает. Раньше контроллер принимал
+    этот отказ за сбой связи и после «Завершён» показывал «Ошибка» — на
+    звонке, который просто закончился. Ресурсы попытки ответа при этом
+    всё равно откатываются.
+    """
+    c = _go2rtc_controller()
+    c.handle_signal(_ring())
+    held = _manager_mock(holding=True, in_call=False)
+    held.accept = AsyncMock(return_value=False)  # плечо отпущено CANCEL-ом
+    c._manager = held
+
+    async def _start_while_guest_hangs_up() -> None:
+        c._on_ring_cancelled()  # CANCEL пришёл, пока мост поднимался
+
+    with patch(f"{_CC}.AudioBridge") as BridgeCls, patch(
+        f"{_CC}.detect_lan_ip", return_value="1.2.3.4"
+    ), patch(f"{_CC}.remove_audio_stream", new=AsyncMock()), patch(
+        f"{_CC}.async_get_clientsession"
+    ):
+        bridge = BridgeCls.return_value
+        bridge.start = AsyncMock(side_effect=_start_while_guest_hangs_up)
+        bridge.stop = AsyncMock()
+        with pytest.raises(ServiceValidationError) as err:
+            await c.async_answer()
+
+    assert err.value.translation_key == "call_ended_during_answer"
+    assert _call_states(c._hass) == [
+        CALL_STATE_RINGING, CALL_STATE_CONNECTING, CALL_STATE_ENDED,
+    ]
+    bridge.stop.assert_awaited_once()  # мост попытки не утёк
+    assert c._bridge is None
+    assert c._uplink_sink is None
 
 
 async def test_hangup_tears_down_manager(controller):
@@ -423,9 +497,8 @@ async def test_hangup_during_answer_does_not_orphan_bridge():
         hangup_task = asyncio.create_task(c.async_hangup())
         await asyncio.sleep(0)  # дать hangup попытаться войти (должен ждать лок)
         release.set()  # отпускаем bridge.start → answer достроит мост
-        answered, _ = await asyncio.gather(answer_task, hangup_task)
+        await asyncio.gather(answer_task, hangup_task)  # ответ состоялся
 
-    assert answered is True
     bridge.stop.assert_awaited_once()  # мост снят hangup'ом (не утёк)
     assert c._bridge is None  # нет orphaned ffmpeg/порта
 
@@ -458,8 +531,7 @@ async def test_answer_accepts_held_invite_without_reregister():
     held = _manager_mock(holding=True, in_call=False)
     held.accept = AsyncMock(return_value=True)
     c._manager = held  # имитируем поднятый hold
-    ok = await c.async_answer()
-    assert ok is True
+    await c.async_answer()
     held.accept.assert_awaited_once()  # accept держимого INVITE
     held.async_answer.assert_not_called()  # без повторного register-on-answer
 
@@ -581,9 +653,8 @@ async def test_answer_creates_uplink_sink_with_downlink_pt():
         mgr.in_call = False
         mgr.holding = False
         mgr.async_answer = AsyncMock(return_value=True)
-        ok = await c.async_answer()
+        await c.async_answer()
 
-    assert ok is True
     SinkCls.assert_called_once_with(_DOWNLINK_PT)
     assert c._uplink_sink is SinkCls.return_value
 
@@ -639,9 +710,10 @@ async def test_uplink_sink_cleared_when_accept_fails():
         bridge = BridgeCls.return_value
         bridge.start = AsyncMock()
         bridge.stop = AsyncMock()
-        ok = await c.async_answer()
+        with pytest.raises(HomeAssistantError) as err:
+            await c.async_answer()
 
-    assert ok is False
+    assert err.value.translation_key == "answer_failed"
     assert c._uplink_sink is None
 
 
@@ -672,8 +744,7 @@ async def test_call_state_connecting_then_active_on_answer(controller):
         mgr.in_call = False
         mgr.holding = False
         mgr.async_answer = AsyncMock(return_value=True)
-        ok = await controller.async_answer()
-    assert ok is True
+        await controller.async_answer()
     states = _call_states(controller._hass)
     assert CALL_STATE_CONNECTING in states
     assert states[-1] == CALL_STATE_ACTIVE
@@ -704,8 +775,9 @@ async def test_call_state_error_emitted_when_accept_raises():
         bridge = BridgeCls.return_value
         bridge.start = AsyncMock()
         bridge.stop = AsyncMock()
-        ok = await c.async_answer()
-    assert ok is False
+        with pytest.raises(HomeAssistantError) as err:
+            await c.async_answer()
+    assert err.value.translation_key == "answer_failed"
     assert CALL_STATE_ERROR in _call_states(c._hass)
 
 
@@ -1365,7 +1437,7 @@ async def test_fallback_answer_keeps_call_when_other_panel_rings():
         c.handle_signal(_ring(ac="B", call_id="c2"))
         _drop_tasks(tasks)
         gate.set()
-        assert await answer is True
+        await answer
 
     call = c.current_call()
     assert call is not None and call.call_id == "c1", "разговор приписан звонку B"
@@ -1390,7 +1462,7 @@ async def test_fallback_answer_keeps_call_after_fcm_ended():
         await asyncio.sleep(0)
         c.handle_signal(_ended(ac="A", call_id="c1"))
         gate.set()
-        assert await answer is True
+        await answer
 
     call = c.current_call()
     assert call is not None and call.call_id == "c1"
@@ -1448,7 +1520,7 @@ async def test_ring_of_other_panel_during_answer_is_ignored(window):
 
     assert tasks == [], "звонок B поставил смену звонящего"
     gate.set()
-    assert await answer is True
+    await answer
     held.detach.assert_not_called()
     held.async_hangup.assert_not_awaited()
     held.async_end.assert_not_awaited()
@@ -1475,7 +1547,7 @@ async def test_ring_of_other_panel_during_fallback_answer_is_ignored():
 
         assert tasks == [], "звонок B поставил hold"
         gate.set()
-        assert await answer is True
+        await answer
 
     payloads = _call_state_payloads(c._hass)
     assert [p["call_id"] for p in payloads if p["state"] == CALL_STATE_RINGING] == ["c1"]
@@ -1497,7 +1569,7 @@ async def test_duplicate_ring_during_fallback_answer_is_ignored():
 
         assert tasks == [], "дубль поставил hold"
         gate.set()
-        assert await answer is True
+        await answer
 
     assert _call_states(c._hass) == [
         CALL_STATE_RINGING, CALL_STATE_CONNECTING, CALL_STATE_ACTIVE,
@@ -1616,7 +1688,7 @@ async def test_answer_cancel_during_bridge_setup_releases_held_manager_and_watch
     assert not c._answer_lock.locked()
 
 
-async def test_answer_bridge_oserror_releases_held_manager_and_returns_false():
+async def test_answer_bridge_oserror_releases_held_manager_and_reports_failure():
     """A-122: OSError в _setup_audio_bridge до accept освобождает held_manager и не делает remote DELETE."""
     c, tasks = _collecting_controller()
     c._go2rtc = MagicMock(base_url="http://127.0.0.1:1984", headers={})
@@ -1631,8 +1703,10 @@ async def test_answer_bridge_oserror_releases_held_manager_and_returns_false():
         patch(f"{_CC}.detect_lan_ip", side_effect=OSError("no udp socket")),
         patch(f"{_CC}.remove_audio_stream", new=AsyncMock()) as remove_stream,
     ):
-        assert await c.async_answer() is False
+        with pytest.raises(HomeAssistantError) as err:
+            await c.async_answer()
 
+    assert err.value.translation_key == "answer_failed"
     held.detach.assert_called_once()
     held.async_hangup.assert_awaited_once()
     remove_stream.assert_not_awaited()
@@ -1697,7 +1771,7 @@ async def test_answer_cancel_during_held_accept_cleans_bridge_manager_and_allows
         next_mgr = _manager_mock(holding=True, in_call=False)
         next_mgr.accept = AsyncMock(return_value=True)
         c._manager = next_mgr
-        assert await c.async_answer() is True
+        await c.async_answer()
         assert c._bridge is bridge
         assert await c.async_hangup() is True
         remove_stream.assert_awaited_once()
@@ -1736,3 +1810,32 @@ async def test_switch_caller_resets_displaced_panel_to_idle_without_ended(
     assert [
         p["state"] for p in _call_state_payloads(c._hass) if p["access_control_id"] == "A"
     ] == [CALL_STATE_RINGING, CALL_STATE_IDLE, CALL_STATE_RINGING]
+
+
+@pytest.mark.parametrize("end_first", ["fcm_ended", "sip_cancel"])
+def test_ended_panel_resets_to_idle_when_another_panel_rings(controller, end_first):
+    """Звонок второй панели не оставляет первую в `ended`.
+
+    После конца вызова фазу в `idle` возвращает таймер через несколько
+    секунд. Если в эти секунды звонит другая панель, её `ringing` таймер
+    отменяет, а сброс вытесненной панели (A-121) срабатывал только для
+    звонящей, не для уже завершённой. Сенсор первой панели оставался в
+    `ended` до её следующего звонка.
+    """
+    controller.handle_signal(_ring(place="P1", ac="A", call_id="c1"))
+    if end_first == "fcm_ended":
+        controller.handle_signal(_ended(place="P1", ac="A", call_id="c1"))
+    else:
+        controller._on_ring_cancelled()
+    controller.handle_signal(_ring(place="P1", ac="B", call_id="c2"))
+
+    payloads = _call_state_payloads(controller._hass)
+    assert [(p["access_control_id"], p["state"]) for p in payloads] == [
+        ("A", CALL_STATE_RINGING),
+        ("A", CALL_STATE_ENDED),
+        ("A", CALL_STATE_IDLE),
+        ("B", CALL_STATE_RINGING),
+    ]
+    assert payloads[2]["place_id"] == "P1"
+    assert payloads[2]["call_id"] is None
+    assert payloads[2]["started_at"] is None

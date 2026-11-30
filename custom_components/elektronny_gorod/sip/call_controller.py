@@ -29,6 +29,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import dt as dt_util
 
@@ -39,6 +40,7 @@ from ..const import (
     CALL_STATE_ERROR,
     CALL_STATE_IDLE,
     CALL_STATE_RINGING,
+    DOMAIN,
     DOORBELL_CALL_WINDOW_FALLBACK_SEC,
     EVENT_CALL_STATE,
     LOGGER,
@@ -48,8 +50,10 @@ from .bridge import AudioBridge, detect_lan_ip
 from .manager import SipManager
 from .uplink import UplinkSink
 
-# mint SIP-кредов — на критическом пути hold/ответа. Жёсткий таймаут, чтобы зависший
-# POST не «съел» окно вызова (http.py без ClientTimeout, A-21).
+# mint SIP-кредов — на критическом пути hold/ответа. Общий REST-таймаут `http.py`
+# (`_REST_TIMEOUT`, 30 с, A-21) сравним со всем окном ответа (~30–35 с): зависший
+# POST «съел» бы его целиком. Свой кап короче — REGISTER/INVITE успеют в окно,
+# а при отказе экран вызова деградирует, пока звонок ещё идёт.
 _MINT_TIMEOUT_SEC = 8.0
 
 # Аудио-мост downlink: фикс HTTP-порт ffmpeg-сервера + имя go2rtc-стрима вызова.
@@ -209,20 +213,19 @@ class DoorbellCallController:
         task = self._start_or_switch_ring_task(active)
         if task is None:
             return
-        prev_active = self._active
+        displaced = self._displaced_panel()
         self._active = active
-        if (
-            prev_active is not None
-            and (prev_active.place_id, prev_active.access_control_id)
-            != (active.place_id, active.access_control_id)
+        if displaced is not None and displaced != (
+            active.place_id, active.access_control_id
         ):
-            # Вытесняемый домофон сходит с `ringing` в `idle` (не `ended`, чтобы
-            # общая карточка переключилась на новый вызов без экрана «Завершён», A-121).
+            # Вытесняемый домофон сходит в `idle` (не `ended`, чтобы общая
+            # карточка переключилась на новый вызов без экрана «Завершён», A-121).
+            place_id, access_control_id = displaced
             self._hass.bus.async_fire(
                 EVENT_CALL_STATE,
                 {
-                    "place_id": prev_active.place_id,
-                    "access_control_id": prev_active.access_control_id,
+                    "place_id": place_id,
+                    "access_control_id": access_control_id,
                     "state": CALL_STATE_IDLE,
                     "call_id": None,
                     "started_at": None,
@@ -231,6 +234,20 @@ class DoorbellCallController:
         self._emit_call_state(CALL_STATE_RINGING)
         self._schedule_ring_timeout()  # страховка залипшего ringing (нет `ended`)
         self._hass.async_create_task(task)
+
+    @callback
+    def _displaced_panel(self) -> tuple[str | None, str | None] | None:
+        """Панель, чью фазу вытесняет новый `ring`: (place_id, access_control_id).
+
+        Это звонящая панель (A-121) либо панель, чей вызов уже кончился, но
+        ещё не вернулся в `idle`: `ringing` нового звонка отменит таймер
+        этого возврата (`_emit_call_state`), и без сброса здесь её сенсор
+        остался бы в `ended`/`error`."""
+        if self._active is not None:
+            return self._active.place_id, self._active.access_control_id
+        if self._call_state in (CALL_STATE_ENDED, CALL_STATE_ERROR):
+            return self._last_place_id, self._last_ac
+        return None
 
     def _start_or_switch_ring_task(self, active: ActiveCall) -> Any:
         """Validate ring ownership against any live SIP manager and return hold coroutine."""
@@ -308,6 +325,11 @@ class DoorbellCallController:
                 return parsed
         return dt_util.utcnow() + timedelta(seconds=DOORBELL_CALL_WINDOW_FALLBACK_SEC)
 
+    @property
+    def in_conversation(self) -> bool:
+        """Идёт ли отвеченный разговор — и после истечения окна ответа."""
+        return self._manager is not None and self._manager.in_call
+
     def current_call(self, now: datetime | None = None) -> ActiveCall | None:
         """Активный вызов, если он есть и окно ещё не истекло; иначе None."""
         if self._active is None:
@@ -356,28 +378,36 @@ class DoorbellCallController:
             self._schedule_hold_timeout()
 
     # ---- сервисы answer / hangup ----
-    def _validate_answer_preconditions(self) -> tuple[ActiveCall, str] | None:
-        """Check under `_answer_lock` whether `async_answer` may proceed."""
+    def _validate_answer_preconditions(self) -> tuple[ActiveCall, str]:
+        """Check under `_answer_lock` whether `async_answer` may proceed.
+
+        Вызов мог кончиться, пока ответ ждал лок, — та же причина, что у
+        сервиса без звонка. Без FCM-токена REGISTER не отправить (push-params),
+        для человека это та же несостоявшаяся связь. Идущий разговор
+        проверяется первым: окно ответа могло истечь, а разговор — нет."""
+        if self.in_conversation:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="call_already_active"
+            )
         call = self.current_call()
         if call is None:
-            LOGGER.warning("SIP answer: нет активного вызова в окне — игнор")
-            return None
-        if self._manager is not None and self._manager.in_call:
-            LOGGER.warning("SIP answer: уже идёт разговор — игнор")
-            return None
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="no_active_call"
+            )
         fcm_token = self._fcm_token_getter()
         if not fcm_token:
-            LOGGER.warning("SIP answer: FCM-токен не готов — REGISTER невозможен")
-            return None
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="answer_failed"
+            )
         return call, fcm_token
 
-    async def async_answer(self) -> bool:
-        """Ответить: accept держимого INVITE, либо fallback register-on-answer."""
+    async def async_answer(self) -> None:
+        """Ответить: accept держимого INVITE, либо fallback register-on-answer.
+
+        Отказ — переведённое исключение с причиной (правило Silver
+        `action-exceptions`): сервис `answer` отдаёт его вызывающему."""
         async with self._answer_lock:
-            preconditions = self._validate_answer_preconditions()
-            if preconditions is None:
-                return False
-            call, fcm_token = preconditions
+            call, fcm_token = self._validate_answer_preconditions()
 
             self._emit_call_state(CALL_STATE_CONNECTING)
             bridge: AudioBridge | None = None
@@ -392,7 +422,7 @@ class DoorbellCallController:
             # accept/async_answer парсят SDP-offer из сети (untrusted). При сбое, отказе или
             # отмене на любом шаге откатываем только ресурсы этой попытки (локальный stop
             # непубликованного моста без remote DELETE, sink, принадлежащий held-менеджер)
-            # и выводим фазу из `connecting` в `error` (P1-1 / A-122).
+            # и выводим фазу из `connecting` (P1-1 / A-122, `_fail_answer`).
             try:
                 bridge, on_downlink = await self._setup_audio_bridge(call)
                 if held_manager is not None:
@@ -416,16 +446,12 @@ class DoorbellCallController:
                         # его не вытесняют (как в `handle_signal` при разговоре).
                         self._manager = manager
                         self._active = call
-            except Exception:  # noqa: BLE001 — degrade: мост и held снять, экран живёт от FCM
+            except Exception as err:  # noqa: BLE001 — degrade: мост и held снять, экран живёт от FCM
                 LOGGER.warning("SIP answer: accept/register упал — снимаю мост (degrade)",
                                exc_info=True)
-                # Контракт `error` (review P2): терминальное состояние неудачного
-                # ответа. Естественно сбрасывается следующим `ended`/CANCEL/новым
-                # `ring`; карточка вызова (Slice 3b) сама гасит error по таймеру —
-                # авто-переход в `ended` намеренно отложен до появления потребителя.
-                self._emit_call_state(CALL_STATE_ERROR)
+                failure = self._fail_answer()
                 await self._rollback_aborted_answer(bridge, held_manager)
-                return False
+                raise failure from err
             except BaseException:
                 if self._active is call:
                     self._emit_call_state(CALL_STATE_ERROR)
@@ -435,15 +461,32 @@ class DoorbellCallController:
                 await self._rollback_aborted_answer(bridge, held_manager)
                 raise
 
-            if ok:
-                self._bridge = bridge
-                self._emit_call_state(CALL_STATE_ACTIVE)
-                self._fire_call_state(True)
-                self._schedule_call_timeout()
-            else:
-                self._emit_call_state(CALL_STATE_ERROR)
+            if not ok:
+                failure = self._fail_answer()
                 await self._rollback_aborted_answer(bridge, held_manager)
-            return ok
+                raise failure
+            self._bridge = bridge
+            self._emit_call_state(CALL_STATE_ACTIVE)
+            self._fire_call_state(True)
+            self._schedule_call_timeout()
+
+    @callback
+    def _fail_answer(self) -> HomeAssistantError:
+        """Неудачный ответ — терминальная фаза `error` и причина для сервиса.
+
+        Из `error` фазу возвращает в `idle` `_schedule_idle_reset` (A-72).
+        Если за время ответа фаза ушла из `connecting`, вызов кончился без
+        нас: гость повесил трубку (CANCEL/BYE) или пришёл FCM `ended`, и
+        `ended` уже опубликован. `error` поверх него сообщил бы о сбое связи
+        на звонке, который просто закончился, — и причина у отказа своя."""
+        if self._call_state != CALL_STATE_CONNECTING:
+            return ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="call_ended_during_answer"
+            )
+        self._emit_call_state(CALL_STATE_ERROR)
+        return HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="answer_failed"
+        )
 
     @callback
     def handle_door_opened(self, access_control_id: str) -> None:
@@ -524,6 +567,19 @@ class DoorbellCallController:
                 await self._teardown_audio_bridge(bridge)
             return had_call
 
+    @callback
+    def shutdown(self) -> None:
+        """Выгрузка записи: погасить все таймеры контроллера.
+
+        Зовётся после тихого `async_hangup`: тот публикует `ended` и взводит
+        возврат в `idle`. Без этого шага таймеры переживали запись, и мёртвый
+        контроллер публиковал фазы, когда записи уже не было. Новых звонков
+        после этого нет: FCM-listener к этому моменту остановлен."""
+        self._cancel_call_timeout()
+        self._cancel_hold_timeout()
+        self._cancel_ring_timeout()
+        self._cancel_idle_timeout()
+
     async def _async_release_held(self) -> None:
         """FCM `ended` при держимом (CANCEL не пришёл) — снять held + dismiss."""
         async with self._answer_lock:
@@ -556,7 +612,7 @@ class DoorbellCallController:
         await self._async_hold_current()
 
     async def _mint(self, call: ActiveCall) -> dict[str, Any]:
-        """mint SIP-device для вызова с жёстким таймаутом (http.py без ClientTimeout)."""
+        """mint SIP-device для вызова с капом короче окна ответа (`_MINT_TIMEOUT_SEC`)."""
         async with asyncio.timeout(_MINT_TIMEOUT_SEC):
             return await self._api.mint_sip_device(call.place_id, call.access_control_id)
 

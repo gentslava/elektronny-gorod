@@ -366,7 +366,12 @@ class ElektronnyGorodMediaSource(MediaSource):
             stale = streams.pop(stale_key)
             detach_archive_session(self._hass, stale)
         session = streams.get(key)
-        if session is not None and session.alive and session.ready:
+        if (
+            session is not None
+            and session.alive
+            and session.ready
+            and not session.expired
+        ):
             session.touch()
             return PlayMedia(
                 url=session.playlist_url(self._hass),
@@ -426,28 +431,12 @@ class ElektronnyGorodMediaSource(MediaSource):
         )
         archive_sessions_by_id(self._hass)[session.session_id] = session
         streams[key] = session
+        # Под `try` только запуск и ожидание: `Unresolvable` ниже — подкласс
+        # `HomeAssistantError`, и общий `except` принял бы уход записи за
+        # сбой старта с ложным откатом на эфир.
         try:
             session.start(source)
             ready = await self._wait_archive_session_ready(entry_id, session, deadline)
-            if archive_sessions_by_id(self._hass).get(session.session_id) is not session:
-                # Another entry may have evicted the session while we waited.
-                # Eviction already scheduled its stop.
-                return None
-            if self._is_inactive(entry_id, coordinator):
-                raise Unresolvable("Unknown media item")
-            if not ready:
-                stop_archive_session_in_background(self._hass, session)
-                LOGGER.debug(
-                    "Media source archive stream not ready for "
-                    "camera_id=%s event_id=%s; live view",
-                    camera_id,
-                    event.id,
-                )
-                return None
-            return PlayMedia(
-                url=session.playlist_url(self._hass),
-                mime_type=_MIME_HLS_FRONTEND,
-            )
         except (HomeAssistantError, RuntimeError, ValueError) as ex:
             LOGGER.debug(
                 "Media source archive stream failed to start for "
@@ -461,6 +450,26 @@ class ElektronnyGorodMediaSource(MediaSource):
         except BaseException:
             stop_archive_session_in_background(self._hass, session)
             raise
+        if archive_sessions_by_id(self._hass).get(session.session_id) is not session:
+            # Another entry may have evicted the session while we waited.
+            # Eviction already scheduled its stop.
+            return None
+        if self._is_inactive(entry_id, coordinator):
+            stop_archive_session_in_background(self._hass, session)
+            raise Unresolvable("Unknown media item")
+        if not ready:
+            stop_archive_session_in_background(self._hass, session)
+            LOGGER.debug(
+                "Media source archive stream not ready for "
+                "camera_id=%s event_id=%s; live view",
+                camera_id,
+                event.id,
+            )
+            return None
+        return PlayMedia(
+            url=session.playlist_url(self._hass),
+            mime_type=_MIME_HLS_FRONTEND,
+        )
 
     async def _archive_play_media(
         self, coordinator: Any, entry_id: str, camera_id: str, event: Any

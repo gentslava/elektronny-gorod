@@ -4,5 +4,8 @@
 # pytest, pytest-cov, coverage, pytest-asyncio. Версия PHC выбирается
 # отдельно — в CI из matrix (.github/workflows/python-tests.yaml).
 # Локально установите вручную:
-#   pip install pytest-homeassistant-custom-component==0.13.362
+#   pip install pytest-homeassistant-custom-component==0.13.375
+# PyAV для remux-тестов архива — версия из requirements
+# homeassistant/components/stream/manifest.json установленного ядра
+# (для HA 2026.10.4 это av==19.0.0), иначе они уходят в skip.
 # Подробнее: docs/aidd/runbooks/testing.md

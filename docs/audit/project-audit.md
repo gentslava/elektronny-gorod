@@ -1,4 +1,4 @@
-Status: Active Owner: Lead Architect Agent Last reviewed: 2026-11-27 (backlog reconciled with master d4e0512)
+Status: Active Owner: Lead Architect Agent Last reviewed: 2026-11-30 (pre-release review 4.1.0..2d065a9: A-129..A-146, A-55/A-128 remediation in fix/pre-5.0-hardening, A-127 reconciled with master 2d065a9; review round 1: A-136 absolute session lifetime, A-138 test wait, A-129 answer past the window; CodeRabbit on PR #115: A-128 non-list answer, A-136 eviction of expired sessions; HA 2026.11/2026.12 compatibility: A-147..A-150)
 
 Source files:
 - `custom_components/elektronny_gorod/**`
@@ -411,7 +411,8 @@ Quality gates:
 
 ### A-55. Unread response body в `request_sms_code`
 
-- **Status:** 🔴 OPEN — проверить освобождение ответа SMS на success-path с длинным телом. Один пакет работ с A-19/A-20.
+- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — исправление в ветке `fix/pre-5.0-hardening` (`4c31a6d`), pending merge. Тот же класс в `delete_temp_pass` вынесен отдельной открытой находкой [A-141](#a-141-ответ-на-отзыв-временного-доступа-не-освобождается).
+- **Как исправлено (`4c31a6d`):** `request_sms_code` вызывает `response.release()` после успешного запроса. Именно `release()`, а не чтение тела: SMS к этому моменту уже отправлена, и сбой чтения не должен превращаться для пользователя в ошибку запроса кода. Регрессия — `test_sms_request_releases_response` в `tests/test_api_auth.py`.
 - **Severity:** P2 (выявлен code-reviewer-ом во время review ветки `feat/shared-client-session`).
 - **Evidence:** [`api.py:request_sms_code`](../../custom_components/elektronny_gorod/api.py) (около строк 93-117) — после `await self.http.post(...)` метод просто `return` без чтения body. С прежним per-request `ClientSession` connection закрывался автоматически при exit `async with`. С shared session (после ADR-0008) — connection возвращается в pool только после consume body или GC.
 - **Impact:** под нагрузкой может удерживать connection в "in-use" состоянии дольше необходимого. Не блокер, но slightly менее эффективно.
@@ -1156,7 +1157,7 @@ Quality gates:
 
 ### A-127. Архив может вернуть неиграемый сегмент или ссылку на вытесненную сессию
 
-- **Status:** 🟡 **REMEDIATION-IN-REVIEW**. Исправление в `fix/refactor-review-followups` поверх PR #112.
+- **Status:** ✅ **RESOLVED** — в `master` через [PR #113](https://github.com/gentslava/elektronny-gorod/pull/113) (`2d065a9`; исправление готовилось в `fix/refactor-review-followups` поверх PR #112). Подтверждено синтетическими пробами и регрессиями; живой стенд вне scope. Сверено 2026-11-30.
 - **Severity:** P2. Воспроизведение текущего события может начаться с пропуском видео или завершиться ошибкой `404`.
 - **Evidence:** синтетические пробы на `0c0bddd` и `5369287` подтвердили ротацию на отброшенном ключевом кадре с повторным DTS, выдачу URL после вытеснения сессии и отсутствие явного закрытия ресурсов при сбое создания MPEG-TS. [Ревью PR #112](https://github.com/gentslava/elektronny-gorod/pull/112#pullrequestreview-6086725962).
 - **Исправление:** `archive_hls.py` применяет проверку DTS перед ротацией и освобождает буфер и контейнер при сбое начальной настройки. `media_source.py` после ожидания готовности сверяет сессию с реестром и при вытеснении возвращается к эфиру, пока запись HA активна.
@@ -1164,10 +1165,13 @@ Quality gates:
 
 ### A-128. Повреждённая строка ответа оператора скрывает камеры адреса
 
-- **Status:** 🟡 **REMEDIATION-IN-REVIEW**. Исправление в `fix/refactor-review-followups` поверх PR #112.
+- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — частичное исправление в `master` через [PR #113](https://github.com/gentslava/elektronny-gorod/pull/113) (merge `2d065a9`); полное — в ветке `fix/pre-5.0-hardening` (`9ac8d30`, `9458883`), pending merge.
 - **Severity:** P2. Один `null` в списке мог исключить из снимка камеры других источников того же адреса.
 - **Evidence:** в синтетическом обновлении с `null` среди исправных личных камер на `0c0bddd` и `5369287` терялись камеры домофона и пропускался запрос общедомовых камер. [Замечание в PR #112](https://github.com/gentslava/elektronny-gorod/pull/112#discussion_r4718233041).
-- **Исправление и проверка:** общий разбор списков личных и общедомовых камер в `coordinator.py` пропускает элементы, которые не являются объектами. `test_operator_failures.py` проверяет сохранение исправных камер всех источников, порядок устранения дублей и видимость.
+- **Исправление и проверка (PR #113):** общий разбор списков личных и общедомовых камер в `coordinator.py` пропускает элементы, которые не являются объектами. `test_operator_failures.py` проверяет сохранение исправных камер всех источников, порядок устранения дублей и видимость.
+- **Остаток, найденный пред-релизным ревью 2026-11-30:** граница закрывала только списки камер. `null` среди домофонов или подъездов и ответ `{"data": null}` вместо списка по-прежнему бросали исключение под фронтом сборки, и адрес терял все камеры и замки, хотя остальные строки были исправны.
+- **Как закрыто (`9ac8d30`):** одна граница нормализации в координаторе — `_dict_rows` оставляет от операторского списка только объекты, не-список считает пустым; `_access_control_rows` нормализует домофоны один раз для сборщиков камер и замков, а домофон, у которого подъезды пришли, но ни один не разобрался, пропускается целиком — иначе он выглядел бы дверью без подъездов и дал бы лишние камеру и замок уровня домофона. Параметризованные регрессии — в `test_operator_failures.py`.
+- **Revised 2026-11-30 (`9458883`, ревью CodeRabbit на PR #115):** «не-список считает пустым» оставляло тихую пропажу. Ответ домофонов с `data`, не являющимся списком (`null`, объект), разбирался как пустой, шаг считался успешным, и домофонные камеры и замки адреса исчезали из снимка без строки в журнале — против правила Silver `log-when-unavailable`. Так же молча пропадали личные и общедомовые камеры, хотя их запросы отдают отказ наружу именно ради видимой пропажи ([A-115](#a-115-редакция-телефона-в-журнале-держалась-не-везде-и-не-на-всяком-формате)). Теперь ответ всех трёх списков проходит `_operator_list`: не-список бросает `TypeError` под фронтом своего вида данных («Домофоны», «Камеры места», «Общедомовые камеры») — одна жалоба через `_note_failure` и одна строка о возвращении. Законный пустой список — успех; битые строки внутри списка, как и раньше, отбрасываются без отказа шага. Регрессия — `test_list_answer_that_is_not_a_list_complains_once` (`null` и объект для каждого из трёх видов: одна жалоба за три цикла, остальные данные адреса целы, исправный ответ — одна строка о возвращении).
 
 ### A-124. Идущее событие в медиабраузере бесконечно грузится вместо просмотра
 
@@ -1183,9 +1187,9 @@ Quality gates:
 - **Как закрыто (шаг 2):** `api.query_camera_archive_stream(camera_id, start_ts, tz_offset)` запрашивает поток архива с параметрами в порядке приложения и возвращает `data.URL`; непригодное тело, `Error`/`ErrorCode` при HTTP 200 и отказ оператора (в том числе HTTP 500 / `11005` вне срока хранения, таймаут) дают `None`, ссылка и тело не логируются. `TZ` — смещение часового пояса HA в момент начала события (`dt_util`, учитывает летнее время). Перед минтом `async_ensure_archive_pyav` проверяет PyAV в executor и при отсутствии `av` обеспечивает зависимости `stream` через `homeassistant.requirements.async_get_integration_with_requirements(hass, "stream")` без запуска самой интеграции `stream` и без правки `manifest.json`; при отказе откат на эфир. Resolve идущего события создаёт `ArchiveHlsSession` (`archive_hls.py`), который серверной частью читает FLV по HTTPS через `async_get_clientsession(hass)` в ограниченный `_BytePipe` (`_PIPE_MAX_BYTES = 2 MiB`) и ремультиплексирует H.264 (+ опциональный AAC/MP3) в 2-секундные MPEG-TS сегменты (непрерывные DTS/PTS от 0). Лимиты байтов (остаток общего бюджета 64 MiB с учётом опубликованных сегментов через `_LimitedBytesWriter`) и длительности (`<= 6 s`) проверяются внутри ремукса на каждой записи/пакете до завершения сверхлимитного сегмента. Плейлист `/api/elektronny_gorod/archive/{session_id}/playlist.m3u8?t=<token>` отдаётся с `#EXT-X-PLAYLIST-TYPE:EVENT`, `#EXT-X-MEDIA-SEQUENCE:0`, `#EXT-X-START:TIME-OFFSET=0.000,PRECISE=YES`, неизменным `#EXT-X-TARGETDURATION:6`, `Cache-Control: private, no-store` и не удаляет уже опубликованные сегменты до завершения сессии (`#EXT-X-ENDLIST` при EOF или достижении лимитов). Единый бюджет `_ARCHIVE_READY_TIMEOUT_SEC` (12 с) охватывает обеспечение PyAV, минт ссылки и ожидание первого сегмента (или немедленный отказ worker/upstream); возвращается `PlayMedia(..., "application/x-mpegURL")`. Живая готовая сессия переиспользуется повторным и конкурентным resolve под per-entry lock; остановленная выбрасывается, и следующий resolve берёт свежую ссылку.
 - **Жизненный цикл и ресурсы архивной сессии:** каждая сессия ограничена по буферу (64 MiB / 600 сегментов) и длительности сегмента (`6 s`), проактивно гасится по idle-таймеру (60 с, сбрасывается при каждом запросе плейлиста/сегмента), активных сессий одновременно не более 4 (вытеснение LRU), разрыв клиентского соединения обрабатывается без сбоев. Все терминальные пути worker-а (включая сбой remux после первого сегмента, переполнение лимитов и отмену) закрывают `_BytePipe` и останавливают upstream без потери уже опубликованных сегментов; таймаут `fut.result` отменяет future и блокирует запоздалую публикацию сегмента. `stop()` идемпотентен, закрывает `_BytePipe` и отменяет upstream до join задач и очистки сегментов. Остановка HA (`EVENT_HOMEASSISTANT_STOP` → `async_stop_all_archive_sessions`) гасит все активные сессии и таймеры даже без `async_unload_entry`. Выгрузка записи (`async_stop_archive_streams` в `async_unload_entry`) прерывает активный минт/проверку PyAV/ожидание готовности этого entry (не дожидаясь 30-секундного таймаута REST), затем под per-entry lock гасит активные сессии и дожидается фоновых остановок этого entry. Идентичность `self._coordinator(entry_id) is coordinator` перепроверяется после `query_camera_events`, под per-entry lock до проверки PyAV, до минта URL, сразу после минта URL до создания сессии и перед возвратом/откатом на эфир — уходящая (`UNLOAD_IN_PROGRESS`), остановленная или перезагруженная запись получает `Unresolvable` без создания сессии и без запуска эфира.
 - **Решение по завершённым событиям:** они намеренно остаются MP4 через прокси клипа, а не поток архива: в медиабраузере HA конечный файл с перемоткой удобнее бесконечного потока, и это то же содержимое, что «Скачать» в приложении. Решение записано и комментарием в `media_source.py`.
-- **Безопасность URL и разделение scope:** подписанный URL оператора остаётся строго внутри `aiohttp` в `ArchiveHlsSession._read_upstream`: `av.open` читает только in-memory `_BytePipe`, поэтому даже `libav.*` логи никогда не видят ссылку оператора. Клиентские URL используют непрозрачный 128-битный `session_id` и HMAC-токен (`sign_scoped_token`/`verify_scoped_token` из `clip_proxy.py`), привязанный к scope `"archive"` и `(session_id, entry_id, camera_id, event_id)` с проверкой TTL и идентичности активного координатора; токены `"clip"` и `"archive"` не взаимозаменяемы (`403` на перекрёстных, чужих и просроченных запросах; `404` при выгрузке/неизвестной сессии).
+- **Безопасность URL и разделение scope:** подписанный URL оператора остаётся строго внутри `aiohttp` в `ArchiveHlsSession._read_upstream`: `av.open` читает только in-memory `_BytePipe`, поэтому даже `libav.*` логи никогда не видят ссылку оператора. Клиентские URL используют непрозрачный 128-битный `session_id` и HMAC-токен (`sign_scoped_token`/`verify_scoped_token` из `clip_proxy.py`), привязанный к scope `"archive"` и `(session_id, entry_id, camera_id, event_id)` с проверкой идентичности активного координатора; токены `"clip"` и `"archive"` не взаимозаменяемы (`403` на перекрёстных и чужих запросах; `404` при выгрузке, остановленной, вытесненной или неизвестной сессии). Revised 2026-11-30: срок в архивном токене убран — 10-минутный TTL от выдачи обрывал воспроизведение живой сессии; токен действует ровно пока жива сессия, а сессия — не дольше 2 ч от создания ([A-136](#a-136-ссылка-архивного-просмотра-истекает-раньше-сессии), [S-21](security.md#s-21-mobile-app-parity-credential-surfaces)).
 - **Границы проверки:** герметичные синтетические FLV (H.264, H.264+AAC, irregular GOP 0/2/5.2/7.2s, превышение длительности и байтового лимита) и прогрессивная отдача через `ArchivePlaylistView`/`ArchiveSegmentView` с декодированием реальных видео/аудио-кадров и PTS через `av` подтверждают сохранение сегмента `0.ts`, неизменный `TARGETDURATION:6` и независимость очереди/`stop()` от прогресса upstream; воспроизведение начала события в живом HA Media Browser и против живого API оператора остаются отдельной проверкой на стенде/проде.
-- **Регрессия:** `tests/test_api_camera.py` (порядок query, бизнес-ошибки, HTTP 500, транспорт, отсутствие ссылки и тела в логах через настоящий `http.py`); `tests/test_archive_hls.py` (построение и рост EVENT-плейлиста от sequence 0, неизменный `TARGETDURATION`, сохранение `0.ts`, подписанные URL с проверкой срока/чужих сессий/entry/camera/event и изоляции scope от `clip_proxy`, кодеки H.264/AAC/MP3 и отсев неподдерживаемого аудио/не-H.264, независимые байтовый и временной лимиты в remux до завершения сверхлимитного сегмента, bounded `_BytePipe` и немедленный cleanup при забитом pipe/ошибке/таймауте `fut.result`/отмене/зависшем upstream, идемпотентная остановка при `hass.async_stop()`, обеспечение `av` через `async_get_integration_with_requirements(hass, "stream")`, LRU-вытеснение, idle-таймер, разрыв клиента, герметичный end-to-end с декодированием реальных кадров/PTS при наличии `av`); `tests/test_media_source.py` (TZ по часовому поясу HA, регистрация clip+archive views, выдача same-origin EVENT playlist с MIME `application/x-mpegURL`, переиспользование, конкурентный resolve под per-entry lock, независимость двух записей, отдельный поток на каждое событие, прерывание задержанного минта/проверки PyAV при выгрузке без ожидания 30 с и без запуска эфира, единый бюджет readiness на задержанный минт, отказ PyAV-требований, откат на эфир, проброс `CancelledError`, `is_stopping`, завершённое событие без запроса архива); `tests/test_clip_proxy.py` (изоляция `clip` vs `archive` scope); `tests/test_stream_manager_lifecycle.py` (выгрузка записи останавливает её архивные потоки); `tests/test_init.py` (ленивый импорт `media_source`).
+- **Регрессия:** `tests/test_api_camera.py` (порядок query, бизнес-ошибки, HTTP 500, транспорт, отсутствие ссылки и тела в логах через настоящий `http.py`); `tests/test_archive_hls.py` (построение и рост EVENT-плейлиста от sequence 0, неизменный `TARGETDURATION`, сохранение `0.ts`, подписанные URL с проверкой живой сессии/чужих сессий/entry/camera/event и изоляции scope от `clip_proxy`, кодеки H.264/AAC/MP3 и отсев неподдерживаемого аудио/не-H.264, независимые байтовый и временной лимиты в remux до завершения сверхлимитного сегмента, bounded `_BytePipe` и немедленный cleanup при забитом pipe/ошибке/таймауте `fut.result`/отмене/зависшем upstream, идемпотентная остановка при `hass.async_stop()`, обеспечение `av` через `async_get_integration_with_requirements(hass, "stream")`, LRU-вытеснение, idle-таймер, разрыв клиента, герметичный end-to-end с декодированием реальных кадров/PTS при наличии `av`); `tests/test_media_source.py` (TZ по часовому поясу HA, регистрация clip+archive views, выдача same-origin EVENT playlist с MIME `application/x-mpegURL`, переиспользование, конкурентный resolve под per-entry lock, независимость двух записей, отдельный поток на каждое событие, прерывание задержанного минта/проверки PyAV при выгрузке без ожидания 30 с и без запуска эфира, единый бюджет readiness на задержанный минт, отказ PyAV-требований, откат на эфир, проброс `CancelledError`, `is_stopping`, завершённое событие без запроса архива); `tests/test_clip_proxy.py` (изоляция `clip` vs `archive` scope); `tests/test_stream_manager_lifecycle.py` (выгрузка записи останавливает её архивные потоки); `tests/test_init.py` (ленивый импорт `media_source`).
 - **Plan revision:** `a124/r3` (архитектура same-origin EVENT HLS одобрена владельцем 2026-11-26 поверх `a124/r2`). Execution mode: dispatched worker (`gentslava/a124-archive-gemini4`), независимые ревью `code-reviewer`, `ha-expert`, `qa-engineer`, `security-auditor` на интеграционном кандидате.
 
 ### A-123. Недописанный клип архива кешируется на 10 минут и не воспроизводится
@@ -1406,6 +1410,214 @@ Quality gates:
 - **Recommended fix:** `test_helpers.py` с **golden vectors** (зафиксированные пары вход→ожидаемый хеш, снятые с эталона) для обеих hash-функций + `find` / `contains` / `dedupe_by_id` / `append_unique`.
 - **First step:** снять 2-3 golden-пары для `hash_password` / `hash_password_timestamp` и закрепить параметризованным тестом.
 
+## Findings пред-релизного ревью 4.1.0..2d065a9 (2026-11-30)
+
+> Источник — независимые `code-reviewer` (вызовы/SIP), `code-reviewer` (камеры/архив), `ha-expert` и `security-auditor` по диапазону `4.1.0..2d065a9`; находки воспроизведены пробами в изолированных worktree. План исправлений — [`plans/2026-11-30-pre-5.0-hardening.md`](../plans/2026-11-30-pre-5.0-hardening.md). Находки безопасности того же ревью — S-31..S-34 в [`security.md`](security.md); там же правка текста S-14. Связанные записи выше: A-55 и A-128 (остаток закрыт в этой ветке), A-127 (сверен с `master`).
+
+### A-129. `answer` сообщал об успехе, когда связь не поднялась
+
+- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — ветка `fix/pre-5.0-hardening` (`f0dafc1`, `a072a2a`), pending merge.
+- **Severity:** **P2** — действие, результат которого нельзя проверить; тот же класс, что [A-110](#a-110-сервисы-ответа-и-отбоя-молча-ничего-не-делают) и [A-111](#a-111-открытие-двери-отчитывалось-успехом-когда-дверь-не-открылась).
+- **Area:** `sip/call_controller.py:async_answer`, `_validate_answer_preconditions`, `_fail_answer`; `__init__.py` (сервис `answer`).
+- **Evidence:** A-110 закрыл случай «отвечать нечего», но отказ самой связи — нет FCM-токена для REGISTER, `accept`/fallback REGISTER вернули неуспех, исключение по дороге — уходил в `warning` и фазу `error`, а сервис завершался успехом. Второй `answer` во время разговора тоже проходил молча.
+- **Как исправлено (`f0dafc1`):** отказ поднимается вызывающему с переведённой причиной: `no_active_call` и `call_already_active` — `ServiceValidationError`, несостоявшаяся связь — `HomeAssistantError` `answer_failed`, гость повесил трубку во время ответа — `call_ended_during_answer` (см. [A-130](#a-130-гость-повесил-трубку-во-время-ответа--фаза-error-вместо-ended)). Откат ресурсов попытки по-прежнему идёт через `_rollback_aborted_answer` (A-122). Пользовательское последствие — дополнение BREAKING-пункта про `answer` в `CHANGELOG.md`.
+- **Revised 2026-11-30 (`a072a2a`, `ha-expert`, первый раунд ревью):** `call_already_active` был достижим только внутри окна ответа: `current_call()` гаснет по дедлайну, а разговор живёт дальше, и повторное «Ответить» в долгом разговоре получало `no_active_call`. Новое состояние не понадобилось: контроллер отдаёт уже существующий признак разговора (`_manager.in_call`) свойством `in_conversation`, сервис после поиска звонящего контроллера отвечает `call_already_active`, если где-то идёт разговор, а проверка под локом смотрит на разговор раньше окна. Регрессия — `test_answer_past_the_answer_window_names_the_conversation`.
+- **Revised 2026-11-30 (второй раунд ревью, `code-reviewer` и `qa-engineer`):** порядок проверок внутри контроллера (разговор раньше окна) не был закреплён тестом: возврат прежнего порядка оставлял suite зелёным, а сценарий достижим — второй `answer`, ждавший `_answer_lock`, получает его после окна при идущем разговоре. Закреплено `test_answer_after_window_during_conversation_names_the_conversation` (контроллер напрямую, окно сдвинуто freezer-ом); на прежнем порядке тест падает с `no_active_call`.
+- **Проверка:** `tests/test_call_services.py` (через сервис) и `tests/test_sip_call_controller.py`.
+
+### A-130. Гость повесил трубку во время ответа — фаза `error` вместо `ended`
+
+- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — ветка `fix/pre-5.0-hardening` (`030baab`), pending merge.
+- **Severity:** **P3** — ложный сигнал сбоя связи на звонке, который просто закончился.
+- **Area:** `sip/call_controller.py:_fail_answer`.
+- **Evidence:** CANCEL/BYE или FCM `ended`, пришедшие, пока шёл ответ, уже публиковали `ended`; неудачный `accept` после этого ставил поверх `error`, и автоматизации на `to: error` срабатывали на обычный пропущенный звонок.
+- **Как исправлено (`030baab`):** если за время ответа фаза ушла из `connecting`, `_fail_answer` не публикует `error` и отдаёт сервису отдельную причину `call_ended_during_answer`.
+- **Проверка:** `test_guest_hanging_up_during_answer_ends_call_not_error` (`tests/test_sip_call_controller.py`), `test_guest_hanging_up_during_answer_is_named` (`tests/test_call_services.py`).
+
+### A-131. Сенсор вызова первой панели залипает в `ended`, если за 6 с звонит вторая
+
+- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — ветка `fix/pre-5.0-hardening` (`a8a8832`), pending merge.
+- **Severity:** **P3** — автоматизации на `idle → ringing` первой панели не срабатывают на её следующий звонок.
+- **Area:** `sip/call_controller.py` (сброс терминальной фазы в `idle`), `sensor.py:_handle_call_state`.
+- **Evidence:** после `ended` контроллер через ~6 с публикует `idle` (A-87). Если в это окно позвонила другая панель, `idle` уходил с идентификаторами нового вызова, и сенсор первой панели, фильтрующий события по своим `place_id`/`access_control_id`, оставался в `ended`. Соседний сценарий смены звонящего во время `ringing` закрыт в [A-121](#a-121-после-смены-звонящего-сенсор-вытесненной-панели-остаётся-в-ringing).
+- **Как исправлено (`a8a8832`):** панель, чья терминальная фаза ещё не сброшена, получает адресный `idle` до публикации нового вызова.
+- **Проверка:** `tests/test_sip_call_controller.py`, `tests/test_sensor_call_state.py`.
+
+### A-132. DELETE стрима go2rtc при отбое без таймаута держит `_answer_lock`
+
+- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — ветка `fix/pre-5.0-hardening` (`4313dd8`), pending merge.
+- **Severity:** **P2** — повисший go2rtc блокирует ответ на следующий звонок до пятиминутного таймаута общей сессии HA.
+- **Area:** `go2rtc.py:cleanup_go2rtc_stream`, `sip/call_controller.py` (teardown моста).
+- **Evidence:** отбой снимает стрим вызова под `_answer_lock`; `session.delete` шёл с таймаутом общей сессии HA (~5 мин), так что не отвечающий go2rtc держал лок, и «Принять» на следующем звонке ждало.
+- **Как исправлено (`4313dd8`):** DELETE идёт с `_STREAM_API_TIMEOUT` (10 с); истечение бюджета — `TimeoutError`, он ловится отдельно и пишется на `debug`.
+- **Проверка:** `test_cleanup_is_bounded_and_swallows_its_timeout` (`tests/test_go2rtc_validate.py`), `test_hangup_survives_a_hung_go2rtc` (`tests/test_call_services.py`).
+
+### A-133. Таймеры контроллера вызова переживают выгрузку записи
+
+- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — ветка `fix/pre-5.0-hardening` (`4ea5aed`), pending merge.
+- **Severity:** **P3** — мёртвый контроллер публиковал `idle` поверх состояния нового после reload.
+- **Area:** `sip/call_controller.py`, `__init__.py:async_unload_entry`.
+- **Evidence:** таймеры окна ответа, hold, сброса в `idle` и страховки разговора не снимались при выгрузке записи; после reload во время звонка старый экземпляр по таймеру публиковал `EVENT_CALL_STATE`.
+- **Как исправлено (`4ea5aed`):** `DoorbellCallController.shutdown()` гасит все свои таймеры, выгрузка записи его вызывает.
+- **Проверка:** `test_unloaded_controller_publishes_nothing` (`tests/test_call_services.py`).
+
+### A-134. `DeviceEntry.config_entries` устарел в HA 2026.10
+
+- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — ветка `fix/pre-5.0-hardening` (`0c450ff`), pending merge.
+- **Severity:** **P2** — `WARNING` на каждом вызове `create_home_invite` и `*_temporary_access` на HA 2026.10; с HA 2027.10 — поломка маршрутизации действий к записи-владельцу адреса. Тот же класс, что [A-100](#a-100-камеры-и-замки-пропали-из-ha-после-обновления-ядра-до-20269) и [A-107](#a-107-config-flow-опирался-на-свойство-ядра-удаляемое-в-20276), но срок известен заранее.
+- **Area:** `__init__.py:_place_entry`.
+- **Evidence:** с HA 2026.8 устройство принадлежит одной записи (`config_entry_id`), а множество `config_entries` с 2026.10 помечено устаревшим (`breaks_in_ha_version` 2027.10).
+- **Как исправлено (`0c450ff`):** запись-владелец берётся из `config_entry_id`; для id устройства, собранного реестром из частей (до разделения устройств по записям — например, адрес двух аккаунтов, id сохранён в скрипте), части перебираются через `async_get_devices_for_composite_device_id`, чтобы выгруженная бывшая основная запись не закрыла живую вторую. Семантика на HA 2026.8.1 сохранена.
+- **Проверка:** `tests/test_home_invite.py`, `tests/test_temporary_access.py`; сверка владельца устройства в `tests/test_device_hierarchy.py` переведена на `config_entry_id` (`6c063a3`).
+
+### A-135. Мелкие расхождения SIP-кода и описаний действий
+
+- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — ветка `fix/pre-5.0-hardening` (`b0dcf0b`, `9e742f7`, `bd21a3b`), pending merge.
+- **Severity:** **P3** — гигиена, поведение не меняется.
+- **Evidence и правка:** `sip/protocol.py` звал `asyncio.get_event_loop()` внутри корутины — заменён на `get_running_loop()` (`b0dcf0b`); комментарии про таймаут и автопереход из `error` расходились с кодом — приведены к нему (`9e742f7`); описание `create_home_invite` в `strings.json` и переводах не говорило, что действие только для администратора, хотя код отказывает не-администратору, — добавлено (`bd21a3b`).
+
+### A-136. Ссылка архивного просмотра истекает раньше сессии
+
+- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — ветка `fix/pre-5.0-hardening` (`ad68bf4`, `1f64973`, `838ff1b`), pending merge.
+- **Severity:** **P2** — длинная идущая запись обрывалась на середине при живой сессии.
+- **Area:** `archive_hls.py:sign_archive_token` / `verify_archive_token`, `clip_proxy.py:sign_session_token` / `verify_session_token`.
+- **Evidence:** архивный токен подписывался с тем же 10-минутным TTL от выдачи, что и токен клипа; плеер перечитывает EVENT-плейлист по исходному адресу, поэтому через 10 минут живая сессия начинала отвечать `403`.
+- **Как исправлено (`ad68bf4`):** токен без срока — HMAC над `session:archive:<session_id>:<entry_id>:<camera_id>:<event_id>` с per-boot секретом. Он действует ровно пока сессия зарегистрирована и жива: остановленная или вытесненная → `404`, чужая подпись → `403`; идентификатор остановленной сессии повторно не выдаётся. Неиспользованная ссылка умирает вместе с сессией по idle-таймеру (60 с).
+- **Абсолютный предел (`1f64973`, рекомендация `code-reviewer` и `security-auditor`):** держатель ссылки, опрашивающий плейлист чаще раза в 60 с, держал сессию живой без предела. Теперь сессия живёт не дольше 2 ч от создания по монотонным часам (`_SESSION_MAX_LIFETIME_SEC`, с запасом больше любого просмотра одного события): по истечении view останавливает её и отвечает `404`, медиаисточник её не переиспользует и выдаёт новую ссылку. Память по-прежнему ограничена лимитом сессий (4 × 64 MiB), см. [A-145](#a-145-худший-бюджет-памяти-архива-и-прокси-клипов--около-05-gib) и [S-21](security.md#s-21-mobile-app-parity-credential-surfaces).
+- **Проверка:** `tests/test_archive_hls.py` (живая, остановленная, вытесненная и чужая сессия; изоляция scope от `clip`; `test_archive_session_stops_at_absolute_lifetime` — опрос до предела `200`, после — `404` и сессия остановлена), `tests/test_media_source.py` (`test_resolve_does_not_reuse_session_past_absolute_lifetime`).
+- **Revised 2026-11-30 (`838ff1b`, ревью CodeRabbit на PR #115):** абсолютный предел не учитывался при вытеснении. Очистка перед LRU в `enforce_active_session_limit` снимала только мёртвые сессии, а истёкшая остаётся `alive`, пока её не спросили; при полном лимите истёкшая сессия с более поздним доступом переживала годную с более ранним, и плеер годной получал `404`. Теперь истёкшие останавливаются тем же путём, что и мёртвые, до LRU, а вытеснение выбирает только среди годных. Регрессия — `test_session_limit_evicts_expired_session_before_valid_one` (лимит заполнен, истёкшая с недавним доступом и годная с давним → уходит истёкшая, годная отвечает `200`).
+
+### A-137. Прокси клипа: трейсбек на общем таймауте загрузки и кэш после выгрузки
+
+- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — ветка `fix/pre-5.0-hardening` (`09a1a1c`, `c342868`), pending merge.
+- **Severity:** **P3** — шум в журнале и память, удерживаемая после выгрузки записи.
+- **Area:** `clip_proxy.py` (загрузка клипа, `_cache_put`).
+- **Evidence:** истечение общего бюджета загрузки (`_UPSTREAM_TIMEOUT`, `total=120`) выражается `TimeoutError`, который обработчик не ловил — зритель получал `500`, журнал трейсбек. Клип, дочитанный после выгрузки записи, клался в кэш, уже очищенный выгрузкой, и жил там до TTL.
+- **Как исправлено:** таймаут → `502` без трейсбека (`09a1a1c`); клип выгруженной записи отдаётся начатому запросу, но в кэш не попадает (`c342868`).
+- **Проверка:** `tests/test_clip_proxy.py`.
+
+### A-138. Медиа-источник: `Unresolvable` глотался своим `except`, задачи архива задерживали старт
+
+- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — ветка `fix/pre-5.0-hardening` (`c22f0b3`, `7388a5f`, `f498aa8`), pending merge.
+- **Severity:** **P3**.
+- **Area:** `media_source.py` (resolve идущего события), `archive_hls.py` (фоновые задачи).
+- **Evidence:** `Unresolvable` для уходящей записи поднимался внутри `try`, чей собственный `except` его же перехватывал, и вызывающий получал другой исход вместо отказа уходящей записи; долгоживущие задачи архивной сессии (чтение upstream и worker ремукса) создавались как обычные задачи HA, а их HA дожидается при завершении старта.
+- **Как исправлено:** `Unresolvable` пробрасывается как есть (`c22f0b3`); upstream и worker сессии — `async_create_background_task` (`7388a5f`).
+- **Тест после перевода в фоновые (`f498aa8`):** `hass.async_block_till_done()` фоновые задачи не ждёт, и `test_session_caps_eviction_idle_and_upstream_errors` проверял `ended` наперегонки с задачей upstream — падал примерно в каждом третьем-шестом прогоне с чистым `__pycache__`. Тест теперь дожидается именно задач upstream и worker сессии (помощник `_until_stream_tasks_done`, таймаут-сторож) и проверяет, что они завершились без исключений; тем же помощником заменены два цикла опроса `ended` через `sleep`. 20 прогонов подряд на current-плече — без падений.
+- **Проверка:** `tests/test_media_source.py`, `tests/test_archive_hls.py`.
+
+### A-139. Поздняя камера не получает сущность истории движения (продолжение A-125)
+
+- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — ветка `fix/pre-5.0-hardening` (`2646b39`), pending merge.
+- **Severity:** **P3** — у камеры, появившейся после setup, нет истории движения до reload.
+- **Area:** `event.py:async_setup_entry`.
+- **Evidence:** [A-125](#a-125-камера-появившаяся-после-setup-есть-в-архиве-но-не-получает-сущность) добавил обнаружение новых camera ID только в платформу `camera`; `event` по-прежнему создавала сущности истории движения один раз при setup.
+- **Как исправлено (`2646b39`):** `event` добавляет сущности истории движения через тот же `coordinator.py:async_add_cameras_as_discovered`, что и платформа `camera`, поэтому камера, появившаяся на обновлении координатора, получает и её — выключенную по умолчанию, как остальные. История движения опрашивается только для камеры с включённой сущностью (`HistoryManager._camera_enabled`), так что без неё камера оставалась без истории.
+- **Проверка:** `tests/test_event.py`.
+
+### A-140. Current-плечо CI ставило бету HA, тесты remux пропускались
+
+- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — ветка `fix/pre-5.0-hardening` (`6c063a3`, `4e5df4a`, `cf6d2da`, `5b69c04`), pending merge.
+- **Severity:** **P2** — gate «current HA» проверял не выпущенное ядро, а часть архива не проверялась вовсе.
+- **Area:** `.github/workflows/python-tests.yaml`, `tests/test_device_hierarchy.py`, `tests/test_archive_hls.py`.
+- **Evidence:** пин PHC current-плеча фактически ставил HA 2026.9.0b6 (бету). PyAV в CI не ставилась, и remux-тесты `test_archive_hls.py` уходили в `importorskip`. На HA 2026.10 падали два теста: сверка владельца устройства через `primary_config_entry` и гонка в `test_async_ensure_archive_pyav_paths` (ожидание через `sleep(0)` вместо самой пробы PyAV). pyright-job на HA 2026.10 ломался: ядро подменяет `voluptuous` на `probatio`, а pyright подмены не видит.
+- **Как исправлено:** current-плечо — PHC с выпущенным HA 2026.10.4 (`cf6d2da`); под HA 2026.11 совместимого PHC нет — сочетание с ним не запускает pytest. PyAV ставится в оба плеча по пину `av==` из manifest интеграции `stream` установленного ядра (`5b69c04`); на current это отозванная на PyPI версия, но ставит её именно HA 2026.10.4, поэтому CI проверяет то, что получит пользователь. Тесты: `config_entry_id` вместо `primary_config_entry` (`6c063a3`), ожидание самой пробы PyAV (`4e5df4a`). Для pyright шаг CI кладёт стаб `typings/voluptuous/__init__.pyi` с `from probatio import *` — CI-only обход до подъёма минимальной HA до 2026.10, когда интеграция сама перейдёт на `probatio`.
+- **Проверка:** зелёный suite на обоих плечах с PyAV и без skip в `test_archive_hls.py` — evidence даёт CI-прогон кандидата (ADR-0015 §7).
+
+### A-141. Ответ на отзыв временного доступа не освобождается
+
+- **Status:** 🔴 **OPEN** — найдено пред-релизным ревью 2026-11-30, вне scope ветки.
+- **Severity:** **P3** — тот же класс, что [A-55](#a-55-unread-response-body-в-request_sms_code).
+- **Area:** `api.py:delete_temp_pass`.
+- **Evidence:** метод делает `await self.http.delete(...)` и не освобождает ответ; соединение общей сессии HA возвращается в pool только при сборке мусора.
+- **Recommended fix:** как в A-55 — `release()` ответа на success-path; регрессия по образцу `test_sms_request_releases_response`.
+
+### A-142. Ошибки повторного входа показываются на шаге `user` без описания аккаунта
+
+- **Status:** 🔴 **OPEN** — `ha-expert`, пред-релизное ревью 2026-11-30.
+- **Severity:** **P3** — UX.
+- **Area:** `config_flow.py:async_step_reauth_confirm`.
+- **Evidence:** `async_step_reauth_confirm` при вводе передаёт данные в `async_step_user`; любая ошибка формы (неверный телефон, WAF-блок, неверный пароль) рисуется уже шагом `user`, без описания «вход в {account}». Человек, открывший повторный вход из уведомления, видит форму первичной настройки и не знает, в какой аккаунт входит.
+- **Recommended fix:** показывать ошибки шагом `reauth_confirm` с тем же placeholder-ом.
+
+### A-143. Отказ не-администратору поднимается как `ServiceValidationError`
+
+- **Status:** 🔴 **OPEN** — `ha-expert`, пред-релизное ревью 2026-11-30.
+- **Severity:** **P3** — расхождение с конвенцией HA.
+- **Area:** `__init__.py` (`create_home_invite`, `*_temporary_access`).
+- **Evidence:** отказ по правам (`invite_requires_admin`, `temp_access_requires_admin`) поднимается как `ServiceValidationError`; ядро для этого случая использует `homeassistant.exceptions.Unauthorized`, по которому фронтенд и WebSocket различают «нет прав» и «неверный ввод».
+- **Recommended fix:** `Unauthorized` с сохранением переведённого текста причины; проверить, что перевод доходит до пользователя.
+
+### A-144. Имя устройства вызова захардкожено по-русски
+
+- **Status:** 🔴 **OPEN** — `ha-expert`, пред-релизное ревью 2026-11-30.
+- **Severity:** **P3** — та же категория, что закрытая [A-13](#a-13-жёсткое-русское-имя-_attr_name--баланс-аккаунта).
+- **Area:** `call_camera.py` (`DeviceInfo(name="Вызов домофона")`).
+- **Evidence:** устройство сущности `camera.*_intercom_call` получает русское имя и в английском интерфейсе; у сущности `_attr_name = None`, поэтому имя сущности тоже русское.
+- **Recommended fix:** `translation_key` у устройства или сущности с переводом в `strings.json` + ru/en; существующий `entity_id` не менять.
+
+### A-145. Худший бюджет памяти архива и прокси клипов — около 0,5 GiB
+
+- **Status:** 🔴 **OPEN** — известное ограничение, записано в [`ha-compatibility.md`](../architecture/ha-compatibility.md#ограничения-ресурсов-архива); найдено `code-reviewer` (камеры/архив), пред-релизное ревью 2026-11-30.
+- **Severity:** **P3** — каждый лимит ограничен, но вместе они складываются.
+- **Area:** `archive_hls.py` (`_MAX_ACTIVE_SESSIONS`, `_MAX_SESSION_BYTES`, `_PIPE_MAX_BYTES`), `clip_proxy.py` (`_CACHE_MAX_BYTES`, `_CLIP_MAX_BYTES`, `_MAX_CONCURRENT_DOWNLOADS`).
+- **Evidence:** до 4 архивных сессий по 64 MiB буфера плюс 2 MiB pipe, кэш клипов до 128 MiB и до двух загрузок по 32 MiB в полёте — в худшем случае около 0,5 GiB резидентной памяти. Для HA на Raspberry Pi с 1–2 GiB это заметно.
+- **Recommended fix:** решить, нужен ли общий бюджет на оба механизма; до решения — описать ограничение в пользовательской документации (README — с подтверждения владельца).
+
+### A-146. Карточка вызова не обрабатывает отказ `answer`/`hangup`
+
+- **Status:** 🔴 **OPEN** — пред-релизное ревью 2026-11-30.
+- **Severity:** **P3**.
+- **Area:** `frontend/src/eg-intercom-call-card.ts` (вызовы `answer`/`hangup`).
+- **Evidence:** карточка вызывает действия через `void this.hass?.callService(...)`. После A-110/A-129 действия отказывают ошибкой; HA показывает её всплывающим уведомлением, но rejection промиса в карточке не обработан — карточка не знает об отказе и не меняет своё состояние, а в консоли браузера остаётся unhandled rejection.
+- **Recommended fix:** обработать rejection: показать причину в карточке и не оставлять её в фазе соединения.
+
+## Findings совместимости с HA 2026.11 и 2026.12 (2026-11-30)
+
+> Источник — исследование `ha-expert` на HA 2026.11.3 и 2026.12.0b2: полный suite запускался на обоих ядрах (PHC под 2026.11+ нет, харнесс поправлен локально — см. [`ha-compatibility.md`](../architecture/ha-compatibility.md#устаревшие-api-ядра)). Правки A-147..A-149 совместимы с минимальной HA 2026.8.1. Минимум поднимается до HA 2026.12.0 в 5.0 отдельным PR (решение владельца 2026-11-30); отложенное до него — A-150 и [`roadmap.md`](../roadmap.md).
+
+### A-147. `DeviceInfo` стал dataclass в HA 2026.11, доступ ключом устарел в 2026.12
+
+- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — ветка `fix/pre-5.0-hardening` (`9792a41`), pending merge.
+- **Severity:** **P2** — на 2026.12 строка `Detected that custom integration ... sets DeviceInfo['via_device_id']` на каждое устройство домофона (76 в suite); с 2027.12 запись ключом перестанет работать, и устройства потеряют привязку к адресу ([A-100](#a-100-камеры-и-замки-пропали-из-ha-после-обновления-ядра-до-20269)).
+- **Area:** `device.py` (`intercom_device_info`, бывший `linked_to_place`); тесты, читавшие `DeviceInfo` ключом.
+- **Evidence:** с 2026.11 `DeviceInfo` — dataclass с совместимым доступом как к словарю; 2026.12 помечает этот доступ устаревшим (`breaks_in_ha_version` 2027.12), а вне фрейма интеграции поднимает `RuntimeError`. `linked_to_place` дописывал `via_device_id` в собранный объект. Присвоить атрибут нельзя: на 2026.8–2026.10 `DeviceInfo` — `TypedDict`. Других чтений и записей `DeviceInfo` ключом в production нет. На 2026.12b2 падали `test_setup_does_not_use_deprecated_via_device`, `test_linked_to_place_omits_key_when_unknown`, `test_balance_sensor_device_name_matches_raw_place_id`, `test_indoor_camera_gets_its_own_model`.
+- **Как исправлено (`9792a41`):** связь с адресом передаётся в конструктор `DeviceInfo` через `**_place_link(...)` (типизированный `TypedDict`, чтобы pyright проверял ключ), и по-прежнему пропускается вместо `None`. Тесты читают поля фикстурой `device_info_fields` из `tests/conftest.py` (`as_dict()` на dataclass, словарь на старой линии). Новый `test_setup_reports_no_core_usage_of_integration` ловит любой отчёт ядра о коде интеграции при setup, а не только `via_device`.
+- **Проверка:** `tests/test_device_hierarchy.py`, `tests/test_camera_auto_recovery.py` на 2026.8.1, 2026.10.4, 2026.11.3 и 2026.12.0b2.
+
+### A-148. Повторный вход перезагружал запись дважды и вызывал предупреждение ядра
+
+- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — ветка `fix/pre-5.0-hardening` (`b11da6a`, `e34ef65`, `37459b9`), pending merge.
+- **Severity:** **P2** — видимое пользователю: `WARNING` в журнале на каждом повторном входе (на 2026.8.1 с `breaks_in_ha_version` 2026.12, на 2026.12 — без срока) и лишний цикл выгрузки и загрузки записи.
+- **Area:** `config_flow.py` (`get_account`, `_async_update_and_reload`), `__init__.py:async_update_options`, `coordinator.py:operator_credentials` и `auth_failed`.
+- **Evidence:** reauth шёл через `async_update_reload_and_abort`, хотя у записи есть update listener. Ядро писало `has an update listener and should use it for scheduling a reload`; без go2rtc слушатель перезагружал запись из-за новых данных, а helper ставил вторую перезагрузку — две вместо одной. Устаревшая ветка «добавили тот же аккаунт ещё раз» делала `async_update_entry` и `async_reload` сама — тоже две, а заменяя данные целиком, теряла отметку миграции видимости и ключи FCM: миграция видимости шла заново, со сбросом отметок `disabled_by` и ещё двумя перезагрузками (всего три). Воспроизведено `tests/test_reauth_reload.py` на 2026.8.1 и 2026.12.0b2.
+- **Как исправлено (`b11da6a`):** обе ветки только дописывают данные (`async_update_and_abort`), а загруженную запись перезагружает её слушатель — канон ядра, как в `harmony` и `waqi`. Flow сам ставит перезагрузку, только когда слушатель не сработает: setup упал до его регистрации или данные не изменились (ядро слушатель не зовёт, а координатор после отказа в токене уже не опрашивает оператора). Слушатель с go2rtc применял политику публикации без перезагрузки при любом изменении записи; теперь он перезагружает запись, если учётные данные в ней разошлись с теми, из которых собран клиент координатора (`operator_credentials`), — иначе клиент остался бы со старым токеном. Abort `reauth_successful`/`wrong_account`, восстановление User-Agent и `operator_id` (S-14) и options flow go2rtc не изменились.
+- **Revised 2026-11-30 (`e34ef65`, `code-reviewer`, Minor):** короткий путь слушателя с go2rtc оставлял запись без опроса. Запись настроена токеном без refresh-токена, координатор остановился на `ConfigEntryAuthFailed` (после него ядро не планирует следующий опрос), пользователь вводит тот же токен, а оператор переименовал абонента: меняется только `CONF_NAME`, flow оставляет перезагрузку слушателю, а слушатель видит прежние учётные данные и применяет политику go2rtc на лету — ноль перезагрузок при «Повторный вход выполнен» (на `397c56d` была одна). Теперь слушатель перезагружает запись, если опрос остановлен отказом в токене: свойство координатора `auth_failed` — последний опрос неуспешен и `last_exception` — `ConfigEntryAuthFailed` (своего флага у ядра нет ни на 2026.8.1, ни на 2026.12.0b2, а `last_exception` при успехе не сбрасывается). Один `last_update_success` взял бы и обычный сбой связи, при котором ядро само планирует опрос, — смена политики go2rtc во время сбоя перезагружала бы запись без нужды. Решение о перезагрузке делят `ConfigFlow._async_update_and_reload` и `async_update_options`, оба места названы в докстрингах. Регрессии — `test_reauth_with_same_token_after_auth_failure_reloads_once` (ровно одна перезагрузка без жалобы ядра; до правки — ноль) и `test_go2rtc_policy_during_outage_is_applied_without_reload` (при сбое связи — ни одной; признак по одному `last_update_success` его роняет).
+- **Revised 2026-11-30 (`37459b9`, ревью CodeRabbit на PR #115, Minor):** перезагрузка после повторного входа могла поставить вторую. `async_unload_entry` сначала ждёт остановки потоков архива и только потом останавливает FCM-клиент; в этом окне клиент ещё пишет новые ключи в `entry.data` (`_on_credentials_updated`, флаг `_stopping` выставляет лишь `async_stop`). Слушатель на время выгрузки остаётся зарегистрированным (ядро снимает его в `_async_process_on_unload` уже после `async_unload_entry`) и зовётся eager-задачей прямо в момент записи; координатор ещё держит токен до входа, поэтому слушатель вызывал `async_reload`, а ядро, сериализуя перезагрузки `setup_lock`, выполняло её следом — две перезагрузки вместо одной с go2rtc и без. Caller trace: `_async_save_and_notify` → `async_update_options` → `async_reload` при `entry.state` `UNLOAD_IN_PROGRESS` и занятом `setup_lock`; так на 2026.8.1, 2026.10.4 и 2026.12.0b2. Теперь слушатель пропускает запись в состоянии `UNLOAD_IN_PROGRESS`: ключи уже в записи и достанутся следующему setup, а после простой выгрузки перезагрузка не нужна вовсе. Отвергнуто: выставлять `_stopping` раньше — callback отбросил бы ключи, и следующий setup зарегистрировал бы у Google новое устройство; `setup_lock.locked()` — замок держит и обычный setup, где поведение слушателя не менялось. Регрессия — `test_fcm_keys_written_during_reload_do_not_reload_again` (с go2rtc и без: одна перезагрузка, ключи сохранены, ни одной жалобы ядра; до правки — две).
+- **Вне scope:** запись ключей FCM в `entry.data` (`fcm.py:_on_credentials_updated`) тоже будит слушатель; без go2rtc это одна перезагрузка записи после первой регистрации FCM, с go2rtc — ни одной. Поведение прежнее, правкой не затронуто.
+- **Проверка:** `tests/test_reauth_reload.py` (загруженная запись с go2rtc и без, неизменённые данные, запись после неудачного setup, устаревшая ветка, тот же токен после отказа, ключи FCM посреди выгрузки: ровно одна перезагрузка и ни одной жалобы ядра; сбой связи с go2rtc — ни одной), `test_new_operator_credentials_reload_even_with_live_policy`, прежние тесты reauth и options в `tests/test_config_flow.py`, `tests/test_stream_manager_lifecycle.py`.
+
+### A-149. Имя оператора не строкой роняло сущности устройства
+
+- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — ветка `fix/pre-5.0-hardening` (`a8d80c1`), pending merge.
+- **Severity:** **P3** — дрейф схемы оператора, в HAR не наблюдался; последствие — пропажа замка, камеры, событий и сенсора вызова без понятной причины.
+- **Area:** `coordinator.py` (`_access_control_rows`, `_append_camera_entries`, `_row_name`); потребители имени — `device.py:intercom_device_info`, `camera.py`, `event.py`, `lock.py`, `sensor.py`.
+- **Evidence:** имена домофонов, подъездов и камер шли из ответа без проверки типа и становились именами устройств. Ядро собирает `entity_id` склейкой имени устройства и сущности, поэтому число или объект давали `TypeError` в `entity_registry._async_get_full_entity_name` на каждой сущности устройства, хотя само устройство создавалось. Воспроизведено на 2026.8.1, 2026.11.3 и 2026.12.0b2 — поведение не новое. Предположение исследования о `TypeError` реестра устройств на 2026.12 для имени не подтвердилось: строгая проверка типов 2026.12 (`_validate_str`) касается `manufacturer`, `model`, `model_id`, `serial_number`, `sw_version`, `hw_version` и `configuration_url`, а их интеграция задаёт константами.
+- **Как исправлено (`a8d80c1`):** имя приводится к тексту на той же границе, где нормализуются строки домофонов и камер ([A-128](#a-128-повреждённая-строка-ответа-оператора-скрывает-камеры-адреса)): число становится строкой, объект — `None`, и срабатывает прежняя запасная подпись (id камеры; домофон без имени, как при отсутствующем поле).
+- **Проверка:** `test_non_text_operator_names_keep_entities` в `tests/test_device_hierarchy.py` (число и объект: устройства с текстовым именем или запасной подписью, сущности созданы, ни одной ошибки добавления).
+
+### A-150. Изменения ядра 2026.11 и 2026.12, отложенные до подъёма минимума
+
+- **Status:** 🔴 **OPEN** — исследование `ha-expert` 2026-11-30; закрывается в 5.0 PR подъёма минимума до HA 2026.12.0 (решение владельца 2026-11-30), кроме встроенного two-way audio — это отдельное исследование.
+- **Severity:** **P3** — сегодня ничего не ломают; часть требует минимальной HA выше 2026.8.1, часть — решения.
+- **Evidence и что сделать:**
+  - unload, вернувший `False`, с 2026.11 ядро поднимает как `ConfigEntryError`: проверить, что `async_unload_entry` не возвращает `False` на штатном пути, и решить, нужен ли явный отказ;
+  - `ir.async_create_issue(config_entry_id=…)` для FCM-issue — после подъёма минимума до линии, где параметр есть: issue будет сниматься вместе с записью;
+  - встроенный two-way audio камеры (Labs, 2026.11) — оценить как возможную замену собственного uplink-микрофона (ADR-0013), когда выйдет из Labs;
+  - `UpdateFailedUnreachable` (2026.12) — вариант `UpdateFailed` для недоступного источника; оценить для отказов оператора в координаторе после подъёма минимума;
+  - `category` в manifest — новое поле; выбрать категорию при следующем изменении manifest;
+  - около 600 предупреждений `coroutine ... MagicMock can't be awaited` в `fcm.py:298`, когда в окружении тестов установлен настоящий `firebase-messaging` — артефакт моков в тестах, не дефект кода; убрать при следующей правке тестов FCM.
+
 ## Maintenance rules (повтор)
 
 См. [`project-map.md#maintenance-rules`](../project/project-map.md#maintenance-rules).
@@ -1437,6 +1649,8 @@ Quality gates:
 | A-95 | mobile-app parity: private-camera settings (hardware evidence gate: HAR or live probe, else static-only; enums only observed) |
 | A-27..A-36, A-39..A-41, A-53 | по мере touch / документирование |
 | A-42, A-46 | информация (не задача) |
+| 🟡 A-55, 🟡 A-128 (остаток), 🟡 A-129..A-140, 🟡 A-147..A-149 (`fix/pre-5.0-hardening`); 🔴 A-141..A-146 | доводка перед 5.0 ([план](../plans/2026-11-30-pre-5.0-hardening.md)); открытые — после релиза, по мере touch |
+| 🔴 A-150 | подъём минимальной HA до 2026.12.0 в 5.0 отдельным PR ([roadmap](../roadmap.md)) |
 
 ## Next reading
 

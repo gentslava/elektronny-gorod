@@ -76,7 +76,7 @@ class SipProtocol(asyncio.DatagramProtocol):
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
         self.transport = transport  # type: ignore[assignment]
         self._lport = transport.get_extra_info("sockname")[1]
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         self.registered = loop.create_future()
         self.invite = loop.create_future()
         self.send_register()
@@ -208,7 +208,7 @@ class SipProtocol(asyncio.DatagramProtocol):
         sdp_body = build_g711_answer(media_ip, media_port, payload_type, codec)
         contact = f"<sip:{self.login}@{self.local_ip}:{self._lport};transport=udp>"
         ok = build_200_ok(invite_msg, sdp_body, self.local_tag, contact, self.ua)
-        self.acked = asyncio.get_event_loop().create_future()
+        self.acked = asyncio.get_running_loop().create_future()
         self._answer = (ok.encode(), addr)
         self.transport.sendto(*self._answer)
         self.dialog = extract_dialog(invite_msg, self.local_tag)

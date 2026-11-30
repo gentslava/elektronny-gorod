@@ -459,8 +459,15 @@ async def cleanup_go2rtc_stream(
 
     # go2rtc API uses src=<stream_name> for delete
     del_qs = urlencode({"src": stream_name})
+    # Свой таймаут, а не пять минут общей сессии HA: отбой вызова снимает
+    # стрим под `_answer_lock`, и повисший go2rtc держал бы лок минутами.
+    # Истечение бюджета aiohttp выражает `TimeoutError`, не `ClientError`.
     try:
-        async with session.delete(f"{base_url}/api/streams?{del_qs}", headers=headers or {}) as resp:
+        async with session.delete(
+            f"{base_url}/api/streams?{del_qs}",
+            headers=headers or {},
+            timeout=_STREAM_API_TIMEOUT,
+        ) as resp:
             # 404 ok (already gone), 200/204 ok
             if resp.status in (200, 204, 404):
                 return
@@ -468,6 +475,8 @@ async def cleanup_go2rtc_stream(
             LOGGER.debug("go2rtc cleanup failed: %s %s", resp.status, body)
     except ClientError as err:
         LOGGER.debug("go2rtc cleanup request failed: %s", err)
+    except TimeoutError:
+        LOGGER.debug("go2rtc cleanup timed out after %ss", _STREAM_API_TIMEOUT.total)
 
 
 # ── two-way audio: per-call аудио-стрим вызова (audio-bridge-design.md) ──

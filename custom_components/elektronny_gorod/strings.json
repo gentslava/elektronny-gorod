@@ -25,6 +25,7 @@
       "missing_access_token": "Access token is missing. Please run the setup again.",
       "already_configured": "Device is already configured",
       "reauth_successful": "Re-authentication was successful",
+      "wrong_account": "You signed in to a different account than {account}. Nothing was changed. Sign in with the account this integration was set up for; to add another account, add the integration again.",
       "missing_entry_data": "Failed to store setup data. Please run the setup again.",
       "no_contracts": "No contracts found for this phone number."
     },
@@ -275,7 +276,7 @@
     },
     "create_home_invite": {
       "name": "Invite to the home",
-      "description": "Create an invitation link to one address for a family member or a guest and return it to the caller. Whoever accepts the link becomes a user of that address in the operator's app; anyone who sees the link can accept it. The integration neither stores nor logs it, but the response ends up in a script trace if you capture it with response_variable.",
+      "description": "Create an invitation link to one address for a family member or a guest and return it to the caller. Whoever accepts the link becomes a user of that address in the operator's app; anyone who sees the link can accept it. The integration neither stores nor logs it, but the response ends up in a script trace if you capture it with response_variable. Admin only.",
       "fields": {
         "device_id": {
           "name": "Place",
@@ -327,6 +328,15 @@
     }
   },
   "exceptions": {
+    "answer_failed": {
+      "message": "The intercom call was not answered: the voice link with the intercom did not come up. Try again or answer in the operator app."
+    },
+    "call_already_active": {
+      "message": "A conversation with the intercom is already in progress."
+    },
+    "call_ended_during_answer": {
+      "message": "The call ended before it could be answered: the visitor hung up or the call was answered on another device."
+    },
     "cannot_lock": {
       "message": "The intercom cannot be locked: the latch is released by the hardware and locks itself after a few seconds."
     },

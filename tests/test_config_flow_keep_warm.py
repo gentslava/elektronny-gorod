@@ -30,7 +30,7 @@ from custom_components.elektronny_gorod.go2rtc import Go2RtcValidationResult
 
 
 _PROFILE = {
-    "subscriber": {"name": "Ivan", "accountId": "1131686", "id": 2104659}
+    "subscriber": {"name": "Ivan", "accountId": "1000001", "id": 2000002}
 }
 
 
@@ -70,8 +70,8 @@ def _entry(hass: HomeAssistant, *, data_flags: tuple[bool, bool]) -> ConfigEntry
         title="Test",
         data={
             CONF_NAME: "Test",
-            CONF_ACCOUNT_ID: "1131686",
-            CONF_SUBSCRIBER_ID: 2104659,
+            CONF_ACCOUNT_ID: "1000001",
+            CONF_SUBSCRIBER_ID: 2000002,
             CONF_ACCESS_TOKEN: "AT",
             CONF_REFRESH_TOKEN: "RT",
             CONF_OPERATOR_ID: "1",

@@ -1152,19 +1152,19 @@ Response shape (отличается от `mh-camera-personal/.../events` !):
   "data": [
     {
       "isAvailable":    true,
-      "ID":             21346035251,    // event_id (для downloads endpoint)
-      "Time":           1779437099,     // unix timestamp
+      "ID":             10000000001,    // event_id (для downloads endpoint)
+      "Time":           1767225600,     // unix timestamp
       "Duration":       44,             // seconds
       "EventSubjectID": 126,            // event type code (126 = motion observed)
-      "Message":        "► 15:04:59 - 15:05:43",  // forматированная строка
+      "Message":        "► 07:00:00 - 07:00:44",  // forматированная строка
       "IsGotoEnabled":  1,              // 1 = есть запись для скачивания
-      "CameraID":       5119293         // 🟡 внутренний forpost-id, отличается от {id} в URL
+      "CameraID":       3000003         // 🟡 внутренний forpost-id, отличается от {id} в URL
     }
   ]
 }
 ```
 
-🟡 **Важное расхождение**: response содержит `CameraID: 5119293`, но запрос делается к `/cameras/<CAMERA_ID_1>/events` — внутренний forpost-id отличается от camera-id из `/rest/v2/places/.../public/cameras`. Это два разных идентификатора одной физической камеры в разных подсистемах forpost.
+🟡 **Важное расхождение**: response содержит `CameraID: 3000003`, но запрос делается к `/cameras/<CAMERA_ID_1>/events` — внутренний forpost-id отличается от camera-id из `/rest/v2/places/.../public/cameras`. Это два разных идентификатора одной физической камеры в разных подсистемах forpost.
 
 ⚠️ **HTTP 200 + IsGotoEnabled=0** — записи нет (она не сохранилась / истекло retention). На `IsGotoEnabled=1` можно идти за video URL через `/rest/v1/forpost/events/{ID}/downloads`.
 
@@ -1180,10 +1180,10 @@ Response shape:
 ```json
 {
   "data": {
-    "balance":        738.8731,                       // 🎯 текущий баланс (rubles, float, до 4 знаков)
+    "balance":        1234.0001,                       // 🎯 текущий баланс (rubles, float, до 4 знаков)
     "blockType":      "NOT_BLOCKED",                  // строка enum (observed: "NOT_BLOCKED")
-    "amountSum":      907.0,                          // 🟡 сумма очередного платежа? («рекомендуемый платёж»)
-    "targetDate":     "2026-06-08T07:49:16.941400545Z",  // 🟡 дата следующего списания
+    "amountSum":      500.1,                          // 🟡 сумма очередного платежа? («рекомендуемый платёж»)
+    "targetDate":     "2026-01-31T00:00:00.000000000Z",  // 🟡 дата следующего списания
     "paymentLink":    "https://2090000.ru/oplata/",   // ссылка на оплату через биллинг
     "daysToBlock":    null,                           // дней до блокировки (null когда NOT_BLOCKED)
     "daysToWarning":  null,                           // дней до предупреждения

@@ -7,6 +7,7 @@ API мокается на уровне namespace `config_flow.ElektronnyGorodAPI
 """
 from __future__ import annotations
 
+import json
 from collections.abc import Generator
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -41,9 +42,22 @@ from custom_components.elektronny_gorod.config_flow import ElektronnyGorodConfig
 from custom_components.elektronny_gorod.go2rtc import Go2RtcValidationResult
 
 
-_PROFILE = {"subscriber": {"name": "Ivan", "accountId": "1131686", "id": 2104659}}
+_PROFILE = {"subscriber": {"name": "Ivan", "accountId": "1000001", "id": 2000002}}
 _AUTH = {"accessToken": "AT", "refreshToken": "RT", "operatorId": 1}
-_CONTRACT = {"subscriberId": 2104659, "address": "Some St 1", "accountId": "1131686"}
+_CONTRACT = {"subscriberId": 2000002, "address": "Some St 1", "accountId": "1000001"}
+
+# Сохранённое «устройство» записи. Значения заведомо отличаются от тех, что
+# сгенерировал бы `UserAgent()`, чтобы подмена устройства была видна в тесте.
+_STORED_UA = {
+    "phone_manufacturer": "Google",
+    "phone_model": "Pixel Test",
+    "android_ver": "14",
+    "app_version": {"name": "0.0.0", "code": "0"},
+    "account_id": "1000001",
+    "operator_id": "1",
+    "uuid": "00000000-0000-4000-8000-000000000001",
+    "place_id": "null",
+}
 
 
 @pytest.fixture
@@ -73,13 +87,13 @@ def _mock_clientsession() -> Generator[None, None, None]:
 
 def _existing_entry(hass: HomeAssistant, **overrides) -> MockConfigEntry:
     data = {
-        CONF_NAME: "Ivan (1131686)",
-        CONF_ACCOUNT_ID: "1131686",
-        CONF_SUBSCRIBER_ID: 2104659,
+        CONF_NAME: "Ivan (1000001)",
+        CONF_ACCOUNT_ID: "1000001",
+        CONF_SUBSCRIBER_ID: 2000002,
         CONF_ACCESS_TOKEN: "OLD_AT",
         CONF_REFRESH_TOKEN: "OLD_RT",
         CONF_OPERATOR_ID: "1",
-        CONF_USER_AGENT: '{"a":"b"}',
+        CONF_USER_AGENT: json.dumps(_STORED_UA),
     }
     data.update(overrides)
     entry = MockConfigEntry(domain=DOMAIN, version=3, title=data[CONF_NAME], data=data)
@@ -106,7 +120,7 @@ async def test_user_phone_sms_happy(
     assert result["step_id"] == "contract"
 
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_CONTRACT: "2104659"}
+        result["flow_id"], {CONF_CONTRACT: "2000002"}
     )
     assert result["type"] == FlowResultType.FORM
     assert result["step_id"] == "sms"
@@ -123,7 +137,7 @@ async def test_user_phone_sms_happy(
     await hass.async_block_till_done()
 
     assert result["type"] == FlowResultType.CREATE_ENTRY
-    assert result["title"] == "Ivan (1131686)"
+    assert result["title"] == "Ivan (1000001)"
     assert result["data"][CONF_ACCESS_TOKEN] == "AT"
     assert result["data"][CONF_USE_GO2RTC] is False
     mock_api.request_sms_code.assert_awaited_once()
@@ -419,7 +433,7 @@ async def test_sms_request_failure_shows_error(
 
     result = await _to_contract_step(hass, mock_api)
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_CONTRACT: "2104659"}
+        result["flow_id"], {CONF_CONTRACT: "2000002"}
     )
 
     assert result["step_id"] == "contract"
@@ -429,7 +443,7 @@ async def test_sms_request_failure_shows_error(
 async def _to_sms_step(hass: HomeAssistant, mock_api: MagicMock):
     result = await _to_contract_step(hass, mock_api)
     return await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_CONTRACT: "2104659"}
+        result["flow_id"], {CONF_CONTRACT: "2000002"}
     )
 
 
@@ -767,7 +781,7 @@ async def test_reauth_fixes_entry_even_if_operator_renamed_account(
     entry = _existing_entry(hass, access_token="OLD_AT")
     mock_api.query_profile = AsyncMock(
         return_value={
-            "subscriber": {"name": "Иван Петров", "accountId": "1131686", "id": 2104659}
+            "subscriber": {"name": "Иван Петров", "accountId": "1000001", "id": 2000002}
         }
     )
 
@@ -784,7 +798,149 @@ async def test_reauth_fixes_entry_even_if_operator_renamed_account(
     assert result["reason"] == "reauth_successful"
     assert len(hass.config_entries.async_entries(DOMAIN)) == 1, "завелась вторая запись"
     assert entry.data[CONF_ACCESS_TOKEN] == "FRESH_AT"
-    assert entry.data[CONF_NAME] == "Иван Петров (1131686)"
+    assert entry.data[CONF_NAME] == "Иван Петров (1000001)"
+
+
+async def _reauth_with_token(hass: HomeAssistant, entry: MockConfigEntry):
+    """Пройти повторный вход вставкой токена; reload записи подменён."""
+    result = await entry.start_reauth_flow(hass)
+    with patch.object(
+        hass.config_entries, "async_reload", new=AsyncMock(return_value=True)
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_ADVANCED: {CONF_ACCESS_TOKEN: "FRESH_AT"}}
+        )
+        await hass.async_block_till_done()
+    return result
+
+
+@pytest.mark.parametrize(
+    "subscriber",
+    [
+        pytest.param({"name": "Ivan", "accountId": "999", "id": 2000002}, id="account"),
+        pytest.param({"name": "Ivan", "accountId": "1000001", "id": 777}, id="subscriber"),
+    ],
+)
+async def test_reauth_into_another_account_leaves_entry_untouched(
+    hass: HomeAssistant, mock_api: MagicMock, subscriber: dict
+) -> None:
+    """Вход в чужой аккаунт не переписывает запись (S-31).
+
+    Иначе запись под прежним именем молча начинает показывать камеры и
+    замки другого счёта, а её собственный аккаунт пропадает из HA.
+    """
+    entry = _existing_entry(hass, access_token="OLD_AT")
+    before = dict(entry.data)
+    mock_api.query_profile = AsyncMock(return_value={"subscriber": subscriber})
+
+    result = await _reauth_with_token(hass, entry)
+
+    assert result["type"] == FlowResultType.ABORT
+    assert result["reason"] == "wrong_account"
+    assert result["description_placeholders"] == {"account": entry.title}
+    assert dict(entry.data) == before
+
+
+async def test_reauth_matches_account_across_stored_types(
+    hass: HomeAssistant, mock_api: MagicMock
+) -> None:
+    """Тот же аккаунт узнаётся, даже если номера в записи хранятся иначе.
+
+    Профиль отдаёт `accountId` строкой, а `id` числом; запись, заведённая
+    другой версией, может хранить их наоборот — это не другой аккаунт.
+    """
+    entry = _existing_entry(
+        hass, access_token="OLD_AT", account_id=1000001, subscriber_id="2000002"
+    )
+
+    result = await _reauth_with_token(hass, entry)
+
+    assert result["reason"] == "reauth_successful"
+    assert entry.data[CONF_ACCESS_TOKEN] == "FRESH_AT"
+
+
+async def test_reauth_of_entry_without_account_ids_still_works(
+    hass: HomeAssistant, mock_api: MagicMock
+) -> None:
+    """Запись без номеров счёта и абонента чинится, как и раньше.
+
+    Самые первые версии их не сохраняли, а миграции не дописывают: сверять
+    не с чем, и отказ оставил бы такую запись без способа починки.
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=3,
+        title="Ivan",
+        data={
+            CONF_NAME: "Ivan",
+            CONF_ACCESS_TOKEN: "OLD_AT",
+            CONF_REFRESH_TOKEN: "OLD_RT",
+            CONF_OPERATOR_ID: "1",
+            CONF_USER_AGENT: json.dumps(_STORED_UA),
+        },
+    )
+    entry.add_to_hass(hass)
+
+    result = await _reauth_with_token(hass, entry)
+
+    assert result["reason"] == "reauth_successful"
+    assert entry.data[CONF_ACCESS_TOKEN] == "FRESH_AT"
+
+
+async def test_reauth_keeps_the_stored_device(
+    hass: HomeAssistant, mock_api: MagicMock
+) -> None:
+    """Повторный вход не меняет «телефон» записи (S-14).
+
+    От `uuid` зависит идентификатор устройства для push: новый `uuid` —
+    для оператора новый телефон, а подписка на звонки остаётся на старом.
+    """
+    entry = _existing_entry(hass, access_token="OLD_AT")
+
+    result = await _reauth_with_token(hass, entry)
+
+    assert result["reason"] == "reauth_successful"
+    stored = json.loads(entry.data[CONF_USER_AGENT])
+    assert stored["uuid"] == _STORED_UA["uuid"]
+    assert stored["phone_manufacturer"] == _STORED_UA["phone_manufacturer"]
+    assert stored["phone_model"] == _STORED_UA["phone_model"]
+    assert stored["android_ver"] == _STORED_UA["android_ver"]
+    # Вход токеном оператора не сообщает: остаётся тот, что был у записи.
+    assert stored["operator_id"] == "1"
+    assert entry.data[CONF_OPERATOR_ID] == "1"
+
+
+async def test_reauth_by_sms_keeps_device_and_takes_new_operator(
+    hass: HomeAssistant, mock_api: MagicMock
+) -> None:
+    """Вход по SMS обновляет оператора из ответа, но не устройство."""
+    entry = _existing_entry(hass, access_token="OLD_AT")
+    mock_api.query_contracts = AsyncMock(return_value={"contracts": [_CONTRACT]})
+    mock_api.verify_sms_code = AsyncMock(
+        return_value={"accessToken": "AT", "refreshToken": "RT", "operatorId": 5}
+    )
+
+    result = await entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PHONE: "+79990000000"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_CONTRACT: str(_CONTRACT["subscriberId"])}
+    )
+    with patch.object(
+        hass.config_entries, "async_reload", new=AsyncMock(return_value=True)
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_SMS: "1234"}
+        )
+        await hass.async_block_till_done()
+
+    assert result["reason"] == "reauth_successful"
+    stored = json.loads(entry.data[CONF_USER_AGENT])
+    assert stored["uuid"] == _STORED_UA["uuid"]
+    assert stored["phone_model"] == _STORED_UA["phone_model"]
+    assert stored["operator_id"] == "5"
+    assert entry.data[CONF_OPERATOR_ID] == "5"
 
 
 # ─── ServicePipe / WAF (A-92) ───────────────────────────────────────────────
@@ -849,7 +1005,7 @@ async def test_waf_blocked_shown_on_contract_and_sms_steps(
     mock_api.request_sms_code = AsyncMock(side_effect=ValueError("waf_blocked"))
     result = await _to_contract_step(hass, mock_api)
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_CONTRACT: "2104659"}
+        result["flow_id"], {CONF_CONTRACT: "2000002"}
     )
     assert result["type"] == FlowResultType.FORM
     assert result["step_id"] == "contract"

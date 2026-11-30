@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -85,7 +86,7 @@ async def test_bearer_omitted_on_preauth_login(http_client, fake_session):
     """Pre-auth /auth/v2/login/{phone} не должен получать Authorization header,
     даже если access_token присутствует. Иначе backend видит expired Bearer
     и отдаёт 401 — блокируя reauth flow."""
-    await http_client.get("/auth/v2/login/1131686")
+    await http_client.get("/auth/v2/login/1000001")
 
     fake_session.get.assert_awaited_once()
     sent_headers = fake_session.get.await_args.kwargs["headers"]
@@ -94,7 +95,7 @@ async def test_bearer_omitted_on_preauth_login(http_client, fake_session):
 
 async def test_bearer_omitted_on_preauth_password(http_client, fake_session):
     """Pre-auth /auth/v2/auth/{phone}/password — то же, без Bearer."""
-    await http_client.post("/auth/v2/auth/1131686/password", '{"login": "x"}')
+    await http_client.post("/auth/v2/auth/1000001/password", '{"login": "x"}')
 
     fake_session.post.assert_awaited_once()
     sent_headers = fake_session.post.await_args.kwargs["headers"]
@@ -130,7 +131,7 @@ async def test_bearer_does_not_leak_across_requests(http_client, fake_session):
     assert "authorization" in first_headers
 
     # Запрос #2 — pre-auth, Bearer НЕ должен утечь.
-    await http_client.get("/auth/v2/login/1131686")
+    await http_client.get("/auth/v2/login/1000001")
     second_headers = fake_session.get.await_args.kwargs["headers"]
     assert "authorization" not in {k.lower() for k in second_headers}
 
@@ -146,9 +147,9 @@ async def test_error_log_redacts_phone_in_auth_path(http_client, fake_session, c
 
     with caplog.at_level(logging.DEBUG, logger="custom_components.elektronny_gorod.const"):
         with pytest.raises(Exception):
-            await http_client.get("/auth/v2/login/1131686")
+            await http_client.get("/auth/v2/login/1000001")
 
-    assert "1131686" not in caplog.text
+    assert "1000001" not in caplog.text
     assert "/auth/v2/login/***" in caplog.text
 
 
@@ -400,7 +401,7 @@ def _html_response(
         ("<!@#>", None),
         ("short", "***"),
         ("12345678", "***"),
-        ("13005083566:3", "1300...66:3"),
+        ("12345678901:2", "1234...01:2"),
         ("sp-req-1234567890ab", "sp-r...90ab"),
         ("***", "***"),
     ],
@@ -440,8 +441,8 @@ def test_redact_request_id(raw: str | None, expected: str | None) -> None:
         (
             "servicepipe_403_bot.html",
             403,
-            {"Content-Type": "text/html", "X-SP-CRID": "13005083566:3"},
-            "1300...66:3",
+            {"Content-Type": "text/html", "X-SP-CRID": "12345678901:2"},
+            "1234...01:2",
         ),
         (
             "servicepipe_403_bot.html",
@@ -500,6 +501,105 @@ async def test_servicepipe_detected_on_binary_error(http_client, fake_session) -
     assert exc_info.value.request_id == "sp-r...90ab"
 
 
+_SHAPE2_PREFIX = "<div id='info'>ip: 0<br>datetime: 0"
+
+
+@pytest.mark.parametrize(
+    ("body", "is_block"),
+    [
+        pytest.param("<p" * 32768, False, id="shape1-open-tags"),
+        pytest.param("<p " * 21845, False, id="shape1-open-tags-spaced"),
+        pytest.param("<p id='REQUEST-ID'" * 3640, True, id="shape1-id-unclosed"),
+        pytest.param(
+            "<p " + " id='REQUEST-ID'" * 4000, True, id="shape1-one-tag-repeated-id"
+        ),
+        pytest.param(
+            _SHAPE2_PREFIX + "\n" * (65536 - len(_SHAPE2_PREFIX)),
+            True,
+            id="shape2-newlines",
+        ),
+        pytest.param(
+            _SHAPE2_PREFIX + "\n " * ((65536 - len(_SHAPE2_PREFIX)) // 2),
+            True,
+            id="shape2-indented-newlines",
+        ),
+    ],
+)
+async def test_servicepipe_detection_is_linear_on_hostile_body(
+    http_client, fake_session, body: str, is_block: bool
+) -> None:
+    """Разбор 64 KiB тела не замирает (S-32).
+
+    Распознавание идёт синхронно в event loop: регулярное выражение с
+    квадратичным перебором на таком теле держало весь Home Assistant
+    от долей секунды до десятков секунд. Линейный разбор занимает
+    миллисекунды, поэтому порог в 0,25 с оставляет запас на медленный CI,
+    но ловит квадратичный перебор, которому на 64 KiB хватает и полсекунды.
+
+    Решает лучшая из трёх попыток. Шум замера односторонний: вытеснение
+    процесса, пауза GC, работа соседнего потока только добавляют время,
+    и под нагрузкой одиночный замер уже доходил до половины порога.
+    Квадратичный перебор медленен в каждой попытке, поэтому минимум силу
+    проверки не снижает. `time.process_time()` убрал бы только вытеснение:
+    GC и потоки того же процесса он по-прежнему считает.
+    """
+    best = float("inf")
+    for _ in range(3):
+        fake_session.get = AsyncMock(return_value=_html_response(200, body))
+        started = time.perf_counter()
+        if is_block:
+            with pytest.raises(ServicePipeBlockError):
+                await http_client.get("/rest/v3/subscriber-places")
+        else:
+            await http_client.get("/rest/v3/subscriber-places")
+        best = min(best, time.perf_counter() - started)
+        if best < 0.25:
+            break
+
+    assert best < 0.25, f"разбор тела занял {best:.2f} с в лучшей из трёх попыток"
+
+
+@pytest.mark.parametrize(
+    ("body", "expected_id"),
+    [
+        pytest.param(
+            "<html>\n<p class='x'\n id=\"REQUEST-ID\" data-a='1'>\n  ID: sp-req-aaaa1111bbbb</p>",
+            "sp-r...bbbb",
+            id="shape1-multiline-tag",
+        ),
+        pytest.param(
+            '<p id="REQUEST-ID">\n</p>\n<p id="REQUEST-ID">ID: sp-req-eeee4444ffff</p>',
+            "sp-r...ffff",
+            id="shape1-empty-first-tag",
+        ),
+        pytest.param(
+            "<div id='info'>ip: 0<br>datetime: 0<br>\r\n\t id: sp-info-cccc2222</div>",
+            "sp-i...2222",
+            id="shape2-br-then-crlf",
+        ),
+        pytest.param(
+            "<div id='info'>ip: 0<br>datetime: 0<br />id: sp-info-dddd3333</div>",
+            "sp-i...3333",
+            id="shape2-self-closing-br",
+        ),
+    ],
+)
+async def test_servicepipe_request_id_layout_variants(
+    http_client, fake_session, body: str, expected_id: str
+) -> None:
+    """Номер запроса находится при переносах внутри тега и после `<br>`.
+
+    Тег `REQUEST-ID` без текста не обрывает поиск: номер берётся из
+    следующего такого тега.
+    """
+    fake_session.get = AsyncMock(return_value=_html_response(403, body))
+
+    with pytest.raises(ServicePipeBlockError) as exc_info:
+        await http_client.get("/rest/v3/subscriber-places")
+
+    assert exc_info.value.request_id == expected_id
+
+
 @pytest.mark.parametrize("status", [400, 500])
 async def test_normal_json_errors_remain_plain_client_error(
     http_client, fake_session, status: int
@@ -534,7 +634,7 @@ async def test_servicepipe_never_leaks_ip_datetime_html_or_auth_context(
         url=f"https://example{auth_endpoint}",
         headers={
             "Content-Type": "text/html; charset=utf-8",
-            "X-SP-CRID": "13005083566:3",
+            "X-SP-CRID": "12345678901:2",
             "Set-Cookie": "secret-cookie=abc",
         },
     )
@@ -604,7 +704,7 @@ async def test_200_json_with_x_sp_crid_does_not_inspect_body(
     resp.reason = "OK"
     resp.method = "GET"
     resp.url = "https://example/rest/v3/subscriber-places"
-    resp.headers = {"Content-Type": "application/json", "X-SP-CRID": "13005083566:3"}
+    resp.headers = {"Content-Type": "application/json", "X-SP-CRID": "12345678901:2"}
     resp.read = AsyncMock(side_effect=AssertionError("JSON body must not be read"))
     fake_session.get = AsyncMock(return_value=resp)
 
@@ -713,7 +813,7 @@ async def test_non_2xx_json_with_x_sp_crid_does_not_drain_stream(
     resp.reason = "Bad Request"
     resp.method = "GET"
     resp.url = "https://example/rest/v1/forpost/events/3001/downloads?container=mp4"
-    resp.headers = {"Content-Type": "application/json", "X-SP-CRID": "13005083566:3"}
+    resp.headers = {"Content-Type": "application/json", "X-SP-CRID": "12345678901:2"}
     resp.content = stream
     fake_session.get = AsyncMock(return_value=resp)
 
@@ -818,7 +918,7 @@ async def test_403_bot_challenge_without_content_type_and_generic_403_with_sp_cr
     resp_bot = _html_response(
         403,
         bot_html,
-        headers={"X-SP-CRID": "13005083566:3"},
+        headers={"X-SP-CRID": "12345678901:2"},
     )
     fake_session.get = AsyncMock(return_value=resp_bot)
 
@@ -826,14 +926,14 @@ async def test_403_bot_challenge_without_content_type_and_generic_403_with_sp_cr
         await http_client.get("/rest/v3/subscriber-places")
 
     assert exc_info.value.status == 403
-    assert exc_info.value.request_id == "1300...66:3"
+    assert exc_info.value.request_id == "1234...01:2"
 
     # Обычная HTML-страница 403 с X-SP-CRID, но без маркеров ServicePipe — это обычный отказ, не WAF.
     generic_html = b"<html><body><h1>403 Forbidden</h1><hr>nginx</body></html>"
     resp_generic = _html_response(
         403,
         generic_html,
-        headers={"Content-Type": "text/html; charset=utf-8", "X-SP-CRID": "13005083566:3"},
+        headers={"Content-Type": "text/html; charset=utf-8", "X-SP-CRID": "12345678901:2"},
     )
     fake_session.get = AsyncMock(return_value=resp_generic)
 
@@ -869,14 +969,14 @@ async def test_real_aiohttp_binary_text_html_preserves_bytes_and_block_closes_re
         )
         return web.Response(
             status=403,
-            headers={"Content-Type": ct, "X-SP-CRID": "13005083566:3"},
+            headers={"Content-Type": ct, "X-SP-CRID": "12345678901:2"},
             body=json_err,
         )
 
     async def handle_slow_block(request: web.Request) -> web.StreamResponse:
         resp = web.StreamResponse(
             status=403,
-            headers={"Content-Type": "text/html", "X-SP-CRID": "13005083566:3"},
+            headers={"Content-Type": "text/html", "X-SP-CRID": "12345678901:2"},
         )
         await resp.prepare(request)
         await resp.write((_FIXTURES / "servicepipe_shape1.html").read_bytes())

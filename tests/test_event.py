@@ -203,6 +203,48 @@ async def test_history_event_entities_created(hass: HomeAssistant, mock_api):
     mock_api.return_value.query_camera_events.assert_not_awaited()
 
 
+async def test_camera_seen_after_setup_gets_motion_history_entity(
+    hass: HomeAssistant, mock_api
+):
+    """Камера из более позднего снимка получает историю движения без reload.
+
+    Без сущности `HistoryManager` камеру не опрашивает: включить историю
+    движения у такой камеры было нельзя до перезагрузки записи (A-125).
+    """
+    api = mock_api.return_value
+    api.query_access_controls.return_value[0]["entrances"][0]["externalCameraId"] = None
+    entry = _entry()
+    entry.add_to_hass(hass)
+    await _setup_entry(hass, entry)
+    registry = er.async_get(hass)
+    assert registry.async_get_entity_id("event", DOMAIN, _HISTORY_CAMERA_UID) is None
+
+    api.query_access_controls.return_value[0]["entrances"][0]["externalCameraId"] = 100
+    api.query_public_cameras.return_value = [{"id": 200, "name": "Двор"}]
+    api.query_cameras.return_value = [{"id": 300, "name": "Квартира"}]
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+
+    history_ids = {
+        entity.unique_id
+        for entity in er.async_entries_for_config_entry(registry, entry.entry_id)
+        if entity.unique_id.startswith(f"{DOMAIN}_event_history_camera_")
+    }
+    assert history_ids == {
+        _HISTORY_CAMERA_UID,
+        f"{DOMAIN}_event_history_camera_200",
+    }
+    camera_entry = registry.async_get(
+        registry.async_get_entity_id("event", DOMAIN, _HISTORY_CAMERA_UID)
+    )
+    assert camera_entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+    lock_entity_id = registry.async_get_entity_id("lock", DOMAIN, f"{DOMAIN}_lock_P1_AC1_E1")
+    assert camera_entry.device_id == registry.async_get(lock_entity_id).device_id
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
 async def test_history_dispatch_is_scoped_to_config_entry(
     hass: HomeAssistant, mock_api
 ):

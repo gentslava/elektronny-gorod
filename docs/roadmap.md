@@ -1,4 +1,4 @@
-Status: Active Owner: Lead Architect Agent Last reviewed: 2026-11-27 (backlog reconciled with master d4e0512)
+Status: Active Owner: Lead Architect Agent Last reviewed: 2026-11-30 (backlog reconciled with master d4e0512; HA minimum raise to 2026.12.0 in 5.0 as a separate PR)
 
 Source files:
 - `audit/project-audit.md` (источник find-ов)
@@ -283,6 +283,15 @@ Quality gates:
 | Polling-only | 15-30s | низко | aiohttp (уже есть) |
 
 **Quality gates passed (итерация):** `READY_FOR_RELEASE` + Silver IQS + working real-time event entity (path TBD после ADR).
+
+## Подъём минимальной HA до 2026.12.0 — в 5.0, отдельным PR
+
+**Revised 2026-11-30 (решение владельца):** минимум поднимается сразу до финального HA 2026.12.0 в самом 5.0, чтобы в мажорный релиз не попал совместимый legacy; `ha-expert` рекомендовал оставить 2026.8.1, владелец решил иначе — 5.0 и так ломающий. Делается отдельным PR после этого, когда выйдут HA 2026.12.0 и PHC под него. До того совместимость с 2026.11 и 2026.12 закрыта правками, работающими на всех линиях ([A-147](audit/project-audit.md#a-147-deviceinfo-стал-dataclass-в-ha-202611-доступ-ключом-устарел-в-202612)..[A-149](audit/project-audit.md#a-149-имя-оператора-не-строкой-роняло-сущности-устройства)). В PR подъёма также: `hacs.json`, README, сайт и BREAKING-строка CHANGELOG; CI-матрица на PHC под 2026.12; удаление устаревшей ветки повторного добавления той же учётной записи в обход reauth (остаток S-14) и локального перевода `reauth_successful`. Миграции данных пользователей (`async_migrate_entry`, `entity_migration.py`) остаются — это путь апгрейда со старых версий интеграции, а не совместимость со старым ядром.
+
+- [ ] Переход на `import probatio` и удаление CI-стаба `typings/voluptuous/__init__.pyi` ([A-140](audit/project-audit.md#a-140-current-плечо-ci-ставило-бету-ha-тесты-remux-пропускались)).
+- [ ] `config_entry_id` в `ir.async_create_issue` для FCM-issue ([A-150](audit/project-audit.md#a-150-изменения-ядра-202611-и-202612-отложенные-до-подъёма-минимума)).
+- [ ] Атрибуты `DeviceInfo` вместо конструктора-совместимости и фикстуры `device_info_fields` в тестах (A-147).
+- [ ] Остальное из [A-150](audit/project-audit.md#a-150-изменения-ядра-202611-и-202612-отложенные-до-подъёма-минимума): `ConfigEntryError` на unload, `UpdateFailedUnreachable`, `category` в manifest.
 
 ## Принципы
 

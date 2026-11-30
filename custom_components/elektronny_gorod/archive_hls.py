@@ -10,7 +10,8 @@ anchored at sequence 0 (`#EXT-X-START:TIME-OFFSET=0.000,PRECISE=YES`).
 The operator's signed URL stays strictly server-side inside `aiohttp` (`av`
 reads from an in-memory `_BytePipe`, so even `libav.*` logs never see the
 operator URL). Client requests use opaque session IDs and HMAC-signed tokens
-scoped to `"archive"` and bound to `(session_id, entry_id, camera_id, event_id)`.
+scoped to `"archive"` and bound to `(session_id, entry_id, camera_id, event_id)`;
+a link stays valid exactly as long as its registered live session.
 """
 
 from __future__ import annotations
@@ -38,7 +39,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_call_later
 from homeassistant.requirements import async_get_integration_with_requirements
 
-from .clip_proxy import sign_scoped_token, verify_scoped_token
+from .clip_proxy import sign_session_token, verify_session_token
 from .const import DOMAIN, LOGGER
 from .coordinator import async_get_coordinator
 
@@ -51,7 +52,6 @@ ARCHIVE_IN_FLIGHT_KEY = f"{DOMAIN}_archive_in_flight"
 _ARCHIVE_STOP_TASKS_KEY = f"{DOMAIN}_archive_stop_tasks"
 
 _ARCHIVE_TOKEN_SCOPE = "archive"
-_ARCHIVE_TOKEN_TTL = 600.0
 
 _SEGMENT_DURATION_SEC = 2.0
 _TARGET_DURATION_SEC = 6
@@ -61,6 +61,13 @@ _MAX_SESSION_BYTES = 64 * 1024 * 1024
 _MAX_SESSION_SEGMENTS = 600
 _MAX_ACTIVE_SESSIONS = 4
 _SESSION_IDLE_TIMEOUT_SEC = 60.0
+# Абсолютный предел жизни сессии от её создания. Ссылка архива действует, пока
+# жива сессия, а простой сбрасывает каждый авторизованный запрос, поэтому без
+# предела держатель утёкшей ссылки удерживал бы сессию сколь угодно долго.
+# Событие домофона длится минуты, а сессия вмещает не больше
+# `_MAX_SESSION_SEGMENTS` сегментов по 2–6 с — от 20 минут до часа записи:
+# два часа с запасом покрывают любой просмотр одного события.
+_SESSION_MAX_LIFETIME_SEC = 2 * 3600.0
 
 _UPSTREAM_TIMEOUT = ClientTimeout(total=None, sock_connect=10.0, sock_read=30.0)
 _AUDIO_CODECS = frozenset({"aac", "mp3"})
@@ -122,16 +129,18 @@ def sign_archive_token(
     entry_id: str,
     camera_id: str,
     event_id: str,
-    *,
-    now: float | None = None,
 ) -> str:
-    """Sign one archive HLS token bound to session, entry, camera and event."""
-    return sign_scoped_token(
+    """Sign one archive HLS token bound to session, entry, camera and event.
+
+    Срока в подписи нет: плеер перечитывает плейлист по исходному адресу, и
+    срок от момента выдачи обрывал воспроизведение живой сессии. Ссылка
+    действует, пока сессия зарегистрирована и жива (`_authorize`), а жизнь
+    сессии ограничивают таймер простоя, лимиты и вытеснение.
+    """
+    return sign_session_token(
         hass,
         _ARCHIVE_TOKEN_SCOPE,
         f"{session_id}:{entry_id}:{camera_id}:{event_id}",
-        _ARCHIVE_TOKEN_TTL,
-        now=now,
     )
 
 
@@ -142,16 +151,13 @@ def verify_archive_token(
     entry_id: str,
     camera_id: str,
     event_id: str,
-    *,
-    now: float | None = None,
 ) -> bool:
     """Verify an archive HLS token in constant time."""
-    return verify_scoped_token(
+    return verify_session_token(
         hass,
         token,
         _ARCHIVE_TOKEN_SCOPE,
         f"{session_id}:{entry_id}:{camera_id}:{event_id}",
-        now=now,
     )
 
 
@@ -641,6 +647,7 @@ class ArchiveHlsSession:
         self.ready_event = asyncio.Event()
         self.fail_event = asyncio.Event()
         self.last_access = time.monotonic()
+        self._expires_at = self.last_access + _SESSION_MAX_LIFETIME_SEC
         self._idle_unsub: CALLBACK_TYPE | None = None
         self._pipe = _BytePipe(hass.loop)
         self._upstream_task: asyncio.Task[None] | None = None
@@ -650,6 +657,11 @@ class ArchiveHlsSession:
     @property
     def alive(self) -> bool:
         return not self._closed and not self.failed
+
+    @property
+    def expired(self) -> bool:
+        """Session outlived its absolute lifetime and must not be served."""
+        return time.monotonic() >= self._expires_at
 
     @property
     def ready(self) -> bool:
@@ -751,11 +763,14 @@ class ArchiveHlsSession:
             return
         ensure_archive_stop_listener(self.hass)
         self.touch()
-        self._upstream_task = self.hass.async_create_task(
+        # Фоновые: сессия живёт, пока её смотрят, и ни старт HA, ни
+        # `async_block_till_done` не должны её ждать. Гасят их `stop()` при
+        # выгрузке и простое, а при остановке HA — `ensure_archive_stop_listener`.
+        self._upstream_task = self.hass.async_create_background_task(
             self._read_upstream(source_url),
             name=f"{DOMAIN}_archive_upstream_{self.camera_id}",
         )
-        self._worker_task = self.hass.async_create_task(
+        self._worker_task = self.hass.async_create_background_task(
             self._run_worker(),
             name=f"{DOMAIN}_archive_worker_{self.camera_id}",
         )
@@ -938,7 +953,11 @@ def stop_archive_session_in_background(
 def enforce_active_session_limit(hass: HomeAssistant) -> None:
     """Evict least-recently-used sessions if active count hits `_MAX_ACTIVE_SESSIONS`."""
     by_id = archive_sessions_by_id(hass)
-    for sid in [sid for sid, sess in by_id.items() if not sess.alive]:
+    # Истёкшая по абсолютному пределу сессия ещё `alive`, пока её не спросили:
+    # оставленная в LRU, она могла пережить годную с более ранним доступом.
+    for sid in [
+        sid for sid, sess in by_id.items() if not sess.alive or sess.expired
+    ]:
         stop_archive_session_in_background(hass, by_id[sid])
     while len(by_id) >= _MAX_ACTIVE_SESSIONS:
         oldest = min(by_id.values(), key=lambda sess: sess.last_access)
@@ -1068,6 +1087,9 @@ class _BaseArchiveView(HomeAssistantView):
     ) -> tuple[ArchiveHlsSession, str] | web.Response:
         hass: HomeAssistant = request.app["hass"]
         session = archive_sessions_by_id(hass).get(session_id)
+        if session is not None and session.expired:
+            stop_archive_session_in_background(hass, session)
+            session = None
         if session is None or not session.alive:
             return self.json_message("Unknown media item", 404)
         token = request.query.get("t", "")
@@ -1079,7 +1101,7 @@ class _BaseArchiveView(HomeAssistantView):
             session.camera_id,
             session.event_id,
         ):
-            return self.json_message("Invalid or expired archive link", 403)
+            return self.json_message("Invalid archive link", 403)
         if async_get_coordinator(hass, session.entry_id) is not session.coordinator:
             stop_archive_session_in_background(hass, session)
             return self.json_message("Unknown media item", 404)

@@ -15,7 +15,7 @@ class RecordingTransport:
         self.sent.append((data, addr))
 
 
-def test_protocol_builds_official_registration_profile() -> None:
+async def test_protocol_builds_official_registration_profile() -> None:
     protocol = SipProtocol(
         {"login": "000", "password": "secret", "realm": "r.example"},
         "10.0.0.2",

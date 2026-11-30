@@ -1356,6 +1356,34 @@ async def test_resolve_after_idle_stop_requests_a_fresh_archive_link(
     await created[1][0].stop()
 
 
+async def test_resolve_does_not_reuse_session_past_absolute_lifetime(
+    hass, freezer
+) -> None:
+    """Сессия, пережившая абсолютный предел, не переиспользуется: ссылка новая."""
+    from custom_components.elektronny_gorod import archive_hls
+
+    coordinator, entry = _archive_entry(hass)
+    freezer.move_to(dt_util.utc_from_timestamp(_LIVE_EVENT_END - 5))
+    source = _source(hass)
+    created: list = []
+    past_lifetime = archive_hls.time.monotonic() + (
+        archive_hls._SESSION_MAX_LIFETIME_SEC + 1
+    )
+
+    with _patch_archive_start(created=created):
+        await source.async_resolve_media(_resolve_item(hass, entry))
+        with patch.object(
+            archive_hls, "time", SimpleNamespace(monotonic=lambda: past_lifetime)
+        ):
+            await source.async_resolve_media(_resolve_item(hass, entry))
+        await hass.async_block_till_done()
+
+    assert coordinator.api.query_camera_archive_stream.await_count == 2
+    assert len(created) == 2
+    assert created[0][0].alive is False
+    await created[1][0].stop()
+
+
 async def test_resolve_archive_unavailable_falls_back_to_live_view(
     hass, freezer
 ) -> None:
@@ -1958,6 +1986,41 @@ async def test_unload_right_after_archive_ready_stops_session_without_storing(
     assert len(created) == 1
     assert created[0][0].alive is False
     assert not (hass.data.get(_ARCHIVE_STREAMS_KEY) or {})
+
+
+async def test_unresolvable_from_archive_start_is_not_reported_as_start_failure(
+    hass, caplog
+) -> None:
+    """`Unresolvable` уходящей записи доходит до вызывающего как есть.
+
+    Он подкласс `HomeAssistantError`, и общий `except` запуска сессии
+    принимал его за сбой старта: писал ложное «failed to start … live view»
+    и возвращал `None`. Отказ держался только на повторной проверке
+    выгрузки в `async_resolve_media`.
+    """
+    import logging
+
+    caplog.set_level(logging.DEBUG)
+    _coord, entry, day_str = _realtime_archive_entry(hass)
+    created: list = []
+
+    def _unload_during_start(sess, _url):
+        sess.add_segment(2.0, b"SEG0")
+        entry.mock_state(hass, ConfigEntryState.UNLOAD_IN_PROGRESS)
+
+    with (
+        _patch_archive_start(side_effect=_unload_during_start, created=created),
+        _patch_camera_resolve() as camera_resolve,
+        pytest.raises(Unresolvable),
+    ):
+        await _source(hass).async_resolve_media(
+            _resolve_item(hass, entry, day_str=day_str)
+        )
+
+    camera_resolve.assert_not_awaited()
+    assert created[0][0].alive is False
+    assert "failed to start" not in caplog.text
+    assert "live view" not in caplog.text
 
 
 async def test_stop_archive_streams_stops_only_that_entry(hass, freezer) -> None:

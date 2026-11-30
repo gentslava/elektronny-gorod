@@ -12,7 +12,7 @@ HA 2026.8 объявил `via_device` устаревшим, а 2026.9 убрал
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from typing import Any
+from typing import Any, TypedDict
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
@@ -44,15 +44,13 @@ def intercom_device_info(
     via_device_id: str | None,
 ) -> DeviceInfo:
     """Собрать `DeviceInfo` домофона, привязанного к устройству адреса."""
-    return linked_to_place(
-        DeviceInfo(
-            identifiers={entrance_identifier(place_id, access_control_id, entrance_id)},
-            name=name,
-            manufacturer=MANUFACTURER,
-            model="Intercom",
-            suggested_area=AREA_INTERCOM,
-        ),
-        via_device_id,
+    return DeviceInfo(
+        identifiers={entrance_identifier(place_id, access_control_id, entrance_id)},
+        name=name,
+        manufacturer=MANUFACTURER,
+        model="Intercom",
+        suggested_area=AREA_INTERCOM,
+        **_place_link(via_device_id),
     )
 
 
@@ -164,15 +162,21 @@ def place_device_id(hass: HomeAssistant, entry_id: str, place_id: str) -> str | 
         return None
 
 
-def linked_to_place(device_info: DeviceInfo, via_device_id: str | None) -> DeviceInfo:
-    """Привязать устройство к адресу, если его `device_id` уже известен.
+class _PlaceLink(TypedDict, total=False):
+    via_device_id: str
 
-    `DeviceInfo.via_device_id` объявлен как `str`, а не `str | None`: ключ либо
-    есть, либо отсутствует. Разница существенная — явный `None` ядро понимает
-    как «отвязать», а пропуск ключа оставляет существующую связь нетронутой.
-    Благодаря этому установки с прежней плоской версией получают иерархию на
-    первом же старте, без отдельной миграции.
+
+def _place_link(via_device_id: str | None) -> _PlaceLink:
+    """Аргумент связи с адресом для `DeviceInfo`, если `device_id` уже известен.
+
+    Поле либо задано, либо отсутствует. Разница существенная — явный `None`
+    ядро понимает как «отвязать», а пропуск поля оставляет существующую связь
+    нетронутой. Благодаря этому установки с прежней плоской версией получают
+    иерархию на первом же старте, без отдельной миграции.
+
+    Связь передаётся в конструктор, а не дописывается после: до 2026.11
+    `DeviceInfo` — `TypedDict`, с 2026.11 — dataclass, и запись ключом с 2026.12
+    ядро помечает устаревшей (перестанет работать в 2027.12), а атрибута у
+    словаря нет. Конструктор принимает поле на всех поддерживаемых линиях.
     """
-    if via_device_id:
-        device_info["via_device_id"] = via_device_id
-    return device_info
+    return {"via_device_id": via_device_id} if via_device_id else {}

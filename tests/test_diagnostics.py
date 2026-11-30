@@ -26,21 +26,21 @@ _SENSITIVE_MARKERS = (
     "go2rtc-pass-secret",
     "go2rtc-user-secret",
     "Иван Иванов",
-    "1131686",
-    "Pixel 7; account=1131686",  # user_agent несёт account_id
+    "1000001",
+    "Pixel 7; account=1000001",  # user_agent несёт account_id
 )
 
 
 def _make_entry() -> MockConfigEntry:
     return MockConfigEntry(
         domain=DOMAIN,
-        title="Иван Иванов (1131686)",
+        title="Иван Иванов (1000001)",
         data={
             "access_token": "supersecret-access",
             "refresh_token": "supersecret-refresh",
-            "user_agent": "Pixel 7; account=1131686",
+            "user_agent": "Pixel 7; account=1000001",
             "operator_id": 42,
-            "account_id": 1131686,
+            "account_id": 1000001,
             "subscriber_id": 999,
             "use_go2rtc": True,
             "go2rtc_base_url": "http://127.0.0.1:1984",
@@ -159,7 +159,7 @@ async def test_diagnostics_exposes_last_waf_block_safely(hass: HomeAssistant) ->
         data = None
         last_waf_block = {
             "at": "2026-11-26T12:00:00+00:00",
-            "request_id": "13005083566:3",
+            "request_id": "12345678901:2",
         }
 
     entry.runtime_data = _WafCoordinator()
@@ -169,11 +169,11 @@ async def test_diagnostics_exposes_last_waf_block_safely(hass: HomeAssistant) ->
     assert diag["coordinator"] == {
         "last_waf_block": {
             "at": "2026-11-26T12:00:00+00:00",
-            "request_id": "1300...66:3",
+            "request_id": "1234...01:2",
         }
     }
     blob = json.dumps(diag, default=str, ensure_ascii=False)
-    assert "13005083566:3" not in blob
+    assert "12345678901:2" not in blob
     for marker in _SENSITIVE_MARKERS:
         assert marker not in blob
 

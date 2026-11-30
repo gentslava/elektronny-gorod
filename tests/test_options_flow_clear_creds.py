@@ -65,9 +65,9 @@ def mock_entry_with_creds(hass: HomeAssistant) -> ConfigEntry:
         data={
             "access_token": "tkn",
             "refresh_token": "ref",
-            "account_id": "1131686",
+            "account_id": "1000001",
             "operator_id": "1",
-            "subscriber_id": 2104659,
+            "subscriber_id": 2000002,
             "user_agent": '{"a":"b"}',
             "name": "Test User",
             CONF_USE_GO2RTC: True,

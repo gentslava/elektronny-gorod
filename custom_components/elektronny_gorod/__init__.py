@@ -43,7 +43,11 @@ from .const import (
     SIGNAL_DOORBELL,
     SIP_DATA as _SIP_DATA,
 )
-from .coordinator import ElektronnyGorodConfigEntry, ElektronnyGorodUpdateCoordinator
+from .coordinator import (
+    ElektronnyGorodConfigEntry,
+    ElektronnyGorodUpdateCoordinator,
+    operator_credentials,
+)
 from .entity_migration import async_migrate_entity_unique_ids, lock_unique_id
 from .fcm import (
     DoorbellFcmListener,
@@ -319,10 +323,19 @@ def _loaded_controllers(hass: HomeAssistant) -> list[DoorbellCallController]:
 
 
 async def _service_answer(hass: HomeAssistant, _call: ServiceCall) -> None:
-    for controller in _loaded_controllers(hass):
+    controllers = _loaded_controllers(hass)
+    for controller in controllers:
         if controller.current_call() is not None:
+            # Отказ (связь не поднялась, уже идёт разговор, гость повесил
+            # трубку) контроллер поднимает сам: причину знает только он.
             await controller.async_answer()
             return
+    # Окно ответа истекло, а разговор идёт: `current_call()` уже пуст, но
+    # «нет вызова» отправило бы человека искать пропущенный звонок.
+    if any(controller.in_conversation for controller in controllers):
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="call_already_active"
+        )
     # Успешно завершиться, ничего не сделав, — значит соврать вызывающему.
     # Автоматизация не отличит ответ на звонок от промаха по времени, а
     # человек в интерфейсе не поймёт, почему кнопка молчит. Тот же случай,
@@ -357,15 +370,23 @@ def _place_entry(
     перепутать. Искать адрес перебором записей было бы можно, но тогда
     совпадение id в чужом аккаунте увело бы запрос под чужой токен.
     """
-    device = dr.async_get(hass).async_get(device_id)
+    registry = dr.async_get(hass)
+    device = registry.async_get(device_id)
     place_id = place_id_from_identifiers(device.identifiers if device else None)
     if device is None or place_id is None:
         raise ServiceValidationError(
             translation_domain=DOMAIN, translation_key="invite_not_a_place"
         )
 
-    for entry_id in device.config_entries:
-        entry = hass.config_entries.async_get_entry(entry_id)
+    # С HA 2026.8 устройство принадлежит одной записи (`config_entry_id`);
+    # `config_entries` с 2026.10 предупреждает и уйдёт в 2027.10. Исключение —
+    # id устройства до этого разделения (адрес двух аккаунтов, id сохранён в
+    # скрипте): реестр собирает его из частей, а `config_entry_id` у сборки —
+    # только бывшая основная запись. Перебираем части, чтобы выгруженная
+    # основная запись не закрыла живую вторую.
+    owners = registry.async_get_devices_for_composite_device_id(device_id) or [device]
+    for owner in owners:
+        entry = hass.config_entries.async_get_entry(owner.config_entry_id)
         if (
             entry is not None
             and entry.domain == DOMAIN
@@ -1039,11 +1060,37 @@ async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) ->
     return True
 
 
-async def async_update_options(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Update options for entry that was configured via user interface."""
+async def async_update_options(
+    hass: HomeAssistant, entry: ElektronnyGorodConfigEntry
+) -> None:
+    """Применить изменение загруженной записи; перезагрузить, если иначе нельзя.
+
+    Единственный владелец перезагрузки загруженной записи: config flow после
+    повторного входа только обновляет данные (ядро жалуется на интеграцию,
+    которая при слушателе перезагружает запись сама). Политику публикации
+    go2rtc менеджер применяет на лету, но новые учётные данные оператора —
+    только перезагрузкой: клиент координатора читает их при создании. Так же
+    и координатор, остановленный отказом в токене: после входа с тем же
+    токеном меняется разве что имя абонента, но опрос сам не возобновится.
+
+    Решение о перезагрузке принимается в двух местах, и менять их нужно
+    согласованно: здесь и в `ConfigFlow._async_update_and_reload`, который
+    перезагружает запись сам, когда этот слушатель не сработает.
+
+    Пока запись выгружается, слушатель ещё зарегистрирован, и ядро зовёт его
+    на каждую запись в неё — например, ключи FCM, пришедшие до остановки
+    клиента. Ядро не отбрасывает перезагрузку, поставленную поверх идущей, а
+    выполняет её следом. Данные уже в записи: их прочтёт следующий setup, а
+    после простой выгрузки перезагрузка и вовсе не нужна.
+    """
+    if entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS:
+        return
     stream_manager = hass.data.get(STREAM_MANAGER_DATA, {}).get(entry.entry_id)
+    coordinator = entry.runtime_data
     if (
         stream_manager is not None
+        and not coordinator.auth_failed
+        and coordinator.credentials == operator_credentials(entry.data)
         and await stream_manager.async_apply_entry_options()
     ):
         return
@@ -1102,7 +1149,10 @@ async def async_unload_entry(
     sip_controller = hass.data.get(_SIP_DATA, {}).pop(entry.entry_id, None)
     if sip_controller is not None:
         # Выгрузка — не решение пользователя: панель не трогаем, отпускаем молча.
-        await sip_controller.async_hangup(end_ringing=False)
+        try:
+            await sip_controller.async_hangup(end_ringing=False)
+        finally:
+            sip_controller.shutdown()
 
     if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         hass.data.get(_FCM_DATA, {}).pop(entry.entry_id, None)

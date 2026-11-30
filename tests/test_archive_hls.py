@@ -61,6 +61,20 @@ def _loaded_entry(hass, entry_id: str | None = None) -> MockConfigEntry:
     return entry
 
 
+async def _until_stream_tasks_done(sess: ArchiveHlsSession) -> None:
+    """Дождаться чтения upstream и remux-воркера запущенной сессии.
+
+    Задачи потока фоновые (`async_create_background_task`), поэтому
+    `hass.async_block_till_done()` их не ждёт: итог `ended`/`failed` надо
+    проверять после завершения именно этих задач.
+    """
+    tasks = {t for t in (sess._upstream_task, sess._worker_task) if t is not None}
+    assert tasks, "session was not started"
+    done, pending = await asyncio.wait(tasks, timeout=2.0)
+    assert not pending, "archive stream tasks did not finish"
+    assert all(not t.cancelled() and t.exception() is None for t in done)
+
+
 @pytest.fixture
 async def archive_client(hass, hass_client):
     """HTTP test client with both archive and clip views registered."""
@@ -97,35 +111,44 @@ def test_render_event_playlist_anchors_sequence_zero_and_preserves_first_segment
     assert finished.splitlines()[-1] == "#EXT-X-ENDLIST"
 
 
-def test_archive_token_binding_expiry_and_clip_scope_isolation(hass) -> None:
-    tok = sign_archive_token(
-        hass, "sess-1", _ENTRY_ID, _CAMERA_ID, _EVENT_ID, now=1000.0
-    )
-    assert verify_archive_token(
-        hass, tok, "sess-1", _ENTRY_ID, _CAMERA_ID, _EVENT_ID, now=1001.0
+def test_archive_token_binding_and_scope_isolation(hass) -> None:
+    """Подпись привязана к сессии, записи, камере и событию; срок — у сессии.
+
+    Срок ссылки проверяет `test_archive_link_lives_as_long_as_its_session`
+    через view: он равен жизни зарегистрированной сессии.
+    """
+    from custom_components.elektronny_gorod.clip_proxy import sign_scoped_token
+
+    tok = sign_archive_token(hass, "sess-1", _ENTRY_ID, _CAMERA_ID, _EVENT_ID)
+    assert verify_archive_token(hass, tok, "sess-1", _ENTRY_ID, _CAMERA_ID, _EVENT_ID)
+    assert not verify_archive_token(
+        hass, tok, "sess-2", _ENTRY_ID, _CAMERA_ID, _EVENT_ID
     )
     assert not verify_archive_token(
-        hass, tok, "sess-2", _ENTRY_ID, _CAMERA_ID, _EVENT_ID, now=1001.0
+        hass, tok, "sess-1", "entry-2", _CAMERA_ID, _EVENT_ID
+    )
+    assert not verify_archive_token(hass, tok, "sess-1", _ENTRY_ID, "222", _EVENT_ID)
+    assert not verify_archive_token(
+        hass, tok, "sess-1", _ENTRY_ID, _CAMERA_ID, "3002"
     )
     assert not verify_archive_token(
-        hass, tok, "sess-1", "entry-2", _CAMERA_ID, _EVENT_ID, now=1001.0
+        hass, "non-ascii-дайджест", "sess-1", _ENTRY_ID, _CAMERA_ID, _EVENT_ID
     )
-    assert not verify_archive_token(
-        hass, tok, "sess-1", _ENTRY_ID, "222", _EVENT_ID, now=1001.0
+    assert not verify_archive_token(hass, "", "sess-1", _ENTRY_ID, _CAMERA_ID, _EVENT_ID)
+
+    # Токен со сроком, чья подписанная строка совпадает с привязкой архива
+    # (срок подобран равным event_id), не подходит ни целиком, ни дайджестом.
+    scoped = sign_scoped_token(
+        hass, "archive", f"sess-1:{_ENTRY_ID}:{_CAMERA_ID}", float(_EVENT_ID), now=0.0
     )
-    assert not verify_archive_token(
-        hass, tok, "sess-1", _ENTRY_ID, _CAMERA_ID, "3002", now=1001.0
-    )
-    assert not verify_archive_token(
-        hass, tok, "sess-1", _ENTRY_ID, _CAMERA_ID, _EVENT_ID, now=1601.0
-    )
-    assert not verify_archive_token(
-        hass, "1000000.non-ascii-дайджест", "sess-1", _ENTRY_ID, _CAMERA_ID, _EVENT_ID
-    )
+    for foreign in (scoped, scoped.split(".", 1)[1]):
+        assert not verify_archive_token(
+            hass, foreign, "sess-1", _ENTRY_ID, _CAMERA_ID, _EVENT_ID
+        )
 
     clip_tok = sign_clip_token(hass, _ENTRY_ID, _EVENT_ID, now=1000.0)
     assert not verify_archive_token(
-        hass, clip_tok, "sess-1", _ENTRY_ID, _CAMERA_ID, _EVENT_ID, now=1001.0
+        hass, clip_tok, "sess-1", _ENTRY_ID, _CAMERA_ID, _EVENT_ID
     )
     assert not verify_clip_token(hass, tok, _ENTRY_ID, _EVENT_ID, now=1001.0)
 
@@ -614,18 +637,19 @@ async def test_archive_views_security_headers_and_client_disconnect(
         )
     ).status == 404
 
-    # Foreign / tampered / missing / clip-scoped / expired tokens -> 403.
+    # Foreign-session / tampered / missing / clip-scoped tokens -> 403.
+    # Срок ссылки — жизнь сессии: test_archive_link_lives_as_long_as_its_session.
     clip_tok = sign_clip_token(hass, entry.entry_id, _EVENT_ID)
-    expired_tok = sign_archive_token(
-        hass, sess.session_id, entry.entry_id, _CAMERA_ID, _EVENT_ID, now=1.0
+    foreign_tok = sign_archive_token(
+        hass, "other-session", entry.entry_id, _CAMERA_ID, _EVENT_ID
     )
     for bad_url in (
         f"/api/elektronny_gorod/archive/{sess.session_id}/playlist.m3u8",
         f"/api/elektronny_gorod/archive/{sess.session_id}/playlist.m3u8?t=tampered",
         f"/api/elektronny_gorod/archive/{sess.session_id}/playlist.m3u8?t={clip_tok}",
-        f"/api/elektronny_gorod/archive/{sess.session_id}/playlist.m3u8?t={expired_tok}",
+        f"/api/elektronny_gorod/archive/{sess.session_id}/playlist.m3u8?t={foreign_tok}",
         f"/api/elektronny_gorod/archive/{sess.session_id}/0.ts?t={clip_tok}",
-        f"/api/elektronny_gorod/archive/{sess.session_id}/0.ts?t={expired_tok}",
+        f"/api/elektronny_gorod/archive/{sess.session_id}/0.ts?t={foreign_tok}",
     ):
         assert (await archive_client.get(bad_url)).status == 403
 
@@ -659,6 +683,167 @@ async def test_archive_views_security_headers_and_client_disconnect(
     await hass.async_block_till_done()
     assert sess.alive is False
     assert _OPERATOR_URL not in caplog.text
+
+
+async def test_archive_link_lives_as_long_as_its_session(
+    hass, archive_client
+) -> None:
+    """Ссылка живой сессии не истекает по часам, а умирает вместе с сессией.
+
+    Плеер перечитывает плейлист по исходному адресу, поэтому срок в подписи
+    обрывал воспроизведение через десять минут — у медленного потока или
+    длинного события — при живой сессии. Предел жизни ссылки задают сама
+    сессия, её таймер простоя и вытеснение.
+    """
+    from custom_components.elektronny_gorod import clip_proxy
+
+    entry = _loaded_entry(hass)
+    sess = ArchiveHlsSession(
+        hass,
+        entry_id=entry.entry_id,
+        camera_id=_CAMERA_ID,
+        event_id=_EVENT_ID,
+        coordinator=entry.runtime_data,
+    )
+    archive_sessions_by_id(hass)[sess.session_id] = sess
+    sess.add_segment(2.0, b"SEG0DATA")
+    url = sess.playlist_url(hass)
+    tok = url.split("?t=", 1)[1]
+    segment_url = f"/api/elektronny_gorod/archive/{sess.session_id}/0.ts?t={tok}"
+
+    hour_later = SimpleNamespace(time=lambda: dt_util.utcnow().timestamp() + 3600)
+    with patch.object(clip_proxy, "time", hour_later):
+        playlist = await archive_client.get(url)
+        assert playlist.status == 200
+        assert f"0.ts?t={tok}" in await playlist.text()
+        segment = await archive_client.get(segment_url)
+        assert segment.status == 200
+        assert await segment.read() == b"SEG0DATA"
+
+    await stop_archive_session_in_background(hass, sess)
+    assert (await archive_client.get(url)).status == 404
+    assert (await archive_client.get(segment_url)).status == 404
+
+    # Новая сессия того же события не принимает ссылку прежней.
+    fresh = ArchiveHlsSession(
+        hass,
+        entry_id=entry.entry_id,
+        camera_id=_CAMERA_ID,
+        event_id=_EVENT_ID,
+        coordinator=entry.runtime_data,
+    )
+    archive_sessions_by_id(hass)[fresh.session_id] = fresh
+    fresh.add_segment(2.0, b"SEG0DATA")
+    stale = f"/api/elektronny_gorod/archive/{fresh.session_id}/playlist.m3u8?t={tok}"
+    assert (await archive_client.get(stale)).status == 403
+    await stop_archive_session_in_background(hass, fresh)
+
+
+async def test_archive_session_stops_at_absolute_lifetime(
+    hass, archive_client
+) -> None:
+    """Опрос плейлиста не продлевает сессию за абсолютный предел жизни.
+
+    Каждый авторизованный запрос сбрасывает простой, поэтому держатель утёкшей
+    ссылки мог бы держать сессию вечно. От создания сессии отсчитывается
+    предел по монотонным часам: до него ссылка работает, после — тот же 404,
+    что у остановленной сессии, и сессия остановлена.
+    """
+    from custom_components.elektronny_gorod import archive_hls
+
+    assert archive_hls._SESSION_MAX_LIFETIME_SEC > 3600  # см. тест выше: +1 ч
+    entry = _loaded_entry(hass)
+    sess = ArchiveHlsSession(
+        hass,
+        entry_id=entry.entry_id,
+        camera_id=_CAMERA_ID,
+        event_id=_EVENT_ID,
+        coordinator=entry.runtime_data,
+    )
+    archive_sessions_by_id(hass)[sess.session_id] = sess
+    sess.add_segment(2.0, b"SEG0DATA")
+    url = sess.playlist_url(hass)
+    tok = url.split("?t=", 1)[1]
+    segment_url = f"/api/elektronny_gorod/archive/{sess.session_id}/0.ts?t={tok}"
+    created = archive_hls.time.monotonic()
+
+    def _clock_at(offset: float) -> SimpleNamespace:
+        return SimpleNamespace(monotonic=lambda: created + offset)
+
+    # Опрос до предела: сессия жива и продлевается простоем.
+    for offset in (60.0, archive_hls._SESSION_MAX_LIFETIME_SEC - 1):
+        with patch.object(archive_hls, "time", _clock_at(offset)):
+            assert (await archive_client.get(url)).status == 200
+            assert (await archive_client.get(segment_url)).status == 200
+    assert sess.alive is True
+
+    with patch.object(
+        archive_hls, "time", _clock_at(archive_hls._SESSION_MAX_LIFETIME_SEC + 1)
+    ):
+        assert (await archive_client.get(url)).status == 404
+        await hass.async_block_till_done()
+        assert sess.alive is False
+        assert sess.session_id not in archive_sessions_by_id(hass)
+        assert (await archive_client.get(segment_url)).status == 404
+
+
+async def test_session_limit_evicts_expired_session_before_valid_one(
+    hass, archive_client
+) -> None:
+    """При полном лимите новая сессия вытесняет истёкшую, а не живую.
+
+    Истёкшая по абсолютному пределу сессия ещё `alive`, пока её не спросили,
+    и раньше участвовала в LRU наравне с годными. Если её последний доступ
+    был позже, вытеснялась годная сессия — и её плеер получал 404.
+    """
+    from custom_components.elektronny_gorod import archive_hls
+
+    entry = _loaded_entry(hass)
+    born_long_ago = archive_hls.time.monotonic() - (
+        archive_hls._SESSION_MAX_LIFETIME_SEC + 60
+    )
+    with patch.object(
+        archive_hls, "time", SimpleNamespace(monotonic=lambda: born_long_ago)
+    ):
+        expired = ArchiveHlsSession(
+            hass,
+            entry_id=entry.entry_id,
+            camera_id=_CAMERA_ID,
+            event_id="expired",
+            coordinator=entry.runtime_data,
+        )
+    sessions = [expired]
+    for idx in range(archive_hls._MAX_ACTIVE_SESSIONS - 1):
+        sessions.append(
+            ArchiveHlsSession(
+                hass,
+                entry_id=entry.entry_id,
+                camera_id=_CAMERA_ID,
+                event_id=f"valid-{idx}",
+                coordinator=entry.runtime_data,
+            )
+        )
+    for idx, sess in enumerate(sessions):
+        sess.add_segment(2.0, b"SEG0DATA")
+        archive_sessions_by_id(hass)[sess.session_id] = sess
+        archive_streams(hass)[sess.key] = sess
+        sess.last_access = 100.0 + idx
+    oldest_valid = sessions[1]
+    expired.last_access = 500.0  # истёкшая открыта позже всех годных
+    assert expired.expired and expired.alive
+    url = oldest_valid.playlist_url(hass)
+
+    enforce_active_session_limit(hass)
+    await hass.async_block_till_done()
+
+    assert expired.session_id not in archive_sessions_by_id(hass)
+    assert expired.alive is False
+    assert oldest_valid.session_id in archive_sessions_by_id(hass)
+    assert oldest_valid.alive is True
+    assert (await archive_client.get(url)).status == 200
+
+    for sess in sessions:
+        await stop_archive_session_in_background(hass, sess)
 
 
 async def test_session_caps_eviction_idle_and_upstream_errors(
@@ -794,7 +979,7 @@ async def test_session_caps_eviction_idle_and_upstream_errors(
         ),
     ):
         sess_partial.start(_OPERATOR_URL)
-        await hass.async_block_till_done()
+        await _until_stream_tasks_done(sess_partial)
     assert sess_partial.ended is True
     assert sess_partial.alive is True
     assert sess_partial.ready is True
@@ -877,6 +1062,70 @@ async def test_hung_upstream_stops_immediately_without_waiting_for_network(
         await asyncio.wait_for(started.wait(), timeout=1.0)
         await asyncio.wait_for(sess.stop(), timeout=1.0)
         assert not release.is_set()
+    release.set()
+
+
+async def test_live_session_tasks_do_not_hold_block_till_done_or_startup(
+    hass,
+) -> None:
+    """Задачи живой сессии — фоновые: ядро не ждёт поток архива.
+
+    Сессия живёт, пока её смотрят, а `async_block_till_done` и старт HA ждут
+    все обычные задачи. Остановка сессии и HA по-прежнему их гасит.
+    """
+    entry = _loaded_entry(hass)
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def _hung_aenter():
+        started.set()
+        await release.wait()
+
+    cm_hung = MagicMock()
+    cm_hung.__aenter__ = AsyncMock(side_effect=_hung_aenter)
+    cm_hung.__aexit__ = AsyncMock(return_value=False)
+    http_session = MagicMock()
+    http_session.get = MagicMock(return_value=cm_hung)
+    fake_av, _, _ = _fake_av_module(video_streams=[], audio_streams=[], packets=[])
+
+    def _blocking_open(pipe: _BytePipe, *_args: Any, **_kwargs: Any):
+        pipe.read(16)
+        raise EOFError("pipe closed")
+
+    fake_av.open = _blocking_open
+    sess = ArchiveHlsSession(
+        hass,
+        entry_id=entry.entry_id,
+        camera_id=_CAMERA_ID,
+        event_id="live",
+        coordinator=entry.runtime_data,
+    )
+    archive_sessions_by_id(hass)[sess.session_id] = sess
+
+    with (
+        patch(
+            "custom_components.elektronny_gorod.archive_hls.async_get_clientsession",
+            return_value=http_session,
+        ),
+        patch(
+            "custom_components.elektronny_gorod.archive_hls._import_av",
+            return_value=fake_av,
+        ),
+    ):
+        sess.start(_OPERATOR_URL)
+        await asyncio.wait_for(started.wait(), timeout=1.0)
+        await asyncio.wait_for(hass.async_block_till_done(), timeout=1.0)
+        assert sess.alive
+        tasks = {sess._upstream_task, sess._worker_task}
+        assert tasks <= hass._background_tasks
+
+        hass.bus.async_fire("homeassistant_stop")
+        await asyncio.wait_for(hass.async_block_till_done(), timeout=1.0)
+        await asyncio.wait_for(
+            asyncio.gather(*tasks, return_exceptions=True), timeout=1.0
+        )
+    assert sess.alive is False
+    assert not release.is_set()
     release.set()
 
 
@@ -1368,11 +1617,24 @@ async def test_async_ensure_archive_pyav_paths(hass) -> None:
             return await real_get_reqs(target_hass, domain)
 
         av_ready = False
+        # Что увидела каждая проба импорта. Проба идёт в потоке executor-а, а
+        # `av_ready` переключает цикл событий: без ожидания пробы потребитель,
+        # чей поток стартовал позже переключения, находит PyAV сам и не
+        # присоединяется к bootstrap — тогда проверки ниже зависят от
+        # планировщика потоков, а не от кода.
+        probes: list[bool] = []
 
         def _fake_import_when_ready():
-            if not av_ready:
+            ready = av_ready
+            probes.append(ready)
+            if not ready:
                 raise ModuleNotFoundError("still installing")
             return SimpleNamespace()
+
+        async def _until(predicate) -> None:
+            async with asyncio.timeout(1):
+                while not predicate():
+                    await asyncio.sleep(0.001)
 
         try:
             with (
@@ -1385,9 +1647,11 @@ async def test_async_ensure_archive_pyav_paths(hass) -> None:
                     side_effect=_spy_ha_get,
                 ),
             ):
+                probes.clear()
                 consumer_1 = asyncio.create_task(async_ensure_archive_pyav(hass))
                 consumer_2 = asyncio.create_task(async_ensure_archive_pyav(hass))
-                await asyncio.sleep(0)
+                await _until(lambda: len(probes) == 2 and install_calls == 1)
+                assert probes == [False, False]
                 bootstrap_task = hass.data.get(_ARCHIVE_PYAV_BOOTSTRAP_KEY)
                 assert bootstrap_task is not None and not bootstrap_task.done()
                 assert install_calls == 1
@@ -1406,6 +1670,7 @@ async def test_async_ensure_archive_pyav_paths(hass) -> None:
                 assert await consumer_2 is True
                 await asyncio.sleep(0)
                 assert _ARCHIVE_PYAV_BOOTSTRAP_KEY not in hass.data
+                assert install_calls == 1
         finally:
             manager.integrations_with_reqs.pop("stream", None)
 
@@ -1436,14 +1701,17 @@ async def test_async_ensure_archive_pyav_paths(hass) -> None:
                 await asyncio.wait_for(first, timeout=0.02)
             bootstrap_task = hass.data.get(_ARCHIVE_PYAV_BOOTSTRAP_KEY)
             assert bootstrap_task is not None and not bootstrap_task.done()
+            probes.clear()
             second = asyncio.create_task(async_ensure_archive_pyav(hass))
-            await asyncio.sleep(0)
+            await _until(lambda: len(probes) == 1)
+            assert probes == [False]
             assert slow_req_mock.await_count == 1
             av_ready = True
             pip_release.set()
             assert await second is True
             await asyncio.sleep(0)
             assert _ARCHIVE_PYAV_BOOTSTRAP_KEY not in hass.data
+            assert slow_req_mock.await_count == 1
     finally:
         if saved_av is not None:
             sys.modules["av"] = saved_av
@@ -1726,11 +1994,7 @@ async def test_session_worker_with_fake_av_runs_upstream_and_remux(hass) -> None
         ),
     ):
         sess.start(_OPERATOR_URL)
-        await asyncio.wait_for(sess.ready_event.wait(), timeout=2.0)
-        for _ in range(50):
-            if sess.ended:
-                break
-            await asyncio.sleep(0.01)
+        await _until_stream_tasks_done(sess)
     assert sess.ended is True
     assert sess.segment_count == 2
     await sess.stop()
@@ -1759,11 +2023,7 @@ async def test_session_worker_with_fake_av_runs_upstream_and_remux(hass) -> None
         ),
     ):
         sess_partial.start(_OPERATOR_URL)
-        await asyncio.wait_for(sess_partial.ready_event.wait(), timeout=2.0)
-        for _ in range(50):
-            if sess_partial.ended:
-                break
-            await asyncio.sleep(0.01)
+        await _until_stream_tasks_done(sess_partial)
     assert sess_partial.ended is True
     assert sess_partial.get_segment(0) == b"SEG0"
     await sess_partial.stop()

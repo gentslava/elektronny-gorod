@@ -23,7 +23,7 @@ UA — load-bearing fingerprint). Поэтому ВЕСЬ refresh идёт **п�
 """
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 from datetime import timedelta
 import json
 from typing import Any, TypeVar
@@ -32,6 +32,8 @@ from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.entity import Entity
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -59,6 +61,23 @@ UPDATE_INTERVAL = timedelta(minutes=5)
 # забыть подчистить его невозможно — в отличие от `hass.data[DOMAIN][entry_id]`,
 # который снимался вручную.
 type ElektronnyGorodConfigEntry = ConfigEntry[ElektronnyGorodUpdateCoordinator]
+
+_CREDENTIAL_KEYS = (
+    CONF_ACCESS_TOKEN,
+    CONF_REFRESH_TOKEN,
+    CONF_OPERATOR_ID,
+    CONF_USER_AGENT,
+)
+
+
+def operator_credentials(data: Mapping[str, Any]) -> tuple[Any, ...]:
+    """Поля записи, из которых координатор собирает клиент оператора.
+
+    Клиент читает их один раз, при создании, поэтому новые учётные данные
+    после повторного входа начинают действовать только с перезагрузкой
+    записи.
+    """
+    return tuple(data.get(key) for key in _CREDENTIAL_KEYS)
 
 
 def snapshot_dimensions(
@@ -102,6 +121,44 @@ def async_get_coordinator(
     return entry.runtime_data
 
 
+@callback
+def async_add_cameras_as_discovered(
+    entry: ElektronnyGorodConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+    build: Callable[[dict[str, Any]], Entity | None],
+) -> None:
+    """Add a platform entity for each camera, including ones first seen later.
+
+    Первый снимок оператора бывает неполным, а камера, появившаяся после
+    setup, без этого получала бы сущность только после перезагрузки записи
+    (A-125). `build` возвращает `None` для камеры, которой эта платформа не
+    нужна: такая камера не запоминается и проверяется на следующем снимке,
+    ведь источник камеры может смениться при устранении дублей.
+    """
+    coordinator = entry.runtime_data
+    known_camera_ids: set[str] = set()
+
+    @callback
+    def _async_discover() -> None:
+        new_entities: list[Entity] = []
+        for camera_info in (coordinator.data or {}).get("cameras") or []:
+            camera_id = str(camera_info.get("id") or "")
+            if not camera_id or camera_id in known_camera_ids:
+                continue
+            entity = build(camera_info)
+            if entity is None:
+                continue
+            # Резерв до добавления в HA: несколько обновлений успевают прийти
+            # раньше, чем платформа зарегистрирует первую пачку.
+            known_camera_ids.add(camera_id)
+            new_entities.append(entity)
+        if new_entities:
+            async_add_entities(new_entities)
+
+    _async_discover()
+    entry.async_on_unload(coordinator.async_add_listener(_async_discover))
+
+
 class ElektronnyGorodUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Coordinator: периодически опрашивает API, кэширует в self.data."""
 
@@ -117,6 +174,7 @@ class ElektronnyGorodUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             refresh_token=entry.data[CONF_REFRESH_TOKEN],
             operator=str(entry.data[CONF_OPERATOR_ID]),
         )
+        self.credentials = operator_credentials(entry.data)
 
         LOGGER.info("Integration loading entry %s", entry.entry_id)
 
@@ -149,6 +207,20 @@ class ElektronnyGorodUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def api(self) -> ElektronnyGorodAPI:
         """Read-only доступ к API-обёртке (для FCM push-registration в fcm.py)."""
         return self._api
+
+    @property
+    def auth_failed(self) -> bool:
+        """Опрос остановлен отказом в токене и сам не возобновится.
+
+        После `ConfigEntryAuthFailed` ядро не планирует следующий опрос
+        (`if not auth_failed` в `_async_refresh`), поэтому поднять такую
+        запись может только перезагрузка. Своего флага у ядра нет:
+        `last_exception` не сбрасывается при успехе, отсюда пара с
+        `last_update_success` — вместе они описывают именно последний опрос.
+        """
+        return not self.last_update_success and isinstance(
+            self.last_exception, ConfigEntryAuthFailed
+        )
 
     # ------------------------------------------------------------------ #
     # Public service methods (вызываются entity-слоем)                   #
@@ -363,8 +435,13 @@ class ElektronnyGorodUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if screens_failed:
             screens_failed_places.add(str(place_id))
 
-        access_controls = await self._run_place_step(
-            "Домофоны", place_id, self._api.query_access_controls(place_id), []
+        access_controls = _access_control_rows(
+            await self._run_place_step(
+                "Домофоны",
+                place_id,
+                _operator_list(self._api.query_access_controls(place_id)),
+                [],
+            )
         )
         cameras.extend(
             await self._run_place_step(
@@ -535,7 +612,10 @@ class ElektronnyGorodUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # камеры остальных. Домофонные уже собраны выше и от этого запроса не
         # зависят.
         place_cameras = await self._run_place_step(
-            "Камеры места", place_id, self._api.query_cameras(place_id), []
+            "Камеры места",
+            place_id,
+            _operator_list(self._api.query_cameras(place_id)),
+            [],
         )
         _append_camera_entries(cameras, place_id, place_cameras, source="place")
 
@@ -545,7 +625,7 @@ class ElektronnyGorodUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         public_cameras = await self._run_place_step(
             "Общедомовые камеры",
             place_id,
-            self._api.query_public_cameras(place_id),
+            _operator_list(self._api.query_public_cameras(place_id)),
             [],
         )
         _append_camera_entries(
@@ -727,23 +807,92 @@ def _collect_intercom_cameras(
 def _append_camera_entries(
     cameras: list[dict[str, Any]],
     place_id: str,
-    raw_cameras: Sequence[object],
+    raw_cameras: object,
     *,
     source: str,
     hidden_ids: set[str] | None = None,
 ) -> None:
     """Normalize place or public camera records and skip malformed rows."""
-    for cam in raw_cameras:
-        if not isinstance(cam, dict):
-            continue
+    for cam in _dict_rows(raw_cameras):
         cid = cam.get("externalCameraId") or cam.get("id")
         cameras.append({
             "id": cid,
-            "name": cam.get("name"),
+            "name": _row_name(cam),
             "place_id": place_id,
             "source": source,
             "hidden": bool(hidden_ids is not None and str(cid) in hidden_ids),
         })
+
+
+async def _operator_list(coro: Awaitable[object]) -> list[Any]:
+    """Await an operator list answer; anything but a list fails the step.
+
+    `api.py` отдаёт поле `data` ответа как есть, и оператор может прислать
+    `{"data": null}` или объект. Разобранный как пустой, такой ответ убирал
+    камеры и замки адреса, а шаг считался успешным — без строки в журнале.
+    `TypeError` сажает его на фронт вида данных: одна жалоба на пропажу и
+    одна строка о возвращении (правило Silver `log-when-unavailable`).
+    Законный пустой список — успех.
+    """
+    rows = await coro
+    if not isinstance(rows, list):
+        raise TypeError(f"operator list answer is {type(rows).__name__}")
+    return rows
+
+
+def _dict_rows(raw: object) -> list[dict[str, Any]]:
+    """Return the object rows of an operator list; anything else counts as empty.
+
+    Оператор может прислать `null` среди строк, а вложенный список вроде
+    `entrances` — не списком. Обходить такое значение без проверки нельзя:
+    исключение на одной строке уносит под фронтом сборки все камеры и замки
+    адреса, хотя остальные строки исправны. Отбрасывание строк — не отказ
+    шага; не-список вместо всего ответа отсекает `_operator_list`.
+    """
+    if not isinstance(raw, list):
+        return []
+    return [row for row in raw if isinstance(row, dict)]
+
+
+def _access_control_rows(raw: object) -> list[dict[str, Any]]:
+    """Normalize access controls once for both camera and lock collectors.
+
+    После нормализации `entrances` каждого домофона — список объектов.
+    Домофон, у которого подъезды пришли, но ни один не разобрался,
+    пропускается целиком: без этого он выглядел бы дверью без подъездов и
+    дал бы камеру и замок уровня домофона, которых у адреса нет.
+    """
+    access_controls: list[dict[str, Any]] = []
+    for ac in _dict_rows(raw):
+        raw_entrances = ac.get("entrances")
+        entrances = _dict_rows(raw_entrances)
+        if raw_entrances and not entrances:
+            continue
+        access_controls.append({
+            **ac,
+            "name": _row_name(ac),
+            "entrances": [
+                {**entrance, "name": _row_name(entrance)} for entrance in entrances
+            ],
+        })
+    return access_controls
+
+
+def _row_name(row: Mapping[str, Any]) -> str | None:
+    """Return the display name of an operator row as text, or `None`.
+
+    Имя становится именем устройства, а ядро собирает из него `entity_id`
+    склейкой строк: число или объект вместо строки роняет `TypeError` на
+    добавлении каждой сущности устройства (на всех линиях HA с 2026.8),
+    хотя само устройство создаётся. Число — законное имя вроде номера
+    подъезда, объект — нет: без имени сработает запасная подпись.
+    """
+    name = row.get("name")
+    if isinstance(name, str):
+        return name
+    if isinstance(name, int | float) and not isinstance(name, bool):
+        return str(name)
+    return None
 
 
 def _extract_screens_list(screens: Any, drift: set[str]) -> tuple[list[Any], bool]:
