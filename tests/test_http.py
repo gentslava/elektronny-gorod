@@ -401,7 +401,7 @@ def _html_response(
         ("<!@#>", None),
         ("short", "***"),
         ("12345678", "***"),
-        ("13005083566:3", "1300...66:3"),
+        ("12345678901:2", "1234...01:2"),
         ("sp-req-1234567890ab", "sp-r...90ab"),
         ("***", "***"),
     ],
@@ -441,8 +441,8 @@ def test_redact_request_id(raw: str | None, expected: str | None) -> None:
         (
             "servicepipe_403_bot.html",
             403,
-            {"Content-Type": "text/html", "X-SP-CRID": "13005083566:3"},
-            "1300...66:3",
+            {"Content-Type": "text/html", "X-SP-CRID": "12345678901:2"},
+            "1234...01:2",
         ),
         (
             "servicepipe_403_bot.html",
@@ -610,7 +610,7 @@ async def test_servicepipe_never_leaks_ip_datetime_html_or_auth_context(
         url=f"https://example{auth_endpoint}",
         headers={
             "Content-Type": "text/html; charset=utf-8",
-            "X-SP-CRID": "13005083566:3",
+            "X-SP-CRID": "12345678901:2",
             "Set-Cookie": "secret-cookie=abc",
         },
     )
@@ -680,7 +680,7 @@ async def test_200_json_with_x_sp_crid_does_not_inspect_body(
     resp.reason = "OK"
     resp.method = "GET"
     resp.url = "https://example/rest/v3/subscriber-places"
-    resp.headers = {"Content-Type": "application/json", "X-SP-CRID": "13005083566:3"}
+    resp.headers = {"Content-Type": "application/json", "X-SP-CRID": "12345678901:2"}
     resp.read = AsyncMock(side_effect=AssertionError("JSON body must not be read"))
     fake_session.get = AsyncMock(return_value=resp)
 
@@ -789,7 +789,7 @@ async def test_non_2xx_json_with_x_sp_crid_does_not_drain_stream(
     resp.reason = "Bad Request"
     resp.method = "GET"
     resp.url = "https://example/rest/v1/forpost/events/3001/downloads?container=mp4"
-    resp.headers = {"Content-Type": "application/json", "X-SP-CRID": "13005083566:3"}
+    resp.headers = {"Content-Type": "application/json", "X-SP-CRID": "12345678901:2"}
     resp.content = stream
     fake_session.get = AsyncMock(return_value=resp)
 
@@ -894,7 +894,7 @@ async def test_403_bot_challenge_without_content_type_and_generic_403_with_sp_cr
     resp_bot = _html_response(
         403,
         bot_html,
-        headers={"X-SP-CRID": "13005083566:3"},
+        headers={"X-SP-CRID": "12345678901:2"},
     )
     fake_session.get = AsyncMock(return_value=resp_bot)
 
@@ -902,14 +902,14 @@ async def test_403_bot_challenge_without_content_type_and_generic_403_with_sp_cr
         await http_client.get("/rest/v3/subscriber-places")
 
     assert exc_info.value.status == 403
-    assert exc_info.value.request_id == "1300...66:3"
+    assert exc_info.value.request_id == "1234...01:2"
 
     # Обычная HTML-страница 403 с X-SP-CRID, но без маркеров ServicePipe — это обычный отказ, не WAF.
     generic_html = b"<html><body><h1>403 Forbidden</h1><hr>nginx</body></html>"
     resp_generic = _html_response(
         403,
         generic_html,
-        headers={"Content-Type": "text/html; charset=utf-8", "X-SP-CRID": "13005083566:3"},
+        headers={"Content-Type": "text/html; charset=utf-8", "X-SP-CRID": "12345678901:2"},
     )
     fake_session.get = AsyncMock(return_value=resp_generic)
 
@@ -945,14 +945,14 @@ async def test_real_aiohttp_binary_text_html_preserves_bytes_and_block_closes_re
         )
         return web.Response(
             status=403,
-            headers={"Content-Type": ct, "X-SP-CRID": "13005083566:3"},
+            headers={"Content-Type": ct, "X-SP-CRID": "12345678901:2"},
             body=json_err,
         )
 
     async def handle_slow_block(request: web.Request) -> web.StreamResponse:
         resp = web.StreamResponse(
             status=403,
-            headers={"Content-Type": "text/html", "X-SP-CRID": "13005083566:3"},
+            headers={"Content-Type": "text/html", "X-SP-CRID": "12345678901:2"},
         )
         await resp.prepare(request)
         await resp.write((_FIXTURES / "servicepipe_shape1.html").read_bytes())

@@ -590,7 +590,7 @@ async def test_servicepipe_403_setup_retries_without_reauth(
     entry = _make_config_entry()
     entry.add_to_hass(hass)
 
-    waf_err = ServicePipeBlockError(403, request_id="13005083566:3")
+    waf_err = ServicePipeBlockError(403, request_id="12345678901:2")
 
     with patch(
         "custom_components.elektronny_gorod.coordinator.ElektronnyGorodAPI"
@@ -620,7 +620,7 @@ async def test_servicepipe_on_places_raises_update_failed_and_records_block(
     entry = _make_config_entry()
     entry.add_to_hass(hass)
 
-    waf_err = ServicePipeBlockError(403, request_id="13005083566:3")
+    waf_err = ServicePipeBlockError(403, request_id="12345678901:2")
 
     with patch(
         "custom_components.elektronny_gorod.coordinator.ElektronnyGorodAPI"
@@ -636,7 +636,7 @@ async def test_servicepipe_on_places_raises_update_failed_and_records_block(
             await coordinator._async_update_data()
 
     assert coordinator.last_waf_block is not None
-    assert coordinator.last_waf_block["request_id"] == "1300...66:3"
+    assert coordinator.last_waf_block["request_id"] == "1234...01:2"
     assert isinstance(coordinator.last_waf_block["at"], str)
 
 
