@@ -274,7 +274,35 @@ async def test_answer_refused_when_already_in_call(controller):
         controller._api.mint_sip_device.assert_not_called()
 
 
-_CC = "custom_components.elektronny_gorod.sip.call_controller"
+async def test_answer_after_window_during_conversation_names_the_conversation(
+    controller, freezer
+):
+    """Второй answer, дождавшийся лока после окна ответа, видит разговор.
+
+    Окно ответа истекает, а разговор идёт: `current_call()` уже `None`.
+    Проверка разговора стоит первой, иначе причина была бы «нет вызова»
+    на экране, где идёт разговор."""
+    from datetime import timedelta
+
+    from custom_components.elektronny_gorod.const import (
+        DOORBELL_CALL_WINDOW_FALLBACK_SEC,
+    )
+
+    controller.handle_signal(_ring())
+    with patch(_MGR_PATH) as MgrCls:
+        mgr = MgrCls.return_value
+        mgr.in_call = False
+        mgr.async_answer = AsyncMock(return_value=True)
+        await controller.async_answer()
+        mgr.in_call = True
+        freezer.tick(timedelta(seconds=DOORBELL_CALL_WINDOW_FALLBACK_SEC + 1))
+        assert controller.current_call() is None
+        with pytest.raises(ServiceValidationError) as err:
+            await controller.async_answer()
+        assert err.value.translation_key == "call_already_active"
+
+
+_CC ="custom_components.elektronny_gorod.sip.call_controller"
 
 
 async def test_answer_with_go2rtc_sets_up_bridge():
