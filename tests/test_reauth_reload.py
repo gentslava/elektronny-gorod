@@ -235,21 +235,21 @@ async def test_reauth_of_entry_that_failed_setup_loads_it(
     assert not _listener_reports(caplog)
 
 
-async def test_adding_the_same_account_again_reloads_once(
+async def test_adding_the_same_account_again_leaves_the_entry_alone(
     hass: HomeAssistant,
     operator: MagicMock,
     login: MagicMock,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Устаревший путь «добавили тот же аккаунт ещё раз» — тоже одна перезагрузка.
+    """Повторное добавление того же аккаунта не трогает загруженную запись.
 
-    Раньше он заменял данные записи целиком и терял всё, чего нет в форме
-    входа: отметку миграции видимости и ключи FCM. Без отметки миграция
-    видимости шла заново — со сбросом скрытого пользователем и ещё двумя
-    перезагрузками.
+    Прежний путь в обход reauth дописывал в запись новый токен и
+    перезагружал её. Теперь это abort `already_configured`: ни данных, ни
+    перезагрузки — починка только через нативный reauth.
     """
     caplog.set_level(logging.WARNING)
     entry = await _loaded_entry(hass, use_go2rtc=False)
+    stored = dict(entry.data)
     setups = operator.call_count
 
     result = await hass.config_entries.flow.async_init(
@@ -261,11 +261,10 @@ async def test_adding_the_same_account_again_reloads_once(
     await hass.async_block_till_done()
 
     assert result["type"] == FlowResultType.ABORT
-    assert result["reason"] == "reauth_successful"
-    assert entry.data[CONF_ACCESS_TOKEN] == "FRESH"
-    assert entry.data["visibility_migration_v2"] is True
+    assert result["reason"] == "already_configured"
+    assert dict(entry.data) == stored
     assert len(hass.config_entries.async_entries(DOMAIN)) == 1
-    assert operator.call_count - setups == 1, "перезагрузок не одна"
+    assert operator.call_count == setups, "запись перезагружена"
     assert entry.state is ConfigEntryState.LOADED
     assert not _listener_reports(caplog)
 

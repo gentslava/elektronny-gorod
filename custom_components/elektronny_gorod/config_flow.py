@@ -40,7 +40,6 @@ from .const import (
     CONF_GO2RTC_KEEP_WARM,
     CONF_GO2RTC_KEEP_WARM_HIDDEN,
     DEFAULT_GO2RTC_BASE_URL,
-    DEFAULT_GO2RTC_RTSP_HOST,
     DEFAULT_GO2RTC_KEEP_WARM,
     DEFAULT_GO2RTC_KEEP_WARM_HIDDEN,
 )
@@ -366,32 +365,18 @@ class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
                 )
             return self._async_update_and_reload(reauth_entry, data)
 
-        # Повторная настройка руками: ту же учётную запись добавляют ещё раз.
-        for entry in self._async_current_entries():
-            if data[CONF_ACCESS_TOKEN] == entry.data.get(CONF_ACCESS_TOKEN):
-                LOGGER.info("Entry %s already exists", entry.entry_id)
-                return self.async_abort(reason="already_configured")
-
-            if (
-                data[CONF_NAME] == entry.data.get(CONF_NAME)
-                and data[CONF_ACCOUNT_ID] == entry.data.get(CONF_ACCOUNT_ID)
-                and data[CONF_SUBSCRIBER_ID] == entry.data.get(CONF_SUBSCRIBER_ID)
-            ):
-                LOGGER.info("Reauth entry %s", entry.entry_id)
-
-                prev_use_go2rtc = entry_option_or_data(entry, CONF_USE_GO2RTC)
-                prev_base_url = entry_option_or_data(entry, CONF_GO2RTC_BASE_URL)
-                prev_rtsp_host = entry_option_or_data(entry, CONF_GO2RTC_RTSP_HOST)
-
-                return self._async_update_and_reload(
-                    entry,
-                    {
-                        **data,
-                        CONF_USE_GO2RTC: bool(prev_use_go2rtc) if prev_use_go2rtc is not None else False,
-                        CONF_GO2RTC_BASE_URL: prev_base_url if prev_base_url else DEFAULT_GO2RTC_BASE_URL,
-                        CONF_GO2RTC_RTSP_HOST: prev_rtsp_host if prev_rtsp_host else DEFAULT_GO2RTC_RTSP_HOST,
-                    },
-                )
+        # Тот же аккаунт уже настроен: тот же токен либо тот же счёт и
+        # абонент (имя не сверяется — оператор вправе его сменить). Запись
+        # не трогаем: чинят её только нативным reauth, который входит от
+        # имени устройства записи. Прежний путь «добавили ещё раз» дописывал
+        # новый User-Agent — для оператора вход с нового телефона (S-14).
+        self._async_abort_entries_match({CONF_ACCESS_TOKEN: data[CONF_ACCESS_TOKEN]})
+        self._async_abort_entries_match(
+            {
+                CONF_ACCOUNT_ID: data[CONF_ACCOUNT_ID],
+                CONF_SUBSCRIBER_ID: data[CONF_SUBSCRIBER_ID],
+            }
+        )
 
         self._entry_data = data
         return await self.async_step_go2rtc_menu()
