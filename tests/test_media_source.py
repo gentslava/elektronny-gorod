@@ -1356,6 +1356,34 @@ async def test_resolve_after_idle_stop_requests_a_fresh_archive_link(
     await created[1][0].stop()
 
 
+async def test_resolve_does_not_reuse_session_past_absolute_lifetime(
+    hass, freezer
+) -> None:
+    """Сессия, пережившая абсолютный предел, не переиспользуется: ссылка новая."""
+    from custom_components.elektronny_gorod import archive_hls
+
+    coordinator, entry = _archive_entry(hass)
+    freezer.move_to(dt_util.utc_from_timestamp(_LIVE_EVENT_END - 5))
+    source = _source(hass)
+    created: list = []
+    past_lifetime = archive_hls.time.monotonic() + (
+        archive_hls._SESSION_MAX_LIFETIME_SEC + 1
+    )
+
+    with _patch_archive_start(created=created):
+        await source.async_resolve_media(_resolve_item(hass, entry))
+        with patch.object(
+            archive_hls, "time", SimpleNamespace(monotonic=lambda: past_lifetime)
+        ):
+            await source.async_resolve_media(_resolve_item(hass, entry))
+        await hass.async_block_till_done()
+
+    assert coordinator.api.query_camera_archive_stream.await_count == 2
+    assert len(created) == 2
+    assert created[0][0].alive is False
+    await created[1][0].stop()
+
+
 async def test_resolve_archive_unavailable_falls_back_to_live_view(
     hass, freezer
 ) -> None:

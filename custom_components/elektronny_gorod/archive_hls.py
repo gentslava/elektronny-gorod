@@ -61,6 +61,13 @@ _MAX_SESSION_BYTES = 64 * 1024 * 1024
 _MAX_SESSION_SEGMENTS = 600
 _MAX_ACTIVE_SESSIONS = 4
 _SESSION_IDLE_TIMEOUT_SEC = 60.0
+# Абсолютный предел жизни сессии от её создания. Ссылка архива действует, пока
+# жива сессия, а простой сбрасывает каждый авторизованный запрос, поэтому без
+# предела держатель утёкшей ссылки удерживал бы сессию сколь угодно долго.
+# Событие домофона длится минуты, а сессия вмещает не больше
+# `_MAX_SESSION_SEGMENTS` сегментов по 2–6 с — от 20 минут до часа записи:
+# два часа с запасом покрывают любой просмотр одного события.
+_SESSION_MAX_LIFETIME_SEC = 2 * 3600.0
 
 _UPSTREAM_TIMEOUT = ClientTimeout(total=None, sock_connect=10.0, sock_read=30.0)
 _AUDIO_CODECS = frozenset({"aac", "mp3"})
@@ -640,6 +647,7 @@ class ArchiveHlsSession:
         self.ready_event = asyncio.Event()
         self.fail_event = asyncio.Event()
         self.last_access = time.monotonic()
+        self._expires_at = self.last_access + _SESSION_MAX_LIFETIME_SEC
         self._idle_unsub: CALLBACK_TYPE | None = None
         self._pipe = _BytePipe(hass.loop)
         self._upstream_task: asyncio.Task[None] | None = None
@@ -649,6 +657,11 @@ class ArchiveHlsSession:
     @property
     def alive(self) -> bool:
         return not self._closed and not self.failed
+
+    @property
+    def expired(self) -> bool:
+        """Session outlived its absolute lifetime and must not be served."""
+        return time.monotonic() >= self._expires_at
 
     @property
     def ready(self) -> bool:
@@ -1070,6 +1083,9 @@ class _BaseArchiveView(HomeAssistantView):
     ) -> tuple[ArchiveHlsSession, str] | web.Response:
         hass: HomeAssistant = request.app["hass"]
         session = archive_sessions_by_id(hass).get(session_id)
+        if session is not None and session.expired:
+            stop_archive_session_in_background(hass, session)
+            session = None
         if session is None or not session.alive:
             return self.json_message("Unknown media item", 404)
         token = request.query.get("t", "")

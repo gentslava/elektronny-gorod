@@ -739,6 +739,54 @@ async def test_archive_link_lives_as_long_as_its_session(
     await stop_archive_session_in_background(hass, fresh)
 
 
+async def test_archive_session_stops_at_absolute_lifetime(
+    hass, archive_client
+) -> None:
+    """Опрос плейлиста не продлевает сессию за абсолютный предел жизни.
+
+    Каждый авторизованный запрос сбрасывает простой, поэтому держатель утёкшей
+    ссылки мог бы держать сессию вечно. От создания сессии отсчитывается
+    предел по монотонным часам: до него ссылка работает, после — тот же 404,
+    что у остановленной сессии, и сессия остановлена.
+    """
+    from custom_components.elektronny_gorod import archive_hls
+
+    assert archive_hls._SESSION_MAX_LIFETIME_SEC > 3600  # см. тест выше: +1 ч
+    entry = _loaded_entry(hass)
+    sess = ArchiveHlsSession(
+        hass,
+        entry_id=entry.entry_id,
+        camera_id=_CAMERA_ID,
+        event_id=_EVENT_ID,
+        coordinator=entry.runtime_data,
+    )
+    archive_sessions_by_id(hass)[sess.session_id] = sess
+    sess.add_segment(2.0, b"SEG0DATA")
+    url = sess.playlist_url(hass)
+    tok = url.split("?t=", 1)[1]
+    segment_url = f"/api/elektronny_gorod/archive/{sess.session_id}/0.ts?t={tok}"
+    created = archive_hls.time.monotonic()
+
+    def _clock_at(offset: float) -> SimpleNamespace:
+        return SimpleNamespace(monotonic=lambda: created + offset)
+
+    # Опрос до предела: сессия жива и продлевается простоем.
+    for offset in (60.0, archive_hls._SESSION_MAX_LIFETIME_SEC - 1):
+        with patch.object(archive_hls, "time", _clock_at(offset)):
+            assert (await archive_client.get(url)).status == 200
+            assert (await archive_client.get(segment_url)).status == 200
+    assert sess.alive is True
+
+    with patch.object(
+        archive_hls, "time", _clock_at(archive_hls._SESSION_MAX_LIFETIME_SEC + 1)
+    ):
+        assert (await archive_client.get(url)).status == 404
+        await hass.async_block_till_done()
+        assert sess.alive is False
+        assert sess.session_id not in archive_sessions_by_id(hass)
+        assert (await archive_client.get(segment_url)).status == 404
+
+
 async def test_session_caps_eviction_idle_and_upstream_errors(
     hass, caplog
 ) -> None:

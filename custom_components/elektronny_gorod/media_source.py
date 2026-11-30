@@ -366,7 +366,12 @@ class ElektronnyGorodMediaSource(MediaSource):
             stale = streams.pop(stale_key)
             detach_archive_session(self._hass, stale)
         session = streams.get(key)
-        if session is not None and session.alive and session.ready:
+        if (
+            session is not None
+            and session.alive
+            and session.ready
+            and not session.expired
+        ):
             session.touch()
             return PlayMedia(
                 url=session.playlist_url(self._hass),
