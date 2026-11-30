@@ -272,6 +272,49 @@ async def test_view_upstream_failure_is_502(hass, clip_client) -> None:
     assert resp.status == 502
 
 
+@pytest.mark.parametrize("stage", ["connect", "body"])
+async def test_view_total_timeout_is_502_without_traceback(
+    hass, clip_client, caplog, stage: str
+) -> None:
+    """Общий таймаут загрузки — отказ оператора, а не 504 с трейсбеком.
+
+    При `ClientTimeout(total=...)` aiohttp бросает голый `TimeoutError`, не
+    `ClientError`: до правки он пролетал мимо обработчиков view.
+    """
+    from custom_components.elektronny_gorod import clip_proxy
+
+    entry = MockConfigEntry(domain=DOMAIN, title="Test")
+    entry.add_to_hass(hass)
+    entry.runtime_data = _coordinator()
+    entry.mock_state(hass, ConfigEntryState.LOADED)
+    if stage == "connect":
+        session = MagicMock()
+        session.get = AsyncMock(side_effect=TimeoutError())
+        upstream = None
+    else:
+        upstream = _fake_upstream()
+
+        async def _stalled(_size: int):
+            yield _CLIP[:3]
+            raise TimeoutError
+
+        upstream.content.iter_chunked = _stalled
+        session = _fake_session(upstream)
+
+    with patch(
+        "custom_components.elektronny_gorod.clip_proxy.async_get_clientsession",
+        return_value=session,
+    ):
+        resp = await clip_client.get(clip_proxy_url(hass, entry.entry_id, _EVENT_ID))
+
+    assert resp.status == 502
+    assert "Traceback" not in caplog.text
+    assert not [r for r in caplog.records if r.levelname == "ERROR"]
+    assert clip_proxy._cache_get(hass, entry.entry_id, _EVENT_ID) is None
+    if upstream is not None:
+        upstream.close.assert_called_once()
+
+
 async def test_view_rejects_non_ascii_token_without_500(
     hass, clip_client
 ) -> None:

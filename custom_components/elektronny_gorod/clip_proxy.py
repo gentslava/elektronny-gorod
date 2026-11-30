@@ -428,7 +428,7 @@ class ClipProxyView(HomeAssistantView):
                         "Clip proxy aborted oversized event_id=%s", event_id
                     )
                     return self.json_message("Recording is too large to play", 502)
-        except (ClientError, ConnectionResetError) as ex:
+        except (ClientError, ConnectionResetError, TimeoutError) as ex:
             LOGGER.debug(
                 "Clip proxy read failed for event_id=%s (%s)",
                 event_id,
@@ -461,7 +461,10 @@ class ClipProxyView(HomeAssistantView):
                 upstream = await session.get(
                     source_url, timeout=_UPSTREAM_TIMEOUT
                 )
-            except (ClientError, ValueError) as ex:
+            except (ClientError, TimeoutError, ValueError) as ex:
+                # Общий `ClientTimeout(total=...)` aiohttp бросает голым
+                # `TimeoutError`, а не `ClientError`: без него view отдавал
+                # 504 и трейсбек `aiohttp.server` на каждый долгий клип.
                 LOGGER.debug(
                     "Clip proxy upstream failed for event_id=%s (%s)",
                     event_id,
