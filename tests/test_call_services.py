@@ -165,12 +165,12 @@ async def test_answer_without_push_token_is_reported(
 
 
 @pytest.mark.parametrize(
-    "sip_answer",
-    [AsyncMock(return_value=False), AsyncMock(side_effect=OSError("sip"))],
+    "sip_answer_kwargs",
+    [{"return_value": False}, {"side_effect": OSError("sip")}],
     ids=["refused", "raised"],
 )
 async def test_answer_reports_a_link_that_did_not_come_up(
-    hass: HomeAssistant, make_controller, sip_answer: AsyncMock
+    hass: HomeAssistant, make_controller, sip_answer_kwargs: dict
 ) -> None:
     """REGISTER/INVITE не прошли — отказ, а не успех без разговора.
 
@@ -178,6 +178,9 @@ async def test_answer_reports_a_link_that_did_not_come_up(
     register-on-answer. Если и он не поднял связь (отказ или исключение
     сети), разговора нет, и действие обязано сказать об этом.
     """
+    # Мок — на каждый запуск case: созданный при сборе parametrize копил бы
+    # вызовы между повторами, и `assert_awaited_once` ломался бы.
+    sip_answer = AsyncMock(**sip_answer_kwargs)
     controller = make_controller(token="FCMTOK")
     _register(hass, controller)
     with patch(_MGR_PATH) as manager_cls:
