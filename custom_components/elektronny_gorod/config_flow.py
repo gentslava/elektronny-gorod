@@ -156,7 +156,17 @@ class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reauth(
         self, entry_data: Mapping[str, Any]
     ) -> ConfigFlowResult:
-        """Оператор отверг токен — Home Assistant просит войти заново."""
+        """Оператор отверг токен — Home Assistant просит войти заново.
+
+        Вход идёт от имени того же «телефона», что и у записи (S-14): от
+        `uuid` зависит идентификатор устройства для push, и новый `uuid`
+        выглядел бы у оператора как вход с другого телефона. `from_json`
+        меняет объект на месте, поэтому API, если он уже создан, видит то же
+        устройство. Оператора тоже берём из записи: вход токеном его не
+        сообщает, а вход паролем или по SMS перепишет его из ответа.
+        """
+        self.user_agent.from_json(json.loads(entry_data[CONF_USER_AGENT]))
+        self.operator_id = str(entry_data[CONF_OPERATOR_ID])
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(

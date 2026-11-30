@@ -7,6 +7,7 @@ API мокается на уровне namespace `config_flow.ElektronnyGorodAPI
 """
 from __future__ import annotations
 
+import json
 from collections.abc import Generator
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -45,6 +46,19 @@ _PROFILE = {"subscriber": {"name": "Ivan", "accountId": "1131686", "id": 2104659
 _AUTH = {"accessToken": "AT", "refreshToken": "RT", "operatorId": 1}
 _CONTRACT = {"subscriberId": 2104659, "address": "Some St 1", "accountId": "1131686"}
 
+# Сохранённое «устройство» записи. Значения заведомо отличаются от тех, что
+# сгенерировал бы `UserAgent()`, чтобы подмена устройства была видна в тесте.
+_STORED_UA = {
+    "phone_manufacturer": "Google",
+    "phone_model": "Pixel Test",
+    "android_ver": "14",
+    "app_version": {"name": "0.0.0", "code": "0"},
+    "account_id": "1131686",
+    "operator_id": "1",
+    "uuid": "00000000-0000-4000-8000-000000000001",
+    "place_id": "null",
+}
+
 
 @pytest.fixture
 def mock_api() -> Generator[MagicMock, None, None]:
@@ -79,7 +93,7 @@ def _existing_entry(hass: HomeAssistant, **overrides) -> MockConfigEntry:
         CONF_ACCESS_TOKEN: "OLD_AT",
         CONF_REFRESH_TOKEN: "OLD_RT",
         CONF_OPERATOR_ID: "1",
-        CONF_USER_AGENT: '{"a":"b"}',
+        CONF_USER_AGENT: json.dumps(_STORED_UA),
     }
     data.update(overrides)
     entry = MockConfigEntry(domain=DOMAIN, version=3, title=data[CONF_NAME], data=data)
@@ -785,6 +799,75 @@ async def test_reauth_fixes_entry_even_if_operator_renamed_account(
     assert len(hass.config_entries.async_entries(DOMAIN)) == 1, "завелась вторая запись"
     assert entry.data[CONF_ACCESS_TOKEN] == "FRESH_AT"
     assert entry.data[CONF_NAME] == "Иван Петров (1131686)"
+
+
+async def _reauth_with_token(hass: HomeAssistant, entry: MockConfigEntry):
+    """Пройти повторный вход вставкой токена; reload записи подменён."""
+    result = await entry.start_reauth_flow(hass)
+    with patch.object(
+        hass.config_entries, "async_reload", new=AsyncMock(return_value=True)
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_ADVANCED: {CONF_ACCESS_TOKEN: "FRESH_AT"}}
+        )
+        await hass.async_block_till_done()
+    return result
+
+
+async def test_reauth_keeps_the_stored_device(
+    hass: HomeAssistant, mock_api: MagicMock
+) -> None:
+    """Повторный вход не меняет «телефон» записи (S-14).
+
+    От `uuid` зависит идентификатор устройства для push: новый `uuid` —
+    для оператора новый телефон, а подписка на звонки остаётся на старом.
+    """
+    entry = _existing_entry(hass, access_token="OLD_AT")
+
+    result = await _reauth_with_token(hass, entry)
+
+    assert result["reason"] == "reauth_successful"
+    stored = json.loads(entry.data[CONF_USER_AGENT])
+    assert stored["uuid"] == _STORED_UA["uuid"]
+    assert stored["phone_manufacturer"] == _STORED_UA["phone_manufacturer"]
+    assert stored["phone_model"] == _STORED_UA["phone_model"]
+    assert stored["android_ver"] == _STORED_UA["android_ver"]
+    # Вход токеном оператора не сообщает: остаётся тот, что был у записи.
+    assert stored["operator_id"] == "1"
+    assert entry.data[CONF_OPERATOR_ID] == "1"
+
+
+async def test_reauth_by_sms_keeps_device_and_takes_new_operator(
+    hass: HomeAssistant, mock_api: MagicMock
+) -> None:
+    """Вход по SMS обновляет оператора из ответа, но не устройство."""
+    entry = _existing_entry(hass, access_token="OLD_AT")
+    mock_api.query_contracts = AsyncMock(return_value={"contracts": [_CONTRACT]})
+    mock_api.verify_sms_code = AsyncMock(
+        return_value={"accessToken": "AT", "refreshToken": "RT", "operatorId": 5}
+    )
+
+    result = await entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PHONE: "+79990000000"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_CONTRACT: str(_CONTRACT["subscriberId"])}
+    )
+    with patch.object(
+        hass.config_entries, "async_reload", new=AsyncMock(return_value=True)
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_SMS: "1234"}
+        )
+        await hass.async_block_till_done()
+
+    assert result["reason"] == "reauth_successful"
+    stored = json.loads(entry.data[CONF_USER_AGENT])
+    assert stored["uuid"] == _STORED_UA["uuid"]
+    assert stored["phone_model"] == _STORED_UA["phone_model"]
+    assert stored["operator_id"] == "5"
+    assert entry.data[CONF_OPERATOR_ID] == "5"
 
 
 # ─── ServicePipe / WAF (A-92) ───────────────────────────────────────────────
