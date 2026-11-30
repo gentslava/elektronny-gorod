@@ -1,4 +1,4 @@
-Status: Active Owner: Lead Architect Agent Last reviewed: 2026-11-30 (pre-release review 4.1.0..2d065a9: A-129..A-146, A-55/A-128 remediation in fix/pre-5.0-hardening, A-127 reconciled with master 2d065a9; review round 1: A-136 absolute session lifetime, A-138 test wait, A-129 answer past the window; CodeRabbit on PR #115: A-128 non-list answer, A-136 eviction of expired sessions; HA 2026.11/2026.12 compatibility: A-147..A-150)
+Status: Active Owner: Lead Architect Agent Last reviewed: 2026-11-30 (PR #115 merged as `3b90d4f`: A-55, A-128..A-140, A-147..A-149 resolved; pre-release review 4.1.0..2d065a9: A-129..A-146, A-55/A-128 remediation in fix/pre-5.0-hardening, A-127 reconciled with master 2d065a9; review round 1: A-136 absolute session lifetime, A-138 test wait, A-129 answer past the window; CodeRabbit on PR #115: A-128 non-list answer, A-136 eviction of expired sessions; HA 2026.11/2026.12 compatibility: A-147..A-150)
 
 Source files:
 - `custom_components/elektronny_gorod/**`
@@ -411,7 +411,7 @@ Quality gates:
 
 ### A-55. Unread response body в `request_sms_code`
 
-- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — исправление в ветке `fix/pre-5.0-hardening` (`4c31a6d`), pending merge. Тот же класс в `delete_temp_pass` вынесен отдельной открытой находкой [A-141](#a-141-ответ-на-отзыв-временного-доступа-не-освобождается).
+- **Status:** ✅ **RESOLVED** — в `master` через [PR #115](https://github.com/gentslava/elektronny-gorod/pull/115) (merge `3b90d4f`; `4c31a6d`). Тот же класс в `delete_temp_pass` вынесен отдельной открытой находкой [A-141](#a-141-ответ-на-отзыв-временного-доступа-не-освобождается).
 - **Как исправлено (`4c31a6d`):** `request_sms_code` вызывает `response.release()` после успешного запроса. Именно `release()`, а не чтение тела: SMS к этому моменту уже отправлена, и сбой чтения не должен превращаться для пользователя в ошибку запроса кода. Регрессия — `test_sms_request_releases_response` в `tests/test_api_auth.py`.
 - **Severity:** P2 (выявлен code-reviewer-ом во время review ветки `feat/shared-client-session`).
 - **Evidence:** [`api.py:request_sms_code`](../../custom_components/elektronny_gorod/api.py) (около строк 93-117) — после `await self.http.post(...)` метод просто `return` без чтения body. С прежним per-request `ClientSession` connection закрывался автоматически при exit `async with`. С shared session (после ADR-0008) — connection возвращается в pool только после consume body или GC.
@@ -1165,7 +1165,7 @@ Quality gates:
 
 ### A-128. Повреждённая строка ответа оператора скрывает камеры адреса
 
-- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — частичное исправление в `master` через [PR #113](https://github.com/gentslava/elektronny-gorod/pull/113) (merge `2d065a9`); полное — в ветке `fix/pre-5.0-hardening` (`9ac8d30`, `9458883`), pending merge.
+- **Status:** ✅ **RESOLVED** — частично через [PR #113](https://github.com/gentslava/elektronny-gorod/pull/113) (merge `2d065a9`), полностью — в `master` через [PR #115](https://github.com/gentslava/elektronny-gorod/pull/115) (merge `3b90d4f`; `9ac8d30`, `9458883`).
 - **Severity:** P2. Один `null` в списке мог исключить из снимка камеры других источников того же адреса.
 - **Evidence:** в синтетическом обновлении с `null` среди исправных личных камер на `0c0bddd` и `5369287` терялись камеры домофона и пропускался запрос общедомовых камер. [Замечание в PR #112](https://github.com/gentslava/elektronny-gorod/pull/112#discussion_r4718233041).
 - **Исправление и проверка (PR #113):** общий разбор списков личных и общедомовых камер в `coordinator.py` пропускает элементы, которые не являются объектами. `test_operator_failures.py` проверяет сохранение исправных камер всех источников, порядок устранения дублей и видимость.
@@ -1416,7 +1416,7 @@ Quality gates:
 
 ### A-129. `answer` сообщал об успехе, когда связь не поднялась
 
-- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — ветка `fix/pre-5.0-hardening` (`f0dafc1`, `a072a2a`), pending merge.
+- **Status:** ✅ **RESOLVED** — в `master` через [PR #115](https://github.com/gentslava/elektronny-gorod/pull/115) (merge `3b90d4f`; `f0dafc1`, `a072a2a`).
 - **Severity:** **P2** — действие, результат которого нельзя проверить; тот же класс, что [A-110](#a-110-сервисы-ответа-и-отбоя-молча-ничего-не-делают) и [A-111](#a-111-открытие-двери-отчитывалось-успехом-когда-дверь-не-открылась).
 - **Area:** `sip/call_controller.py:async_answer`, `_validate_answer_preconditions`, `_fail_answer`; `__init__.py` (сервис `answer`).
 - **Evidence:** A-110 закрыл случай «отвечать нечего», но отказ самой связи — нет FCM-токена для REGISTER, `accept`/fallback REGISTER вернули неуспех, исключение по дороге — уходил в `warning` и фазу `error`, а сервис завершался успехом. Второй `answer` во время разговора тоже проходил молча.
@@ -1427,7 +1427,7 @@ Quality gates:
 
 ### A-130. Гость повесил трубку во время ответа — фаза `error` вместо `ended`
 
-- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — ветка `fix/pre-5.0-hardening` (`030baab`), pending merge.
+- **Status:** ✅ **RESOLVED** — в `master` через [PR #115](https://github.com/gentslava/elektronny-gorod/pull/115) (merge `3b90d4f`; `030baab`).
 - **Severity:** **P3** — ложный сигнал сбоя связи на звонке, который просто закончился.
 - **Area:** `sip/call_controller.py:_fail_answer`.
 - **Evidence:** CANCEL/BYE или FCM `ended`, пришедшие, пока шёл ответ, уже публиковали `ended`; неудачный `accept` после этого ставил поверх `error`, и автоматизации на `to: error` срабатывали на обычный пропущенный звонок.
@@ -1436,7 +1436,7 @@ Quality gates:
 
 ### A-131. Сенсор вызова первой панели залипает в `ended`, если за 6 с звонит вторая
 
-- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — ветка `fix/pre-5.0-hardening` (`a8a8832`), pending merge.
+- **Status:** ✅ **RESOLVED** — в `master` через [PR #115](https://github.com/gentslava/elektronny-gorod/pull/115) (merge `3b90d4f`; `a8a8832`).
 - **Severity:** **P3** — автоматизации на `idle → ringing` первой панели не срабатывают на её следующий звонок.
 - **Area:** `sip/call_controller.py` (сброс терминальной фазы в `idle`), `sensor.py:_handle_call_state`.
 - **Evidence:** после `ended` контроллер через ~6 с публикует `idle` (A-87). Если в это окно позвонила другая панель, `idle` уходил с идентификаторами нового вызова, и сенсор первой панели, фильтрующий события по своим `place_id`/`access_control_id`, оставался в `ended`. Соседний сценарий смены звонящего во время `ringing` закрыт в [A-121](#a-121-после-смены-звонящего-сенсор-вытесненной-панели-остаётся-в-ringing).
@@ -1445,7 +1445,7 @@ Quality gates:
 
 ### A-132. DELETE стрима go2rtc при отбое без таймаута держит `_answer_lock`
 
-- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — ветка `fix/pre-5.0-hardening` (`4313dd8`), pending merge.
+- **Status:** ✅ **RESOLVED** — в `master` через [PR #115](https://github.com/gentslava/elektronny-gorod/pull/115) (merge `3b90d4f`; `4313dd8`).
 - **Severity:** **P2** — повисший go2rtc блокирует ответ на следующий звонок до пятиминутного таймаута общей сессии HA.
 - **Area:** `go2rtc.py:cleanup_go2rtc_stream`, `sip/call_controller.py` (teardown моста).
 - **Evidence:** отбой снимает стрим вызова под `_answer_lock`; `session.delete` шёл с таймаутом общей сессии HA (~5 мин), так что не отвечающий go2rtc держал лок, и «Принять» на следующем звонке ждало.
@@ -1454,7 +1454,7 @@ Quality gates:
 
 ### A-133. Таймеры контроллера вызова переживают выгрузку записи
 
-- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — ветка `fix/pre-5.0-hardening` (`4ea5aed`), pending merge.
+- **Status:** ✅ **RESOLVED** — в `master` через [PR #115](https://github.com/gentslava/elektronny-gorod/pull/115) (merge `3b90d4f`; `4ea5aed`).
 - **Severity:** **P3** — мёртвый контроллер публиковал `idle` поверх состояния нового после reload.
 - **Area:** `sip/call_controller.py`, `__init__.py:async_unload_entry`.
 - **Evidence:** таймеры окна ответа, hold, сброса в `idle` и страховки разговора не снимались при выгрузке записи; после reload во время звонка старый экземпляр по таймеру публиковал `EVENT_CALL_STATE`.
@@ -1463,7 +1463,7 @@ Quality gates:
 
 ### A-134. `DeviceEntry.config_entries` устарел в HA 2026.10
 
-- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — ветка `fix/pre-5.0-hardening` (`0c450ff`), pending merge.
+- **Status:** ✅ **RESOLVED** — в `master` через [PR #115](https://github.com/gentslava/elektronny-gorod/pull/115) (merge `3b90d4f`; `0c450ff`).
 - **Severity:** **P2** — `WARNING` на каждом вызове `create_home_invite` и `*_temporary_access` на HA 2026.10; с HA 2027.10 — поломка маршрутизации действий к записи-владельцу адреса. Тот же класс, что [A-100](#a-100-камеры-и-замки-пропали-из-ha-после-обновления-ядра-до-20269) и [A-107](#a-107-config-flow-опирался-на-свойство-ядра-удаляемое-в-20276), но срок известен заранее.
 - **Area:** `__init__.py:_place_entry`.
 - **Evidence:** с HA 2026.8 устройство принадлежит одной записи (`config_entry_id`), а множество `config_entries` с 2026.10 помечено устаревшим (`breaks_in_ha_version` 2027.10).
@@ -1472,13 +1472,13 @@ Quality gates:
 
 ### A-135. Мелкие расхождения SIP-кода и описаний действий
 
-- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — ветка `fix/pre-5.0-hardening` (`b0dcf0b`, `9e742f7`, `bd21a3b`), pending merge.
+- **Status:** ✅ **RESOLVED** — в `master` через [PR #115](https://github.com/gentslava/elektronny-gorod/pull/115) (merge `3b90d4f`; `b0dcf0b`, `9e742f7`, `bd21a3b`).
 - **Severity:** **P3** — гигиена, поведение не меняется.
 - **Evidence и правка:** `sip/protocol.py` звал `asyncio.get_event_loop()` внутри корутины — заменён на `get_running_loop()` (`b0dcf0b`); комментарии про таймаут и автопереход из `error` расходились с кодом — приведены к нему (`9e742f7`); описание `create_home_invite` в `strings.json` и переводах не говорило, что действие только для администратора, хотя код отказывает не-администратору, — добавлено (`bd21a3b`).
 
 ### A-136. Ссылка архивного просмотра истекает раньше сессии
 
-- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — ветка `fix/pre-5.0-hardening` (`ad68bf4`, `1f64973`, `838ff1b`), pending merge.
+- **Status:** ✅ **RESOLVED** — в `master` через [PR #115](https://github.com/gentslava/elektronny-gorod/pull/115) (merge `3b90d4f`; `ad68bf4`, `1f64973`, `838ff1b`).
 - **Severity:** **P2** — длинная идущая запись обрывалась на середине при живой сессии.
 - **Area:** `archive_hls.py:sign_archive_token` / `verify_archive_token`, `clip_proxy.py:sign_session_token` / `verify_session_token`.
 - **Evidence:** архивный токен подписывался с тем же 10-минутным TTL от выдачи, что и токен клипа; плеер перечитывает EVENT-плейлист по исходному адресу, поэтому через 10 минут живая сессия начинала отвечать `403`.
@@ -1489,7 +1489,7 @@ Quality gates:
 
 ### A-137. Прокси клипа: трейсбек на общем таймауте загрузки и кэш после выгрузки
 
-- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — ветка `fix/pre-5.0-hardening` (`09a1a1c`, `c342868`), pending merge.
+- **Status:** ✅ **RESOLVED** — в `master` через [PR #115](https://github.com/gentslava/elektronny-gorod/pull/115) (merge `3b90d4f`; `09a1a1c`, `c342868`).
 - **Severity:** **P3** — шум в журнале и память, удерживаемая после выгрузки записи.
 - **Area:** `clip_proxy.py` (загрузка клипа, `_cache_put`).
 - **Evidence:** истечение общего бюджета загрузки (`_UPSTREAM_TIMEOUT`, `total=120`) выражается `TimeoutError`, который обработчик не ловил — зритель получал `500`, журнал трейсбек. Клип, дочитанный после выгрузки записи, клался в кэш, уже очищенный выгрузкой, и жил там до TTL.
@@ -1498,7 +1498,7 @@ Quality gates:
 
 ### A-138. Медиа-источник: `Unresolvable` глотался своим `except`, задачи архива задерживали старт
 
-- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — ветка `fix/pre-5.0-hardening` (`c22f0b3`, `7388a5f`, `f498aa8`), pending merge.
+- **Status:** ✅ **RESOLVED** — в `master` через [PR #115](https://github.com/gentslava/elektronny-gorod/pull/115) (merge `3b90d4f`; `c22f0b3`, `7388a5f`, `f498aa8`).
 - **Severity:** **P3**.
 - **Area:** `media_source.py` (resolve идущего события), `archive_hls.py` (фоновые задачи).
 - **Evidence:** `Unresolvable` для уходящей записи поднимался внутри `try`, чей собственный `except` его же перехватывал, и вызывающий получал другой исход вместо отказа уходящей записи; долгоживущие задачи архивной сессии (чтение upstream и worker ремукса) создавались как обычные задачи HA, а их HA дожидается при завершении старта.
@@ -1508,7 +1508,7 @@ Quality gates:
 
 ### A-139. Поздняя камера не получает сущность истории движения (продолжение A-125)
 
-- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — ветка `fix/pre-5.0-hardening` (`2646b39`), pending merge.
+- **Status:** ✅ **RESOLVED** — в `master` через [PR #115](https://github.com/gentslava/elektronny-gorod/pull/115) (merge `3b90d4f`; `2646b39`).
 - **Severity:** **P3** — у камеры, появившейся после setup, нет истории движения до reload.
 - **Area:** `event.py:async_setup_entry`.
 - **Evidence:** [A-125](#a-125-камера-появившаяся-после-setup-есть-в-архиве-но-не-получает-сущность) добавил обнаружение новых camera ID только в платформу `camera`; `event` по-прежнему создавала сущности истории движения один раз при setup.
@@ -1517,7 +1517,7 @@ Quality gates:
 
 ### A-140. Current-плечо CI ставило бету HA, тесты remux пропускались
 
-- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — ветка `fix/pre-5.0-hardening` (`6c063a3`, `4e5df4a`, `cf6d2da`, `5b69c04`), pending merge.
+- **Status:** ✅ **RESOLVED** — в `master` через [PR #115](https://github.com/gentslava/elektronny-gorod/pull/115) (merge `3b90d4f`; `6c063a3`, `4e5df4a`, `cf6d2da`, `5b69c04`).
 - **Severity:** **P2** — gate «current HA» проверял не выпущенное ядро, а часть архива не проверялась вовсе.
 - **Area:** `.github/workflows/python-tests.yaml`, `tests/test_device_hierarchy.py`, `tests/test_archive_hls.py`.
 - **Evidence:** пин PHC current-плеча фактически ставил HA 2026.9.0b6 (бету). PyAV в CI не ставилась, и remux-тесты `test_archive_hls.py` уходили в `importorskip`. На HA 2026.10 падали два теста: сверка владельца устройства через `primary_config_entry` и гонка в `test_async_ensure_archive_pyav_paths` (ожидание через `sleep(0)` вместо самой пробы PyAV). pyright-job на HA 2026.10 ломался: ядро подменяет `voluptuous` на `probatio`, а pyright подмены не видит.
@@ -1578,7 +1578,7 @@ Quality gates:
 
 ### A-147. `DeviceInfo` стал dataclass в HA 2026.11, доступ ключом устарел в 2026.12
 
-- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — ветка `fix/pre-5.0-hardening` (`9792a41`), pending merge.
+- **Status:** ✅ **RESOLVED** — в `master` через [PR #115](https://github.com/gentslava/elektronny-gorod/pull/115) (merge `3b90d4f`; `9792a41`).
 - **Severity:** **P2** — на 2026.12 строка `Detected that custom integration ... sets DeviceInfo['via_device_id']` на каждое устройство домофона (76 в suite); с 2027.12 запись ключом перестанет работать, и устройства потеряют привязку к адресу ([A-100](#a-100-камеры-и-замки-пропали-из-ha-после-обновления-ядра-до-20269)).
 - **Area:** `device.py` (`intercom_device_info`, бывший `linked_to_place`); тесты, читавшие `DeviceInfo` ключом.
 - **Evidence:** с 2026.11 `DeviceInfo` — dataclass с совместимым доступом как к словарю; 2026.12 помечает этот доступ устаревшим (`breaks_in_ha_version` 2027.12), а вне фрейма интеграции поднимает `RuntimeError`. `linked_to_place` дописывал `via_device_id` в собранный объект. Присвоить атрибут нельзя: на 2026.8–2026.10 `DeviceInfo` — `TypedDict`. Других чтений и записей `DeviceInfo` ключом в production нет. На 2026.12b2 падали `test_setup_does_not_use_deprecated_via_device`, `test_linked_to_place_omits_key_when_unknown`, `test_balance_sensor_device_name_matches_raw_place_id`, `test_indoor_camera_gets_its_own_model`.
@@ -1587,7 +1587,7 @@ Quality gates:
 
 ### A-148. Повторный вход перезагружал запись дважды и вызывал предупреждение ядра
 
-- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — ветка `fix/pre-5.0-hardening` (`b11da6a`, `e34ef65`, `37459b9`), pending merge.
+- **Status:** ✅ **RESOLVED** — в `master` через [PR #115](https://github.com/gentslava/elektronny-gorod/pull/115) (merge `3b90d4f`; `b11da6a`, `e34ef65`, `37459b9`).
 - **Severity:** **P2** — видимое пользователю: `WARNING` в журнале на каждом повторном входе (на 2026.8.1 с `breaks_in_ha_version` 2026.12, на 2026.12 — без срока) и лишний цикл выгрузки и загрузки записи.
 - **Area:** `config_flow.py` (`get_account`, `_async_update_and_reload`), `__init__.py:async_update_options`, `coordinator.py:operator_credentials` и `auth_failed`.
 - **Evidence:** reauth шёл через `async_update_reload_and_abort`, хотя у записи есть update listener. Ядро писало `has an update listener and should use it for scheduling a reload`; без go2rtc слушатель перезагружал запись из-за новых данных, а helper ставил вторую перезагрузку — две вместо одной. Устаревшая ветка «добавили тот же аккаунт ещё раз» делала `async_update_entry` и `async_reload` сама — тоже две, а заменяя данные целиком, теряла отметку миграции видимости и ключи FCM: миграция видимости шла заново, со сбросом отметок `disabled_by` и ещё двумя перезагрузками (всего три). Воспроизведено `tests/test_reauth_reload.py` на 2026.8.1 и 2026.12.0b2.
@@ -1599,7 +1599,7 @@ Quality gates:
 
 ### A-149. Имя оператора не строкой роняло сущности устройства
 
-- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — ветка `fix/pre-5.0-hardening` (`a8d80c1`), pending merge.
+- **Status:** ✅ **RESOLVED** — в `master` через [PR #115](https://github.com/gentslava/elektronny-gorod/pull/115) (merge `3b90d4f`; `a8d80c1`).
 - **Severity:** **P3** — дрейф схемы оператора, в HAR не наблюдался; последствие — пропажа замка, камеры, событий и сенсора вызова без понятной причины.
 - **Area:** `coordinator.py` (`_access_control_rows`, `_append_camera_entries`, `_row_name`); потребители имени — `device.py:intercom_device_info`, `camera.py`, `event.py`, `lock.py`, `sensor.py`.
 - **Evidence:** имена домофонов, подъездов и камер шли из ответа без проверки типа и становились именами устройств. Ядро собирает `entity_id` склейкой имени устройства и сущности, поэтому число или объект давали `TypeError` в `entity_registry._async_get_full_entity_name` на каждой сущности устройства, хотя само устройство создавалось. Воспроизведено на 2026.8.1, 2026.11.3 и 2026.12.0b2 — поведение не новое. Предположение исследования о `TypeError` реестра устройств на 2026.12 для имени не подтвердилось: строгая проверка типов 2026.12 (`_validate_str`) касается `manufacturer`, `model`, `model_id`, `serial_number`, `sw_version`, `hw_version` и `configuration_url`, а их интеграция задаёт константами.
