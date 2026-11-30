@@ -1180,10 +1180,10 @@ Response shape:
 ```json
 {
   "data": {
-    "balance":        738.8731,                       // 🎯 текущий баланс (rubles, float, до 4 знаков)
+    "balance":        1234.0001,                       // 🎯 текущий баланс (rubles, float, до 4 знаков)
     "blockType":      "NOT_BLOCKED",                  // строка enum (observed: "NOT_BLOCKED")
-    "amountSum":      907.0,                          // 🟡 сумма очередного платежа? («рекомендуемый платёж»)
-    "targetDate":     "2026-06-08T07:49:16.941400545Z",  // 🟡 дата следующего списания
+    "amountSum":      500.1,                          // 🟡 сумма очередного платежа? («рекомендуемый платёж»)
+    "targetDate":     "2026-01-31T00:00:00.000000000Z",  // 🟡 дата следующего списания
     "paymentLink":    "https://2090000.ru/oplata/",   // ссылка на оплату через биллинг
     "daysToBlock":    null,                           // дней до блокировки (null когда NOT_BLOCKED)
     "daysToWarning":  null,                           // дней до предупреждения
