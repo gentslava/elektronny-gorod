@@ -1102,7 +1102,10 @@ async def async_unload_entry(
     sip_controller = hass.data.get(_SIP_DATA, {}).pop(entry.entry_id, None)
     if sip_controller is not None:
         # Выгрузка — не решение пользователя: панель не трогаем, отпускаем молча.
-        await sip_controller.async_hangup(end_ringing=False)
+        try:
+            await sip_controller.async_hangup(end_ringing=False)
+        finally:
+            sip_controller.shutdown()
 
     if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         hass.data.get(_FCM_DATA, {}).pop(entry.entry_id, None)

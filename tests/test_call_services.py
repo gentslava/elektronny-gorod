@@ -7,21 +7,50 @@
 """
 from __future__ import annotations
 
+from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from pytest_homeassistant_custom_component.common import (
+    async_capture_events,
+    async_fire_time_changed,
+)
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.util import dt as dt_util
 
 from custom_components.elektronny_gorod import (
     SERVICE_ANSWER,
     SERVICE_HANGUP,
     _async_register_services,
 )
-from custom_components.elektronny_gorod.const import DOMAIN
+from custom_components.elektronny_gorod.const import DOMAIN, EVENT_CALL_STATE
+from custom_components.elektronny_gorod.sip.call_controller import (
+    DoorbellCallController,
+)
 
 _SIP_DATA = f"{DOMAIN}_sip"
+_MGR_PATH = "custom_components.elektronny_gorod.sip.call_controller.SipManager"
+
+
+def _ring() -> dict:
+    """FCM-звонок одной панели, как его рассылает `fcm.py`."""
+    return {
+        "event_type": "ring",
+        "place_id": "P",
+        "access_control_id": "A",
+        "attributes": {"call_id": "c1"},
+    }
+
+
+def _real_controller(hass: HomeAssistant, *, token: str | None) -> DoorbellCallController:
+    """Настоящий контроллер с дублёром API оператора; SIP подменяется в тесте."""
+    api = MagicMock()
+    api.mint_sip_device = AsyncMock(
+        return_value={"login": "l", "password": "p", "realm": "r"}
+    )
+    return DoorbellCallController(hass, api, lambda: token)
 
 
 def _controller(*, ringing: bool = False, live: bool | None = None) -> MagicMock:
@@ -212,3 +241,37 @@ async def test_yaml_configuration_is_rejected_rather_than_ignored(
         issue.issue_id.endswith(DOMAIN)
         for issue in ir.async_get(hass).issues.values()
     ), "проблема в «Ремонте» не заведена"
+
+
+async def test_unloaded_controller_publishes_nothing(hass: HomeAssistant) -> None:
+    """Выгруженная запись больше ничего не публикует.
+
+    Выгрузка тихо снимает вызов, и фаза уходит в `ended`. Возврат в `idle`
+    контроллер откладывает таймером, чтобы карточка успела показать
+    «Завершён». Таймер, переживший выгрузку, через несколько секунд
+    публиковал `idle` от мёртвого контроллера — уже после того, как записи
+    не стало. После перезагрузки записи такой поздний `idle` гасил бы
+    фазу звонка, который успел начаться у нового контроллера.
+    """
+    from custom_components.elektronny_gorod import async_setup, async_unload_entry
+
+    await async_setup(hass, {})
+    entry = MagicMock()
+    entry.entry_id = "entry-1"
+    controller = _real_controller(hass, token=None)
+    hass.data[_SIP_DATA] = {entry.entry_id: controller}
+    controller.handle_signal(_ring())
+    await hass.async_block_till_done()
+
+    with patch.object(
+        hass.config_entries,
+        "async_unload_platforms",
+        new=AsyncMock(return_value=True),
+    ):
+        assert await async_unload_entry(hass, entry) is True
+    after_unload = async_capture_events(hass, EVENT_CALL_STATE)
+
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=5))
+    await hass.async_block_till_done()
+
+    assert after_unload == []

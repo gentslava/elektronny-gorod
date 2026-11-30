@@ -524,6 +524,19 @@ class DoorbellCallController:
                 await self._teardown_audio_bridge(bridge)
             return had_call
 
+    @callback
+    def shutdown(self) -> None:
+        """Выгрузка записи: погасить все таймеры контроллера.
+
+        Зовётся после тихого `async_hangup`: тот публикует `ended` и взводит
+        возврат в `idle`. Без этого шага таймеры переживали запись, и мёртвый
+        контроллер публиковал фазы, когда записи уже не было. Новых звонков
+        после этого нет: FCM-listener к этому моменту остановлен."""
+        self._cancel_call_timeout()
+        self._cancel_hold_timeout()
+        self._cancel_ring_timeout()
+        self._cancel_idle_timeout()
+
     async def _async_release_held(self) -> None:
         """FCM `ended` при держимом (CANCEL не пришёл) — снять held + dismiss."""
         async with self._answer_lock:
