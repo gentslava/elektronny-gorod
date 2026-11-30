@@ -1,6 +1,7 @@
 """Common fixtures for the Elektronny Gorod tests."""
 import sys
-from collections.abc import Generator
+from collections.abc import Callable, Generator
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -93,3 +94,20 @@ def mock_setup_entry() -> Generator[AsyncMock, None, None]:
         "custom_components.elektronny_gorod.async_setup_entry", return_value=True
     ) as mock_setup_entry:
         yield mock_setup_entry
+
+
+@pytest.fixture
+def device_info_fields() -> Callable[[Any], dict[str, Any]]:
+    """Read the set fields of a `DeviceInfo` on every supported HA line.
+
+    До 2026.11 `DeviceInfo` — `TypedDict`, с 2026.11 — dataclass, а чтение
+    ключом вне фрейма интеграции на 2026.12 поднимает `RuntimeError`. Тест
+    вызывает ядро из своего фрейма, поэтому читает поля через `as_dict()`,
+    а на старой линии — как обычный словарь.
+    """
+
+    def _fields(info: Any) -> dict[str, Any]:
+        as_dict = getattr(info, "as_dict", None)
+        return as_dict() if as_dict is not None else dict(info)
+
+    return _fields

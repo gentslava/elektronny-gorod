@@ -28,12 +28,11 @@ import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.device_registry import DeviceInfo
 
 from custom_components.elektronny_gorod.const import DOMAIN
 from custom_components.elektronny_gorod.device import (
     dedupe_access_controls,
-    linked_to_place,
+    intercom_device_info,
     place_device_id,
     place_display_name,
 )
@@ -275,18 +274,18 @@ async def test_place_device_id_absent_place(hass, mock_api) -> None:
     assert place_device_id(hass, entry.entry_id, "") is None
 
 
-def test_linked_to_place_omits_key_when_unknown() -> None:
-    """Без известного адреса ключ отсутствует, а не равен None.
+def test_intercom_device_omits_via_device_id_when_unknown(device_info_fields) -> None:
+    """Без известного адреса поле не задано, а не равно None.
 
-    Явный `None` ядро понимает как «отвязать» и стёр бы существующую связь.
+    Явный `None` ядро понимает как «отвязать» и стёрло бы существующую связь.
     """
-    info = linked_to_place(DeviceInfo(identifiers={(DOMAIN, "x")}), None)
+    info = intercom_device_info(_PLACE_A, _AC_A, _ENTRANCE_A, "Домофон", None)
 
-    assert "via_device_id" not in info
+    assert "via_device_id" not in device_info_fields(info)
 
-    linked = linked_to_place(DeviceInfo(identifiers={(DOMAIN, "x")}), "abc")
+    linked = intercom_device_info(_PLACE_A, _AC_A, _ENTRANCE_A, "Домофон", "abc")
 
-    assert linked["via_device_id"] == "abc"
+    assert device_info_fields(linked)["via_device_id"] == "abc"
 
 
 async def test_malformed_place_does_not_create_device(hass, mock_api) -> None:
@@ -334,7 +333,33 @@ async def test_setup_does_not_use_deprecated_via_device(hass, mock_api, caplog) 
     assert not deprecated, deprecated
 
 
-def test_balance_sensor_device_name_matches_raw_place_id() -> None:
+async def test_setup_reports_no_core_usage_of_integration(
+    hass, mock_api, caplog
+) -> None:
+    """Setup не вызывает у ядра ни одного отчёта о нашем коде.
+
+    Ядро сообщает об устаревшем использовании API строкой `Detected that
+    custom integration ...` и через объявленное число релизов превращает её в
+    отказ. На 2026.12 так помечено чтение и запись `DeviceInfo` как словаря:
+    с 2026.11 это dataclass, а в 2027.12 доступ ключом перестанет работать.
+    Проверка не привязана к конкретному API: новое устаревание в ядре
+    покажется здесь на первом прогоне нового ядра.
+    """
+    caplog.set_level(logging.WARNING)
+
+    await _setup(hass)
+
+    reported = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "homeassistant.helpers.frame"
+        and f"custom integration '{DOMAIN}'" in record.getMessage()
+    ]
+
+    assert not reported, reported
+
+
+def test_balance_sensor_device_name_matches_raw_place_id(device_info_fields) -> None:
     """A numeric ID cannot provide the address for a distinct string ID."""
     from custom_components.elektronny_gorod.sensor import ElektronnyGorodBalanceSensor
 
@@ -349,7 +374,7 @@ def test_balance_sensor_device_name_matches_raw_place_id() -> None:
     sensor = ElektronnyGorodBalanceSensor(coordinator, "1001")
 
     assert sensor.device_info is not None
-    assert sensor.device_info["name"] == "String place"
+    assert device_info_fields(sensor.device_info)["name"] == "String place"
     assert place_display_name(coordinator.data, "1001") == "Numeric place"
 
 
