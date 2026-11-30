@@ -581,6 +581,104 @@ async def test_malformed_intercom_rows_keep_other_cameras_and_locks(
     ] == expected_locks
 
 
+@pytest.mark.parametrize("not_a_list", [None, {"rows": []}], ids=["null", "object"])
+@pytest.mark.parametrize(
+    ("kind", "what", "expected_cameras", "expected_locks"),
+    [
+        ("access_controls", "Домофоны", ["place-camera", "public-camera"], []),
+        (
+            "place_cameras",
+            "Камеры места",
+            ["intercom-camera", "public-camera"],
+            [("AC1", "E1")],
+        ),
+        (
+            "public_cameras",
+            "Общедомовые камеры",
+            ["intercom-camera", "place-camera"],
+            [("AC1", "E1")],
+        ),
+    ],
+    ids=["access-controls", "place-cameras", "public-cameras"],
+)
+async def test_list_answer_that_is_not_a_list_complains_once(
+    hass: HomeAssistant,
+    caplog,
+    kind: str,
+    what: str,
+    expected_cameras: list[str],
+    expected_locks: list[tuple[str, str]],
+    not_a_list: object,
+) -> None:
+    """Не-список вместо списка — отказ вида данных, а не «у адреса ничего нет».
+
+    Пустой разбор такого ответа молча убирал камеры и замки адреса: шаг
+    считался успешным, и в журнале не оставалось ни строки. Правило Silver
+    `log-when-unavailable` требует одной жалобы на пропажу и одной строки о
+    возвращении. Остальные данные адреса при этом остаются.
+    """
+    import logging
+
+    from custom_components.elektronny_gorod.coordinator import (
+        ElektronnyGorodUpdateCoordinator,
+    )
+
+    entry = _make_config_entry()
+    entry.add_to_hass(hass)
+    healthy: dict[str, object] = {
+        "access_controls": [_intercom_access_control()],
+        "place_cameras": [{"id": "place-camera", "name": "Place camera"}],
+        "public_cameras": [{"id": "public-camera", "name": "Public camera"}],
+    }
+    queries = {
+        "access_controls": "query_access_controls",
+        "place_cameras": "query_cameras",
+        "public_cameras": "query_public_cameras",
+    }
+
+    with patch(
+        "custom_components.elektronny_gorod.coordinator.ElektronnyGorodAPI"
+    ) as cls:
+        api = cls.return_value
+        api.query_places = AsyncMock(return_value=[{"place": {"id": "1000000"}}])
+        api.query_screens_settings = AsyncMock(return_value={})
+        for key, query in queries.items():
+            setattr(api, query, AsyncMock(return_value=healthy[key]))
+        setattr(api, queries[kind], AsyncMock(return_value=not_a_list))
+        api.query_dnd_settings = AsyncMock(return_value=[])
+        api.query_balance = AsyncMock(return_value=None)
+
+        coordinator = ElektronnyGorodUpdateCoordinator(hass, entry=entry)
+
+        with caplog.at_level(logging.INFO):
+            for _ in range(3):
+                data = await coordinator._async_update_data()
+
+            assert [camera["id"] for camera in data["cameras"]] == expected_cameras
+            assert [
+                (lock["access_control_id"], lock["entrance_id"])
+                for lock in data["locks"]
+            ] == expected_locks
+            complaints = [r.getMessage() for r in caplog.records if "нет данных" in r.getMessage()]
+            assert len(complaints) == 1, complaints
+            assert complaints[0].startswith(f"{what}: "), complaints
+
+            setattr(api, queries[kind], AsyncMock(return_value=healthy[kind]))
+            for _ in range(2):
+                data = await coordinator._async_update_data()
+
+        assert [camera["id"] for camera in data["cameras"]] == [
+            "intercom-camera", "place-camera", "public-camera",
+        ]
+        recovered = [
+            r.getMessage() for r in caplog.records
+            if "данные снова приходят" in r.getMessage()
+        ]
+        assert len(recovered) == 1, recovered
+        assert recovered[0].startswith(f"{what}: "), recovered
+        assert len([r for r in caplog.records if "нет данных" in r.getMessage()]) == 1
+
+
 async def test_total_outage_is_not_logged_by_us_at_all(
     hass: HomeAssistant, caplog
 ) -> None:

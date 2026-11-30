@@ -405,7 +405,10 @@ class ElektronnyGorodUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         access_controls = _access_control_rows(
             await self._run_place_step(
-                "Домофоны", place_id, self._api.query_access_controls(place_id), []
+                "Домофоны",
+                place_id,
+                _operator_list(self._api.query_access_controls(place_id)),
+                [],
             )
         )
         cameras.extend(
@@ -577,7 +580,10 @@ class ElektronnyGorodUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # камеры остальных. Домофонные уже собраны выше и от этого запроса не
         # зависят.
         place_cameras = await self._run_place_step(
-            "Камеры места", place_id, self._api.query_cameras(place_id), []
+            "Камеры места",
+            place_id,
+            _operator_list(self._api.query_cameras(place_id)),
+            [],
         )
         _append_camera_entries(cameras, place_id, place_cameras, source="place")
 
@@ -587,7 +593,7 @@ class ElektronnyGorodUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         public_cameras = await self._run_place_step(
             "Общедомовые камеры",
             place_id,
-            self._api.query_public_cameras(place_id),
+            _operator_list(self._api.query_public_cameras(place_id)),
             [],
         )
         _append_camera_entries(
@@ -786,13 +792,30 @@ def _append_camera_entries(
         })
 
 
+async def _operator_list(coro: Awaitable[object]) -> list[Any]:
+    """Await an operator list answer; anything but a list fails the step.
+
+    `api.py` отдаёт поле `data` ответа как есть, и оператор может прислать
+    `{"data": null}` или объект. Разобранный как пустой, такой ответ убирал
+    камеры и замки адреса, а шаг считался успешным — без строки в журнале.
+    `TypeError` сажает его на фронт вида данных: одна жалоба на пропажу и
+    одна строка о возвращении (правило Silver `log-when-unavailable`).
+    Законный пустой список — успех.
+    """
+    rows = await coro
+    if not isinstance(rows, list):
+        raise TypeError(f"operator list answer is {type(rows).__name__}")
+    return rows
+
+
 def _dict_rows(raw: object) -> list[dict[str, Any]]:
     """Return the object rows of an operator list; anything else counts as empty.
 
-    `api.py` отдаёт поле `data` ответа как есть, а оператор может прислать и
-    `{"data": null}`, и `null` среди строк. Обходить такое значение без
-    проверки нельзя: исключение на одной строке уносит под фронтом сборки
-    все камеры и замки адреса, хотя остальные строки исправны.
+    Оператор может прислать `null` среди строк, а вложенный список вроде
+    `entrances` — не списком. Обходить такое значение без проверки нельзя:
+    исключение на одной строке уносит под фронтом сборки все камеры и замки
+    адреса, хотя остальные строки исправны. Отбрасывание строк — не отказ
+    шага; не-список вместо всего ответа отсекает `_operator_list`.
     """
     if not isinstance(raw, list):
         return []
