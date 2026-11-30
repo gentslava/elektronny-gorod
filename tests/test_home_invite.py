@@ -348,7 +348,7 @@ async def test_device_is_required(hass) -> None:
     Без схемы обращение к отсутствующему полю дало бы `KeyError` и
     «неизвестную ошибку» вместо внятного сообщения о незаполненном поле.
     """
-    import voluptuous as vol
+    import probatio as vol
 
     api, _ = await _setup(hass)
     user = await _as_user(hass)

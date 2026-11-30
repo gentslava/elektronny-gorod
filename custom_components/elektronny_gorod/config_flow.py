@@ -1,5 +1,5 @@
 import json
-import voluptuous as vol
+import probatio as vol
 
 from collections.abc import Mapping
 
@@ -587,7 +587,7 @@ class ElektronnyGorodOptionsFlowHandler(OptionsFlow):
             self.entry, CONF_GO2RTC_KEEP_WARM_HIDDEN, DEFAULT_GO2RTC_KEEP_WARM_HIDDEN
         )
 
-        # NB: username/password — vol.Optional WITHOUT default. voluptuous
+        # NB: username/password — vol.Optional WITHOUT default. Schema
         # default would be back-filled into empty submit (HA frontend омит
         # пустые Optional поля) → юзер не мог бы очистить creds. Текущие
         # значения подаются через add_suggested_values_to_schema — это

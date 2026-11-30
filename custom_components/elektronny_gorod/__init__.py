@@ -5,7 +5,7 @@ from collections.abc import Awaitable
 import json
 from typing import Any, Final, TypeVar, cast
 
-import voluptuous as vol
+import probatio as vol
 from aiohttp import ClientError
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
