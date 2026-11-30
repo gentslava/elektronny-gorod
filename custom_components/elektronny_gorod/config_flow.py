@@ -364,9 +364,7 @@ class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
                     reason="wrong_account",
                     description_placeholders={"account": reauth_entry.title},
                 )
-            return self.async_update_reload_and_abort(
-                reauth_entry, data_updates=data
-            )
+            return self._async_update_and_reload(reauth_entry, data)
 
         # Повторная настройка руками: ту же учётную запись добавляют ещё раз.
         for entry in self._async_current_entries():
@@ -385,23 +383,45 @@ class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
                 prev_base_url = entry_option_or_data(entry, CONF_GO2RTC_BASE_URL)
                 prev_rtsp_host = entry_option_or_data(entry, CONF_GO2RTC_RTSP_HOST)
 
-                merged_data: dict[str, Any] = {
-                    **data,
-                    CONF_USE_GO2RTC: bool(prev_use_go2rtc) if prev_use_go2rtc is not None else False,
-                    CONF_GO2RTC_BASE_URL: prev_base_url if prev_base_url else DEFAULT_GO2RTC_BASE_URL,
-                    CONF_GO2RTC_RTSP_HOST: prev_rtsp_host if prev_rtsp_host else DEFAULT_GO2RTC_RTSP_HOST,
-                }
-
-                self.hass.config_entries.async_update_entry(
+                return self._async_update_and_reload(
                     entry,
-                    data=merged_data,
-                    options=entry.options,
+                    {
+                        **data,
+                        CONF_USE_GO2RTC: bool(prev_use_go2rtc) if prev_use_go2rtc is not None else False,
+                        CONF_GO2RTC_BASE_URL: prev_base_url if prev_base_url else DEFAULT_GO2RTC_BASE_URL,
+                        CONF_GO2RTC_RTSP_HOST: prev_rtsp_host if prev_rtsp_host else DEFAULT_GO2RTC_RTSP_HOST,
+                    },
                 )
-                await self.hass.config_entries.async_reload(entry.entry_id)
-                return self.async_abort(reason="reauth_successful")
 
         self._entry_data = data
         return await self.async_step_go2rtc_menu()
+
+    @callback
+    def _async_update_and_reload(
+        self, entry: ConfigEntry, data_updates: Mapping[str, Any]
+    ) -> ConfigFlowResult:
+        """Дописать данные записи, перезагрузить её ровно один раз и завершить flow.
+
+        Загруженную запись с изменившимися данными перезагружает её update
+        listener (`async_update_options`) — так требует ядро:
+        `async_update_reload_and_abort` поверх слушателя ставил вторую
+        перезагрузку и писал в журнал `has an update listener and should use it
+        for scheduling a reload`. Сам flow перезагружает запись, только когда
+        слушатель не сработает: запись не загружена (setup упал до его
+        регистрации) или данные не изменились (ядро его не зовёт), а
+        координатор после отказа в токене уже не опрашивает оператора.
+
+        Данные дописываются поверх прежних, поэтому настройки go2rtc, ключи
+        FCM и отметка миграции видимости переживают повторный вход.
+        """
+        reload_here = (
+            not entry.update_listeners
+            or {**entry.data, **data_updates} == entry.data
+        )
+        result = self.async_update_and_abort(entry, data_updates=data_updates)
+        if reload_here:
+            self.hass.config_entries.async_schedule_reload(entry.entry_id)
+        return result
 
     async def async_step_go2rtc_menu(self, user_input=None) -> ConfigFlowResult:
         """Small decision step: configure go2rtc or skip it."""

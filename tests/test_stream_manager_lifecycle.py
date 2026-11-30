@@ -24,6 +24,7 @@ from custom_components.elektronny_gorod.const import (
     DOMAIN,
     STREAM_MANAGER_DATA,
 )
+from custom_components.elektronny_gorod.coordinator import operator_credentials
 from custom_components.elektronny_gorod.go2rtc import Go2RtcStreamInfo
 from custom_components.elektronny_gorod.stream_manager import (
     CameraStreamManager,
@@ -223,6 +224,7 @@ async def test_policy_only_options_update_skips_config_entry_reload(
     hass: HomeAssistant,
 ) -> None:
     entry = _entry(keep_warm=True)
+    entry.runtime_data = MagicMock(credentials=operator_credentials(entry.data))
     manager = MagicMock()
     manager.async_apply_entry_options = AsyncMock(return_value=True)
     hass.data.setdefault(STREAM_MANAGER_DATA, {})[entry.entry_id] = manager
@@ -242,6 +244,7 @@ async def test_transport_options_update_keeps_config_entry_reload(
     hass: HomeAssistant,
 ) -> None:
     entry = _entry(keep_warm=True)
+    entry.runtime_data = MagicMock(credentials=operator_credentials(entry.data))
     manager = MagicMock()
     manager.async_apply_entry_options = AsyncMock(return_value=False)
     hass.data.setdefault(STREAM_MANAGER_DATA, {})[entry.entry_id] = manager
@@ -254,6 +257,32 @@ async def test_transport_options_update_keeps_config_entry_reload(
         await async_update_options(hass, entry)
 
     manager.async_apply_entry_options.assert_awaited_once_with()
+    reload_entry.assert_awaited_once_with(entry.entry_id)
+
+
+async def test_new_operator_credentials_reload_even_with_live_policy(
+    hass: HomeAssistant,
+) -> None:
+    """Новые учётные данные применяются перезагрузкой, а не на лету.
+
+    Клиент координатора читает токен при создании: применив одну политику
+    go2rtc, запись осталась бы ходить к оператору с прежним токеном.
+    """
+    entry = _entry(keep_warm=True)
+    entry.runtime_data = MagicMock(
+        credentials=operator_credentials({**entry.data, CONF_ACCESS_TOKEN: "OLD"})
+    )
+    manager = MagicMock()
+    manager.async_apply_entry_options = AsyncMock(return_value=True)
+    hass.data.setdefault(STREAM_MANAGER_DATA, {})[entry.entry_id] = manager
+
+    with patch.object(
+        hass.config_entries,
+        "async_reload",
+        new=AsyncMock(),
+    ) as reload_entry:
+        await async_update_options(hass, entry)
+
     reload_entry.assert_awaited_once_with(entry.entry_id)
 
 

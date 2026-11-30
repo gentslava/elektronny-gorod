@@ -62,6 +62,23 @@ UPDATE_INTERVAL = timedelta(minutes=5)
 # который снимался вручную.
 type ElektronnyGorodConfigEntry = ConfigEntry[ElektronnyGorodUpdateCoordinator]
 
+_CREDENTIAL_KEYS = (
+    CONF_ACCESS_TOKEN,
+    CONF_REFRESH_TOKEN,
+    CONF_OPERATOR_ID,
+    CONF_USER_AGENT,
+)
+
+
+def operator_credentials(data: Mapping[str, Any]) -> tuple[Any, ...]:
+    """Поля записи, из которых координатор собирает клиент оператора.
+
+    Клиент читает их один раз, при создании, поэтому новые учётные данные
+    после повторного входа начинают действовать только с перезагрузкой
+    записи.
+    """
+    return tuple(data.get(key) for key in _CREDENTIAL_KEYS)
+
 
 def snapshot_dimensions(
     width: int | None, height: int | None
@@ -157,6 +174,7 @@ class ElektronnyGorodUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             refresh_token=entry.data[CONF_REFRESH_TOKEN],
             operator=str(entry.data[CONF_OPERATOR_ID]),
         )
+        self.credentials = operator_credentials(entry.data)
 
         LOGGER.info("Integration loading entry %s", entry.entry_id)
 

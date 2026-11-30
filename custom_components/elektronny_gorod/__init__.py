@@ -43,7 +43,11 @@ from .const import (
     SIGNAL_DOORBELL,
     SIP_DATA as _SIP_DATA,
 )
-from .coordinator import ElektronnyGorodConfigEntry, ElektronnyGorodUpdateCoordinator
+from .coordinator import (
+    ElektronnyGorodConfigEntry,
+    ElektronnyGorodUpdateCoordinator,
+    operator_credentials,
+)
 from .entity_migration import async_migrate_entity_unique_ids, lock_unique_id
 from .fcm import (
     DoorbellFcmListener,
@@ -1056,11 +1060,21 @@ async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) ->
     return True
 
 
-async def async_update_options(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Update options for entry that was configured via user interface."""
+async def async_update_options(
+    hass: HomeAssistant, entry: ElektronnyGorodConfigEntry
+) -> None:
+    """Применить изменение загруженной записи; перезагрузить, если иначе нельзя.
+
+    Единственный владелец перезагрузки загруженной записи: config flow после
+    повторного входа только обновляет данные (ядро жалуется на интеграцию,
+    которая при слушателе перезагружает запись сама). Политику публикации
+    go2rtc менеджер применяет на лету, но новые учётные данные оператора —
+    только перезагрузкой: клиент координатора читает их при создании.
+    """
     stream_manager = hass.data.get(STREAM_MANAGER_DATA, {}).get(entry.entry_id)
     if (
         stream_manager is not None
+        and entry.runtime_data.credentials == operator_credentials(entry.data)
         and await stream_manager.async_apply_entry_options()
     ):
         return
