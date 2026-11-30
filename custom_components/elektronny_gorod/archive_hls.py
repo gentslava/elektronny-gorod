@@ -953,7 +953,11 @@ def stop_archive_session_in_background(
 def enforce_active_session_limit(hass: HomeAssistant) -> None:
     """Evict least-recently-used sessions if active count hits `_MAX_ACTIVE_SESSIONS`."""
     by_id = archive_sessions_by_id(hass)
-    for sid in [sid for sid, sess in by_id.items() if not sess.alive]:
+    # Истёкшая по абсолютному пределу сессия ещё `alive`, пока её не спросили:
+    # оставленная в LRU, она могла пережить годную с более ранним доступом.
+    for sid in [
+        sid for sid, sess in by_id.items() if not sess.alive or sess.expired
+    ]:
         stop_archive_session_in_background(hass, by_id[sid])
     while len(by_id) >= _MAX_ACTIVE_SESSIONS:
         oldest = min(by_id.values(), key=lambda sess: sess.last_access)

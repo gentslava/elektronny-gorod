@@ -787,6 +787,65 @@ async def test_archive_session_stops_at_absolute_lifetime(
         assert (await archive_client.get(segment_url)).status == 404
 
 
+async def test_session_limit_evicts_expired_session_before_valid_one(
+    hass, archive_client
+) -> None:
+    """При полном лимите новая сессия вытесняет истёкшую, а не живую.
+
+    Истёкшая по абсолютному пределу сессия ещё `alive`, пока её не спросили,
+    и раньше участвовала в LRU наравне с годными. Если её последний доступ
+    был позже, вытеснялась годная сессия — и её плеер получал 404.
+    """
+    from custom_components.elektronny_gorod import archive_hls
+
+    entry = _loaded_entry(hass)
+    born_long_ago = archive_hls.time.monotonic() - (
+        archive_hls._SESSION_MAX_LIFETIME_SEC + 60
+    )
+    with patch.object(
+        archive_hls, "time", SimpleNamespace(monotonic=lambda: born_long_ago)
+    ):
+        expired = ArchiveHlsSession(
+            hass,
+            entry_id=entry.entry_id,
+            camera_id=_CAMERA_ID,
+            event_id="expired",
+            coordinator=entry.runtime_data,
+        )
+    sessions = [expired]
+    for idx in range(archive_hls._MAX_ACTIVE_SESSIONS - 1):
+        sessions.append(
+            ArchiveHlsSession(
+                hass,
+                entry_id=entry.entry_id,
+                camera_id=_CAMERA_ID,
+                event_id=f"valid-{idx}",
+                coordinator=entry.runtime_data,
+            )
+        )
+    for idx, sess in enumerate(sessions):
+        sess.add_segment(2.0, b"SEG0DATA")
+        archive_sessions_by_id(hass)[sess.session_id] = sess
+        archive_streams(hass)[sess.key] = sess
+        sess.last_access = 100.0 + idx
+    oldest_valid = sessions[1]
+    expired.last_access = 500.0  # истёкшая открыта позже всех годных
+    assert expired.expired and expired.alive
+    url = oldest_valid.playlist_url(hass)
+
+    enforce_active_session_limit(hass)
+    await hass.async_block_till_done()
+
+    assert expired.session_id not in archive_sessions_by_id(hass)
+    assert expired.alive is False
+    assert oldest_valid.session_id in archive_sessions_by_id(hass)
+    assert oldest_valid.alive is True
+    assert (await archive_client.get(url)).status == 200
+
+    for sess in sessions:
+        await stop_archive_session_in_background(hass, sess)
+
+
 async def test_session_caps_eviction_idle_and_upstream_errors(
     hass, caplog
 ) -> None:
