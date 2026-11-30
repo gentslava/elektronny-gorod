@@ -61,6 +61,20 @@ def _loaded_entry(hass, entry_id: str | None = None) -> MockConfigEntry:
     return entry
 
 
+async def _until_stream_tasks_done(sess: ArchiveHlsSession) -> None:
+    """Дождаться чтения upstream и remux-воркера запущенной сессии.
+
+    Задачи потока фоновые (`async_create_background_task`), поэтому
+    `hass.async_block_till_done()` их не ждёт: итог `ended`/`failed` надо
+    проверять после завершения именно этих задач.
+    """
+    tasks = {t for t in (sess._upstream_task, sess._worker_task) if t is not None}
+    assert tasks, "session was not started"
+    done, pending = await asyncio.wait(tasks, timeout=2.0)
+    assert not pending, "archive stream tasks did not finish"
+    assert all(not t.cancelled() and t.exception() is None for t in done)
+
+
 @pytest.fixture
 async def archive_client(hass, hass_client):
     """HTTP test client with both archive and clip views registered."""
@@ -858,7 +872,7 @@ async def test_session_caps_eviction_idle_and_upstream_errors(
         ),
     ):
         sess_partial.start(_OPERATOR_URL)
-        await hass.async_block_till_done()
+        await _until_stream_tasks_done(sess_partial)
     assert sess_partial.ended is True
     assert sess_partial.alive is True
     assert sess_partial.ready is True
@@ -1873,11 +1887,7 @@ async def test_session_worker_with_fake_av_runs_upstream_and_remux(hass) -> None
         ),
     ):
         sess.start(_OPERATOR_URL)
-        await asyncio.wait_for(sess.ready_event.wait(), timeout=2.0)
-        for _ in range(50):
-            if sess.ended:
-                break
-            await asyncio.sleep(0.01)
+        await _until_stream_tasks_done(sess)
     assert sess.ended is True
     assert sess.segment_count == 2
     await sess.stop()
@@ -1906,11 +1916,7 @@ async def test_session_worker_with_fake_av_runs_upstream_and_remux(hass) -> None
         ),
     ):
         sess_partial.start(_OPERATOR_URL)
-        await asyncio.wait_for(sess_partial.ready_event.wait(), timeout=2.0)
-        for _ in range(50):
-            if sess_partial.ended:
-                break
-            await asyncio.sleep(0.01)
+        await _until_stream_tasks_done(sess_partial)
     assert sess_partial.ended is True
     assert sess_partial.get_segment(0) == b"SEG0"
     await sess_partial.stop()
