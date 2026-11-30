@@ -396,6 +396,9 @@
     },
     "temp_access_unknown_pass": {
       "message": "There is no issued link with this id for the address. Get the id from List temporary access."
+    },
+    "fcm_listener_not_stopped": {
+      "message": "The doorbell push receiver did not stop, so the entry was not unloaded. Restart Home Assistant."
     }
   }
 }

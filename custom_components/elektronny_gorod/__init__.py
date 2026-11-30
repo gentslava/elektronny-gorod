@@ -19,7 +19,11 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.const import ATTR_DEVICE_ID, Platform
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import (
+    ConfigEntryError,
+    HomeAssistantError,
+    ServiceValidationError,
+)
 from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
 
 from .api import ElektronnyGorodAPI
@@ -1114,13 +1118,18 @@ async def async_remove_config_entry_device(
 
 async def async_unload_entry(
     hass: HomeAssistant, entry: ElektronnyGorodConfigEntry
-) -> bool:
-    """Unload a config entry.
+) -> None:
+    """Unload a config entry; отказ — исключение с переведённой причиной.
 
     Cleanup-функции coordinator-а (dispatcher listener, options listener)
     зарегистрированы через `entry.async_on_unload` в `async_setup_entry` —
     HA-core вызовет их автоматически независимо от исхода platform unload
     (см. audit A-16).
+
+    Неподтверждённая остановка FCM-приёмника блокирует выгрузку: второй
+    приёмник наложился бы на первый. Ядро показывает причину отказа в
+    карточке записи, поэтому она своя (`fcm_listener_not_stopped`), а не
+    общее «не удалось выгрузить», в которое ядро превращает `False`.
     """
     # Клипы этого entry больше не нужны — не ждём истечения TTL.
     async_release_clip_cache(hass, entry.entry_id)
@@ -1134,7 +1143,9 @@ async def async_unload_entry(
     if fcm_listener is not None and not await _async_stop_fcm_listener(
         fcm_listener, "listener не завершён при выгрузке"
     ):
-        return False
+        raise ConfigEntryError(
+            translation_domain=DOMAIN, translation_key="fcm_listener_not_stopped"
+        )
 
     stream_manager = hass.data.get(STREAM_MANAGER_DATA, {}).get(entry.entry_id)
     if stream_manager is not None:
@@ -1154,11 +1165,9 @@ async def async_unload_entry(
         finally:
             sip_controller.shutdown()
 
-    if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
-        hass.data.get(_FCM_DATA, {}).pop(entry.entry_id, None)
-        hass.data.get(STREAM_MANAGER_DATA, {}).pop(entry.entry_id, None)
-
-    return unload_ok
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+    hass.data.get(_FCM_DATA, {}).pop(entry.entry_id, None)
+    hass.data.get(STREAM_MANAGER_DATA, {}).pop(entry.entry_id, None)
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:

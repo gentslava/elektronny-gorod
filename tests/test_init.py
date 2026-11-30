@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import issue_registry as ir
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -31,6 +32,7 @@ from custom_components.elektronny_gorod.const import (
     CONF_GO2RTC_RTSP_HOST,
     DEFAULT_GO2RTC_BASE_URL,
     DEFAULT_GO2RTC_RTSP_HOST,
+    STREAM_MANAGER_DATA,
 )
 from custom_components.elektronny_gorod.fcm import (
     async_create_fcm_repair_issue,
@@ -220,16 +222,52 @@ async def test_unload_stops_when_fcm_client_cannot_stop(
     listener.async_stop = AsyncMock(return_value=False)
     hass.data[f"{DOMAIN}_fcm_listeners"] = {entry.entry_id: listener}
 
-    with patch.object(
-        hass.config_entries,
-        "async_unload_platforms",
-        new=AsyncMock(return_value=True),
-    ) as unload_platforms:
-        assert await async_unload_entry(hass, entry) is False
+    with (
+        patch.object(
+            hass.config_entries,
+            "async_unload_platforms",
+            new=AsyncMock(return_value=True),
+        ) as unload_platforms,
+        pytest.raises(ConfigEntryError) as err,
+    ):
+        await async_unload_entry(hass, entry)
 
+    assert err.value.translation_domain == DOMAIN
+    assert err.value.translation_key == "fcm_listener_not_stopped"
     listener.async_stop.assert_awaited_once()
     unload_platforms.assert_not_awaited()
     assert hass.data[f"{DOMAIN}_fcm_listeners"][entry.entry_id] is listener
+
+
+async def test_failed_platform_unload_keeps_entry_state(
+    hass: HomeAssistant,
+) -> None:
+    """Невыгруженные платформы — отказ, и владение FCM и стримами остаётся.
+
+    Запись не выгружена, поэтому её приёмник и менеджер стримов отпускать
+    нельзя: следующая попытка выгрузки должна найти их на месте.
+    """
+    entry = MagicMock()
+    entry.entry_id = "entry-1"
+    listener = MagicMock()
+    listener.async_stop = AsyncMock(return_value=True)
+    stream_manager = MagicMock()
+    stream_manager.async_stop = AsyncMock()
+    hass.data[f"{DOMAIN}_fcm_listeners"] = {entry.entry_id: listener}
+    hass.data[STREAM_MANAGER_DATA] = {entry.entry_id: stream_manager}
+
+    with (
+        patch.object(
+            hass.config_entries,
+            "async_unload_platforms",
+            new=AsyncMock(return_value=False),
+        ),
+        pytest.raises(ConfigEntryError),
+    ):
+        await async_unload_entry(hass, entry)
+
+    assert hass.data[f"{DOMAIN}_fcm_listeners"][entry.entry_id] is listener
+    assert hass.data[STREAM_MANAGER_DATA][entry.entry_id] is stream_manager
 
 
 async def test_migrate_v1_to_v3(hass: HomeAssistant) -> None:
@@ -382,25 +420,35 @@ async def test_unload_blocked_when_fcm_stop_raises(
     приходить дважды или не приходить вовсе. Текст исключения наружу не
     выпускаем — HA положил бы его в причину записи и показал пользователю.
     """
-    entry = MagicMock()
-    entry.entry_id = "entry-1"
+    entry = _entry_for_removal(hass)
     listener = MagicMock()
     listener.async_stop = AsyncMock(side_effect=RuntimeError("СЕКРЕТНЫЙ_ТОКЕН"))
-    hass.data[f"{DOMAIN}_fcm_listeners"] = {entry.entry_id: listener}
 
     import logging
 
     with (
         caplog.at_level(logging.WARNING),
+        patch(
+            "custom_components.elektronny_gorod.async_setup_entry",
+            new=AsyncMock(return_value=True),
+        ),
         patch.object(
             hass.config_entries,
             "async_unload_platforms",
             new=AsyncMock(return_value=True),
         ) as unload_platforms,
     ):
-        assert await async_unload_entry(hass, entry) is False
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        hass.data[f"{DOMAIN}_fcm_listeners"] = {entry.entry_id: listener}
+
+        assert await hass.config_entries.async_unload(entry.entry_id) is False
 
     unload_platforms.assert_not_awaited()
+    # Причина в карточке записи — своя и переведённая, а не общее «Failed to
+    # unload the config entry», в которое ядро превращает `return False`.
+    assert entry.state is ConfigEntryState.FAILED_UNLOAD
+    assert entry.error_reason_translation_domain == DOMAIN
+    assert entry.error_reason_translation_key == "fcm_listener_not_stopped"
     assert hass.data[f"{DOMAIN}_fcm_listeners"][entry.entry_id] is listener
     logged = " ".join(str(r.msg) % (r.args or ()) for r in caplog.records)
     assert "СЕКРЕТНЫЙ_ТОКЕН" not in logged, "текст исключения ушёл в журнал"
