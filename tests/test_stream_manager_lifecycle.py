@@ -224,7 +224,9 @@ async def test_policy_only_options_update_skips_config_entry_reload(
     hass: HomeAssistant,
 ) -> None:
     entry = _entry(keep_warm=True)
-    entry.runtime_data = MagicMock(credentials=operator_credentials(entry.data))
+    entry.runtime_data = MagicMock(
+        credentials=operator_credentials(entry.data), auth_failed=False
+    )
     manager = MagicMock()
     manager.async_apply_entry_options = AsyncMock(return_value=True)
     hass.data.setdefault(STREAM_MANAGER_DATA, {})[entry.entry_id] = manager
@@ -244,7 +246,9 @@ async def test_transport_options_update_keeps_config_entry_reload(
     hass: HomeAssistant,
 ) -> None:
     entry = _entry(keep_warm=True)
-    entry.runtime_data = MagicMock(credentials=operator_credentials(entry.data))
+    entry.runtime_data = MagicMock(
+        credentials=operator_credentials(entry.data), auth_failed=False
+    )
     manager = MagicMock()
     manager.async_apply_entry_options = AsyncMock(return_value=False)
     hass.data.setdefault(STREAM_MANAGER_DATA, {})[entry.entry_id] = manager
@@ -270,7 +274,8 @@ async def test_new_operator_credentials_reload_even_with_live_policy(
     """
     entry = _entry(keep_warm=True)
     entry.runtime_data = MagicMock(
-        credentials=operator_credentials({**entry.data, CONF_ACCESS_TOKEN: "OLD"})
+        credentials=operator_credentials({**entry.data, CONF_ACCESS_TOKEN: "OLD"}),
+        auth_failed=False,
     )
     manager = MagicMock()
     manager.async_apply_entry_options = AsyncMock(return_value=True)

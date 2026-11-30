@@ -32,6 +32,7 @@ from custom_components.elektronny_gorod.const import (
     CONF_ACCESS_TOKEN,
     CONF_ACCOUNT_ID,
     CONF_ADVANCED,
+    CONF_GO2RTC_KEEP_WARM,
     CONF_OPERATOR_ID,
     CONF_REFRESH_TOKEN,
     CONF_SUBSCRIBER_ID,
@@ -89,7 +90,9 @@ def login() -> Generator[MagicMock, None, None]:
         yield api_cls
 
 
-def _entry(*, use_go2rtc: bool) -> MockConfigEntry:
+def _entry(
+    *, use_go2rtc: bool, access_token: str = "STALE", refresh_token: str | None = "R1"
+) -> MockConfigEntry:
     user_agent = UserAgent()
     user_agent.operator_id = "1"
     user_agent.account_id = "A1"
@@ -101,8 +104,8 @@ def _entry(*, use_go2rtc: bool) -> MockConfigEntry:
             CONF_NAME: "Test (A1)",
             CONF_ACCOUNT_ID: "A1",
             CONF_SUBSCRIBER_ID: "S1",
-            CONF_ACCESS_TOKEN: "STALE",
-            CONF_REFRESH_TOKEN: "R1",
+            CONF_ACCESS_TOKEN: access_token,
+            CONF_REFRESH_TOKEN: refresh_token,
             CONF_OPERATOR_ID: "1",
             CONF_USER_AGENT: json.dumps(user_agent.json()),
             "visibility_migration_v2": True,
@@ -113,8 +116,10 @@ def _entry(*, use_go2rtc: bool) -> MockConfigEntry:
     )
 
 
-async def _loaded_entry(hass: HomeAssistant, *, use_go2rtc: bool) -> MockConfigEntry:
-    entry = _entry(use_go2rtc=use_go2rtc)
+async def _loaded_entry(
+    hass: HomeAssistant, *, use_go2rtc: bool, **data: str | None
+) -> MockConfigEntry:
+    entry = _entry(use_go2rtc=use_go2rtc, **data)
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
@@ -259,3 +264,70 @@ async def test_adding_the_same_account_again_reloads_once(
     assert operator.call_count - setups == 1, "перезагрузок не одна"
     assert entry.state is ConfigEntryState.LOADED
     assert not _listener_reports(caplog)
+
+
+async def test_reauth_with_same_token_after_auth_failure_reloads_once(
+    hass: HomeAssistant,
+    operator: MagicMock,
+    login: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Тот же токен после отказа поднимает запись, даже если сменилось лишь имя.
+
+    Запись настроена токеном, без refresh-токена, с go2rtc. Координатор
+    остановился на отказе в токене: после `ConfigEntryAuthFailed` ядро не
+    планирует следующий опрос. Пользователь вводит тот же токен, профиль его
+    принимает, а оператор успел переименовать абонента. Данные изменились
+    одним именем — flow оставляет перезагрузку слушателю, а учётные данные
+    у слушателя прежние. Без перезагрузки запись так и не опрашивала бы
+    оператора, хотя повторный вход объявлен успешным.
+    """
+    caplog.set_level(logging.WARNING)
+    entry = await _loaded_entry(
+        hass, use_go2rtc=True, access_token="TOKEN", refresh_token=None
+    )
+    assert hass.data[STREAM_MANAGER_DATA][entry.entry_id]._started
+    api = operator.return_value
+    places = api.query_places.return_value
+    api.query_places = AsyncMock(side_effect=_unauthorized())
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    assert not entry.runtime_data.last_update_success
+    api.query_places = AsyncMock(return_value=places)
+    login.return_value.query_profile = AsyncMock(
+        return_value={"subscriber": {"name": "Renamed", "accountId": "A1", "id": "S1"}}
+    )
+    setups = operator.call_count
+
+    result = await _reauth(hass, entry, "TOKEN")
+
+    assert result["reason"] == "reauth_successful"
+    assert entry.data[CONF_NAME] == "Renamed (A1)"
+    assert operator.call_count - setups == 1, "перезагрузок не одна"
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.runtime_data.last_update_success
+    assert not _listener_reports(caplog)
+
+
+async def test_go2rtc_policy_during_outage_is_applied_without_reload(
+    hass: HomeAssistant, operator: MagicMock
+) -> None:
+    """Сбой связи с оператором не отнимает у go2rtc применение на лету.
+
+    Перезагрузку слушатель ставит координатору, остановленному отказом в
+    токене. Обычный сбой опроса не таков: следующий опрос ядро запланирует
+    само, и смена политики публикации по-прежнему обходится без перезагрузки.
+    """
+    entry = await _loaded_entry(hass, use_go2rtc=True)
+    operator.return_value.query_places = AsyncMock(side_effect=ClientError())
+    await entry.runtime_data.async_refresh()
+    assert not entry.runtime_data.last_update_success
+    setups = operator.call_count
+
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, CONF_GO2RTC_KEEP_WARM: True}
+    )
+    await hass.async_block_till_done()
+
+    assert operator.call_count == setups
+    assert entry.state is ConfigEntryState.LOADED

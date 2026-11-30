@@ -1069,12 +1069,20 @@ async def async_update_options(
     повторного входа только обновляет данные (ядро жалуется на интеграцию,
     которая при слушателе перезагружает запись сама). Политику публикации
     go2rtc менеджер применяет на лету, но новые учётные данные оператора —
-    только перезагрузкой: клиент координатора читает их при создании.
+    только перезагрузкой: клиент координатора читает их при создании. Так же
+    и координатор, остановленный отказом в токене: после входа с тем же
+    токеном меняется разве что имя абонента, но опрос сам не возобновится.
+
+    Решение о перезагрузке принимается в двух местах, и менять их нужно
+    согласованно: здесь и в `ConfigFlow._async_update_and_reload`, который
+    перезагружает запись сам, когда этот слушатель не сработает.
     """
     stream_manager = hass.data.get(STREAM_MANAGER_DATA, {}).get(entry.entry_id)
+    coordinator = entry.runtime_data
     if (
         stream_manager is not None
-        and entry.runtime_data.credentials == operator_credentials(entry.data)
+        and not coordinator.auth_failed
+        and coordinator.credentials == operator_credentials(entry.data)
         and await stream_manager.async_apply_entry_options()
     ):
         return

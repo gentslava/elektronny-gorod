@@ -208,6 +208,20 @@ class ElektronnyGorodUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Read-only доступ к API-обёртке (для FCM push-registration в fcm.py)."""
         return self._api
 
+    @property
+    def auth_failed(self) -> bool:
+        """Опрос остановлен отказом в токене и сам не возобновится.
+
+        После `ConfigEntryAuthFailed` ядро не планирует следующий опрос
+        (`if not auth_failed` в `_async_refresh`), поэтому поднять такую
+        запись может только перезагрузка. Своего флага у ядра нет:
+        `last_exception` не сбрасывается при успехе, отсюда пара с
+        `last_update_success` — вместе они описывают именно последний опрос.
+        """
+        return not self.last_update_success and isinstance(
+            self.last_exception, ConfigEntryAuthFailed
+        )
+
     # ------------------------------------------------------------------ #
     # Public service methods (вызываются entity-слоем)                   #
     # ------------------------------------------------------------------ #
