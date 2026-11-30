@@ -215,13 +215,17 @@ class ElektronnyGorodAPI:
         }
 
         try:
-            _require_client_response(
+            response = _require_client_response(
                 await self.http.post(api_url, json.dumps(payload))
             )
-            return
-
         except Exception as e:
             _raise_auth_error(e, status_code=429, error_key="limit_exceeded")
+
+        # A-55: тело ответа не нужно, но без освобождения соединение общей
+        # сессии HA остаётся занятым до сборки мусора. `release()`, а не
+        # чтение тела: SMS уже отправлена, и сбой чтения не должен
+        # превращаться для пользователя в ошибку запроса кода.
+        response.release()
 
     async def verify_sms_code(self, contract: dict[str, Any], code: str) -> dict[str, Any]:
         """Verify the SMS code."""

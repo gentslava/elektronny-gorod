@@ -172,6 +172,41 @@ async def test_too_many_sms_requests(hass) -> None:
         await api.request_sms_code(_CONTRACT)
 
 
+async def test_sms_request_releases_response(hass, monkeypatch) -> None:
+    """Успешный запрос SMS освобождает ответ (A-55).
+
+    Тело ответа методу не нужно, и раньше его никто не читал и не
+    закрывал: с общей сессией HA соединение оставалось занятым, пока
+    ответ не соберёт сборщик мусора. Подмена здесь на границе aiohttp —
+    через настоящий транспорт, где ответ и создаётся.
+    """
+    def _ok(url: str) -> MagicMock:
+        response = MagicMock(spec=ClientResponse)
+        response.status = 200
+        response.ok = True
+        response.reason = "OK"
+        response.method = "POST"
+        response.url = url
+        response.headers = {}
+        return response
+
+    sms_response = _ok(f"https://example/auth/v2/confirmation/{_PHONE}")
+    session = MagicMock()
+    session.get = AsyncMock(return_value=_ok(f"https://example/auth/v2/login/{_PHONE}"))
+    session.post = AsyncMock(return_value=sms_response)
+    monkeypatch.setattr(
+        "custom_components.elektronny_gorod.http.async_get_clientsession",
+        lambda _hass: session,
+    )
+    api = _api(hass)
+    await api.query_contracts(_PHONE)
+
+    assert await api.request_sms_code(_CONTRACT) is None
+
+    session.post.assert_awaited_once()
+    sms_response.release.assert_called_once_with()
+
+
 async def test_sms_verification_sends_code_twice(hass) -> None:
     """Код уходит в двух полях — так делает приложение оператора."""
     import json
