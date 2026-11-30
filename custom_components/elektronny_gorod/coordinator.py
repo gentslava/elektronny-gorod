@@ -32,6 +32,8 @@ from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.entity import Entity
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -100,6 +102,44 @@ def async_get_coordinator(
     if entry.state is not ConfigEntryState.LOADED:
         return None
     return entry.runtime_data
+
+
+@callback
+def async_add_cameras_as_discovered(
+    entry: ElektronnyGorodConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+    build: Callable[[dict[str, Any]], Entity | None],
+) -> None:
+    """Add a platform entity for each camera, including ones first seen later.
+
+    Первый снимок оператора бывает неполным, а камера, появившаяся после
+    setup, без этого получала бы сущность только после перезагрузки записи
+    (A-125). `build` возвращает `None` для камеры, которой эта платформа не
+    нужна: такая камера не запоминается и проверяется на следующем снимке,
+    ведь источник камеры может смениться при устранении дублей.
+    """
+    coordinator = entry.runtime_data
+    known_camera_ids: set[str] = set()
+
+    @callback
+    def _async_discover() -> None:
+        new_entities: list[Entity] = []
+        for camera_info in (coordinator.data or {}).get("cameras") or []:
+            camera_id = str(camera_info.get("id") or "")
+            if not camera_id or camera_id in known_camera_ids:
+                continue
+            entity = build(camera_info)
+            if entity is None:
+                continue
+            # Резерв до добавления в HA: несколько обновлений успевают прийти
+            # раньше, чем платформа зарегистрирует первую пачку.
+            known_camera_ids.add(camera_id)
+            new_entities.append(entity)
+        if new_entities:
+            async_add_entities(new_entities)
+
+    _async_discover()
+    entry.async_on_unload(coordinator.async_add_listener(_async_discover))
 
 
 class ElektronnyGorodUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):

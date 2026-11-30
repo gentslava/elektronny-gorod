@@ -37,6 +37,7 @@ from .device import MANUFACTURER, intercom_device_info, place_device_id
 from .coordinator import (
     ElektronnyGorodConfigEntry,
     ElektronnyGorodUpdateCoordinator,
+    async_add_cameras_as_discovered,
     snapshot_dimensions,
 )
 from .go2rtc import go2rtc_auth_headers, read_go2rtc_call_settings
@@ -173,35 +174,19 @@ async def async_setup_entry(
 
     go2rtc_cfg = read_go2rtc_call_settings(entry)
 
-    known_camera_ids: set[str] = set()
-
-    @callback
-    def _async_discover_cameras() -> None:
-        """Add cameras first seen in a later (possibly partial) API snapshot."""
-        new_cameras: list[ElektronnyGorodCamera] = []
-        for camera_info in (coordinator.data or {}).get("cameras") or []:
-            camera_id = str(camera_info.get("id") or "")
-            if not camera_id or camera_id in known_camera_ids:
-                continue
-            # Reserve before scheduling HA additions: multiple refreshes can
-            # arrive before the platform finishes registering the first batch.
-            known_camera_ids.add(camera_id)
-            new_cameras.append(
-                ElektronnyGorodCamera(
-                    coordinator,
-                    camera_info,
-                    entry=entry,
-                    stream_manager=stream_manager,
-                    via_device_id=place_device_id(
-                        hass, entry.entry_id, str(camera_info.get("place_id") or "")
-                    ),
-                )
-            )
-        if new_cameras:
-            async_add_entities(new_cameras)
-
-    _async_discover_cameras()
-    entry.async_on_unload(coordinator.async_add_listener(_async_discover_cameras))
+    async_add_cameras_as_discovered(
+        entry,
+        async_add_entities,
+        lambda camera_info: ElektronnyGorodCamera(
+            coordinator,
+            camera_info,
+            entry=entry,
+            stream_manager=stream_manager,
+            via_device_id=place_device_id(
+                hass, entry.entry_id, str(camera_info.get("place_id") or "")
+            ),
+        ),
+    )
 
     # Two-way audio: камера-сущность экрана вызова (рефреш-на-открытии, ADR-0012 C).
     # Контроллер создаётся в __init__ ПОСЛЕ forward_entry_setups — резолвим лениво

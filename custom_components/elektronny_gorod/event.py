@@ -35,7 +35,11 @@ from .const import (
     LOGGER,
     SIGNAL_DOORBELL,
 )
-from .coordinator import ElektronnyGorodConfigEntry, ElektronnyGorodUpdateCoordinator
+from .coordinator import (
+    ElektronnyGorodConfigEntry,
+    ElektronnyGorodUpdateCoordinator,
+    async_add_cameras_as_discovered,
+)
 from .device import (
     MANUFACTURER,
     dedupe_access_controls,
@@ -180,8 +184,14 @@ async def async_setup_entry(
         )
         for lock_info in by_ac.values()
     )
-    entities.extend(
-        ElektronnyGorodCameraHistoryEvent(
+    async_add_entities(entities)
+
+    def _camera_history(
+        camera_info: dict[str, Any],
+    ) -> ElektronnyGorodCameraHistoryEvent | None:
+        if camera_info.get("source") not in ("intercom", "public"):
+            return None
+        return ElektronnyGorodCameraHistoryEvent(
             coordinator,
             camera_info,
             entry_history_signal,
@@ -189,10 +199,11 @@ async def async_setup_entry(
                 hass, entry.entry_id, str(camera_info.get("place_id") or "")
             ),
         )
-        for camera_info in (coordinator.data or {}).get("cameras") or []
-        if camera_info.get("source") in ("intercom", "public")
-    )
-    async_add_entities(entities)
+
+    # История движения опрашивается только для камеры с этой сущностью
+    # (`HistoryManager._camera_enabled`), поэтому она нужна и камере,
+    # появившейся после setup, — тем же путём, что сущность камеры.
+    async_add_cameras_as_discovered(entry, async_add_entities, _camera_history)
 
 
 class ElektronnyGorodPlaceHistoryEvent(
