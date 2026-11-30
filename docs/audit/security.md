@@ -1,4 +1,4 @@
-Status: Active Owner: Security & Privacy Agent Last reviewed: 2026-11-30 (pre-release review 4.1.0..2d065a9: S-31..S-35, S-14 text corrected, archive link boundary and absolute session lifetime in S-21, S-25 method revised)
+Status: Active Owner: Security & Privacy Agent Last reviewed: 2026-11-30 (pre-release review 4.1.0..2d065a9: S-31..S-35, S-14 text corrected, archive link boundary and absolute session lifetime in S-21, S-25 method revised; CodeRabbit on PR #115: S-32 shape-1 request id)
 
 Source files:
 - `custom_components/elektronny_gorod/config_flow.py`
@@ -323,10 +323,11 @@ Quality gates:
 
 ### S-32. Квадратичные регэкспы распознавания ServicePipe блокировали event loop
 
-- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — ветка `fix/pre-5.0-hardening` (`d778fcb`), pending merge. Исходно Minor (пред-релизное ревью 2026-11-30, `security-auditor`).
-- **Файл:** `http.py` (`_SP_SHAPE1_RE`, `_SP_SHAPE1_ID_RE`, `_SP_SHAPE2_ID_RE`).
+- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — ветка `fix/pre-5.0-hardening` (`d778fcb`, `5de4343`), pending merge. Исходно Minor (пред-релизное ревью 2026-11-30, `security-auditor`).
+- **Файл:** `http.py` (`_SP_SHAPE1_RE`, `_SP_SHAPE1_ID_RE` — теперь `_shape1_request_id` с `_SP_P_TAG_RE`, `_SP_REQUEST_ID_ATTR_RE` и `_SP_SHAPE1_ID_TEXT_RE`, `_SP_SHAPE2_ID_RE`).
 - **Что было:** распознавание HTML-заглушки WAF ([A-92](project-audit.md#a-92-html-service-pipevpn-block-маскируется-под-обычную-api-ошибку)) идёт синхронно в event loop по телу до 64 KiB. Атрибуты тега матчились `[^>]*`, и с каждого `<p` перебор уходил до конца тела; между переводом строки и `id:` стоял `\s*`, захватывавший все следующие переводы строки с каждого стартового. Патологическое тело в 64 KiB держало loop до 173 с — весь HA не отвечал. Подложить такое тело может только тот, кто отвечает вместо оператора (сам оператор, его WAF или посредник при сломанном TLS), поэтому вероятность низкая, а последствие — отказ в обслуживании всего HA.
 - **Как исправлено (`d778fcb`):** атрибуты ограничены `[^<>]*`, между переводом строки и `id:` — только `[ \t]*`; выражения линейны на любом теле до 64 KiB. Регрессия на патологическом теле — в `tests/test_http.py`.
+- **Revised 2026-11-30 (`5de4343`, ревью CodeRabbit на PR #115):** утверждение о линейности было неверным для `_SP_SHAPE1_ID_RE`. При одном незакрытом `<p` с повторами атрибута `id="REQUEST-ID"` выражение «тег с атрибутом и `>`» откатывалось к каждому вхождению атрибута и с каждого снова доходило до конца тела: 64 KiB держали loop 0,8–1,3 с, рост ×4 на удвоение тела. Исправлено поиском целого тега: `_SP_P_TAG_RE` проходит каждый тег `<p …>` один раз, атрибут проверяется внутри найденного тега, текст после тега — прежним выражением; классификация незакрытого тела как блокировки и откат номера на заголовок не менялись. Все выражения `_SP_*` проверены на враждебных телах до 64 KiB — худшее около 2 мс. Тело из отчёта добавлено в параметризацию `test_servicepipe_detection_is_linear_on_hostile_body`, порог теста снижен с 1 до 0,25 с: прежний пропускал этот перебор на быстрой машине.
 
 ### S-33. Настоящий идентификатор запроса WAF из публичного issue в тестах
 
