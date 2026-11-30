@@ -171,7 +171,7 @@ async def test_place_devices_created(hass, mock_api, with_account_history) -> No
     for place_id in (_PLACE_A, _PLACE_B):
         place = _device(hass, entry, f"place_{place_id}")
         assert place is not None, place_id
-        assert place.primary_config_entry == entry.entry_id
+        assert place.config_entry_id == entry.entry_id
 
 
 @pytest.mark.parametrize("with_account_history", [True, False])
