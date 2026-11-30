@@ -28,7 +28,7 @@ on:
 # GitHub не раскрывает контекст `env` внутри `strategy`, поэтому при подъёме
 # версии правятся оба места.
 env:
-  PHC_CURRENT: '0.13.362'
+  PHC_CURRENT: '0.13.375'
 
 # На уровне workflow, а не одного job: все job-ы делают checkout и ставят
 # зависимости с PyPI, и всем нужен только read. Умолчание
@@ -82,8 +82,8 @@ jobs:
           - phc-version: '0.13.355'
             ha-label: '2026.8 (min)'
             python-version: '3.14'
-          - phc-version: '0.13.362'
-            ha-label: '2026.9 (current)'
+          - phc-version: '0.13.375'
+            ha-label: '2026.10 (current)'
             python-version: '3.14'
     steps:
       - uses: actions/checkout@v4
@@ -185,6 +185,19 @@ jobs:
           # ошибку и приходится ослаблять правило (A-101).
           pip install 'firebase-messaging>=0.4.5'
           pip install pyright==1.1.411
+
+      # С HA 2026.10 ядро валидирует через probatio: `homeassistant/__init__.py`
+      # вызывает `install_as_voluptuous()`, и в рантайме `import voluptuous`
+      # интеграции получает probatio, а аннотации ядра ссылаются на типы
+      # probatio. Pyright подмены не видит и резолвит `voluptuous` в настоящий
+      # пакет — каждая схема интеграции даёт ложное «Schema несовместим с
+      # Schema». Стаб в `typings/` (stubPath pyright по умолчанию) повторяет
+      # для анализатора то, что ядро делает в рантайме. Убрать, когда
+      # интеграция сама перейдёт на `import probatio` (min-плечо ≥ 2026.10).
+      - name: Alias voluptuous to probatio for pyright
+        run: |
+          mkdir -p typings/voluptuous
+          echo 'from probatio import *' > typings/voluptuous/__init__.pyi
 
       # Через pip, а не сторонний экшен: одной зависимостью с mutable-ref
       # меньше (см. A-98 follow-up).
