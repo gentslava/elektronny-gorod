@@ -26,6 +26,7 @@ from cryptography.hazmat.primitives.serialization import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers import issue_registry as ir
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.elektronny_gorod.const import DOMAIN, LOGGER, SIGNAL_DOORBELL
 from custom_components.elektronny_gorod.fcm import (
@@ -49,6 +50,12 @@ def _listener(
     entry_id: str = "entry-1",
     title: str = "Аккаунт 1",
 ):
+    # Issue привязывается к записи (`config_entry_id`), а ядро отказывает в
+    # привязке к записи, которой нет в реестре: держим там настоящую запись
+    # с тем же id. Сам listener получает мок — тесты меняют его `data` и
+    # `disabled_by` напрямую.
+    if hass.config_entries.async_get_entry(entry_id) is None:
+        MockConfigEntry(domain=DOMAIN, entry_id=entry_id, title=title).add_to_hass(hass)
     entry = MagicMock()
     entry.entry_id = entry_id
     entry.title = title

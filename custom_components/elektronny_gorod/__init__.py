@@ -1185,7 +1185,6 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         # dependency receiver whose shutdown was not confirmed.
         registry.pop(entry.entry_id)
 
-    async_delete_fcm_repair_issue(hass, entry.entry_id)
     try:
         user_agent = UserAgent()
         user_agent.from_json(json.loads(entry.data[CONF_USER_AGENT]))

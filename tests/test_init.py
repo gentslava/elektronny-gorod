@@ -32,7 +32,10 @@ from custom_components.elektronny_gorod.const import (
     DEFAULT_GO2RTC_BASE_URL,
     DEFAULT_GO2RTC_RTSP_HOST,
 )
-from custom_components.elektronny_gorod.fcm import fcm_repair_issue_id
+from custom_components.elektronny_gorod.fcm import (
+    async_create_fcm_repair_issue,
+    fcm_repair_issue_id,
+)
 from custom_components.elektronny_gorod.user_agent import UserAgent
 
 
@@ -309,8 +312,53 @@ async def test_migrate_v3_noop(hass: HomeAssistant) -> None:
 async def test_remove_entry_deletes_fcm_repair_issue(
     hass: HomeAssistant, mock_remove_entry_api
 ) -> None:
-    """Удаление config entry не оставляет orphan persistent issue."""
-    user_agent = UserAgent()
+    """Удаление config entry не оставляет orphan persistent issue.
+
+    Issue привязан к записи (`config_entry_id`), и снимает его ядро при
+    удалении записи — своей уборки в `async_remove_entry` нет.
+    """
+    entry = _entry_for_removal(hass)
+    async_create_fcm_repair_issue(hass, entry)
+    issue_id = fcm_repair_issue_id(entry.entry_id)
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
+    assert issue is not None
+    assert issue.config_entry_id == entry.entry_id
+
+    await hass.config_entries.async_remove(entry.entry_id)
+
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
+    mock_remove_entry_api.return_value.unregister_push_device.assert_awaited_once()
+
+
+async def test_reload_keeps_live_fcm_repair_issue(hass: HomeAssistant) -> None:
+    """Перезагрузка записи не теряет живой issue: его снимает только здоровый приёмник.
+
+    Ядро чистит связанные issue при удалении записи, но не при выгрузке.
+    """
+    entry = _entry_for_removal(hass)
+    with (
+        patch(
+            "custom_components.elektronny_gorod.async_setup_entry",
+            new=AsyncMock(return_value=True),
+        ),
+        patch(
+            "custom_components.elektronny_gorod.async_unload_entry",
+            new=AsyncMock(return_value=True),
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        async_create_fcm_repair_issue(hass, entry)
+
+        assert await hass.config_entries.async_reload(entry.entry_id)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert (
+        ir.async_get(hass).async_get_issue(DOMAIN, fcm_repair_issue_id(entry.entry_id))
+        is not None
+    )
+
+
+def _entry_for_removal(hass: HomeAssistant) -> MockConfigEntry:
     entry = MockConfigEntry(
         domain=DOMAIN,
         title="Аккаунт 1",
@@ -318,25 +366,11 @@ async def test_remove_entry_deletes_fcm_repair_issue(
             CONF_ACCESS_TOKEN: "AT",
             CONF_REFRESH_TOKEN: "RT",
             CONF_OPERATOR_ID: "1",
-            CONF_USER_AGENT: json.dumps(user_agent.json()),
+            CONF_USER_AGENT: json.dumps(UserAgent().json()),
         },
     )
     entry.add_to_hass(hass)
-    issue_id = fcm_repair_issue_id(entry.entry_id)
-    ir.async_create_issue(
-        hass,
-        DOMAIN,
-        issue_id,
-        is_fixable=False,
-        is_persistent=True,
-        severity=ir.IssueSeverity.ERROR,
-        translation_key="fcm_receiver_unavailable",
-    )
-
-    await async_remove_entry(hass, entry)
-
-    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
-    mock_remove_entry_api.return_value.unregister_push_device.assert_awaited_once()
+    return entry
 
 
 async def test_unload_blocked_when_fcm_stop_raises(
