@@ -276,7 +276,7 @@
     },
     "create_home_invite": {
       "name": "Invite to the home",
-      "description": "Create an invitation link to one address for a family member or a guest and return it to the caller. Whoever accepts the link becomes a user of that address in the operator's app; anyone who sees the link can accept it. The integration neither stores nor logs it, but the response ends up in a script trace if you capture it with response_variable.",
+      "description": "Create an invitation link to one address for a family member or a guest and return it to the caller. Whoever accepts the link becomes a user of that address in the operator's app; anyone who sees the link can accept it. The integration neither stores nor logs it, but the response ends up in a script trace if you capture it with response_variable. Admin only.",
       "fields": {
         "device_id": {
           "name": "Place",
