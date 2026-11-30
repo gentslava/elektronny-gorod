@@ -535,18 +535,28 @@ async def test_servicepipe_detection_is_linear_on_hostile_body(
     от долей секунды до десятков секунд. Линейный разбор занимает
     миллисекунды, поэтому порог в 0,25 с оставляет запас на медленный CI,
     но ловит квадратичный перебор, которому на 64 KiB хватает и полсекунды.
+
+    Решает лучшая из трёх попыток. Шум замера односторонний: вытеснение
+    процесса, пауза GC, работа соседнего потока только добавляют время,
+    и под нагрузкой одиночный замер уже доходил до половины порога.
+    Квадратичный перебор медленен в каждой попытке, поэтому минимум силу
+    проверки не снижает. `time.process_time()` убрал бы только вытеснение:
+    GC и потоки того же процесса он по-прежнему считает.
     """
-    fake_session.get = AsyncMock(return_value=_html_response(200, body))
-
-    started = time.perf_counter()
-    if is_block:
-        with pytest.raises(ServicePipeBlockError):
+    best = float("inf")
+    for _ in range(3):
+        fake_session.get = AsyncMock(return_value=_html_response(200, body))
+        started = time.perf_counter()
+        if is_block:
+            with pytest.raises(ServicePipeBlockError):
+                await http_client.get("/rest/v3/subscriber-places")
+        else:
             await http_client.get("/rest/v3/subscriber-places")
-    else:
-        await http_client.get("/rest/v3/subscriber-places")
-    elapsed = time.perf_counter() - started
+        best = min(best, time.perf_counter() - started)
+        if best < 0.25:
+            break
 
-    assert elapsed < 0.25, f"разбор тела занял {elapsed:.2f} с"
+    assert best < 0.25, f"разбор тела занял {best:.2f} с в лучшей из трёх попыток"
 
 
 @pytest.mark.parametrize(
