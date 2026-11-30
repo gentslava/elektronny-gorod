@@ -14,6 +14,7 @@ go2rtc применяет политику публикации без пере�
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections.abc import Generator
@@ -28,10 +29,12 @@ from homeassistant.const import CONF_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
+from custom_components.elektronny_gorod import _FCM_DATA
 from custom_components.elektronny_gorod.const import (
     CONF_ACCESS_TOKEN,
     CONF_ACCOUNT_ID,
     CONF_ADVANCED,
+    CONF_FCM_CREDENTIALS,
     CONF_GO2RTC_KEEP_WARM,
     CONF_OPERATOR_ID,
     CONF_REFRESH_TOKEN,
@@ -331,3 +334,51 @@ async def test_go2rtc_policy_during_outage_is_applied_without_reload(
 
     assert operator.call_count == setups
     assert entry.state is ConfigEntryState.LOADED
+
+
+@pytest.mark.parametrize("use_go2rtc", [False, True], ids=["direct", "go2rtc"])
+async def test_fcm_keys_written_during_reload_do_not_reload_again(
+    hass: HomeAssistant,
+    operator: MagicMock,
+    login: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+    use_go2rtc: bool,
+) -> None:
+    """Ключи FCM, записанные посреди перезагрузки, не ставят вторую.
+
+    Выгрузка ждёт остановки потоков архива, а FCM-клиент останавливает
+    только потом, и в это время он ещё может прислать новые ключи. Запись в
+    `entry.data` снова будит слушатель; старый координатор держит токен до
+    входа, и слушатель ставил вторую перезагрузку — ядро не отбрасывает её,
+    а выполняет за первой. Ключи при этом должны сохраниться: следующий
+    setup возьмёт их, а не зарегистрирует новое устройство у Google.
+    """
+    caplog.set_level(logging.WARNING)
+    entry = await _loaded_entry(hass, use_go2rtc=use_go2rtc)
+    fcm_listener = hass.data[_FCM_DATA][entry.entry_id]
+    setups = operator.call_count
+    archive_stop_entered = asyncio.Event()
+    release_archive_stop = asyncio.Event()
+
+    async def slow_archive_stop(_hass: HomeAssistant, _entry_id: str) -> None:
+        archive_stop_entered.set()
+        await release_archive_stop.wait()
+
+    with patch(
+        "custom_components.elektronny_gorod.media_source.async_stop_archive_streams",
+        side_effect=slow_archive_stop,
+    ):
+        result = await entry.start_reauth_flow(hass)
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_ADVANCED: {CONF_ACCESS_TOKEN: "FRESH"}}
+        )
+        await asyncio.wait_for(archive_stop_entered.wait(), timeout=5)
+        fcm_listener._on_credentials_updated({"fcm": "NEW_KEYS"})
+        release_archive_stop.set()
+        await hass.async_block_till_done()
+
+    assert result["reason"] == "reauth_successful"
+    assert entry.data[CONF_FCM_CREDENTIALS] == {"fcm": "NEW_KEYS"}
+    assert operator.call_count - setups == 1, "перезагрузок не одна"
+    assert entry.state is ConfigEntryState.LOADED
+    assert not _listener_reports(caplog)
