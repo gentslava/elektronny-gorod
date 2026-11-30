@@ -382,3 +382,37 @@ async def test_fcm_keys_written_during_reload_do_not_reload_again(
     assert operator.call_count - setups == 1, "перезагрузок не одна"
     assert entry.state is ConfigEntryState.LOADED
     assert not _listener_reports(caplog)
+
+
+async def test_go2rtc_policy_after_recovered_auth_failure_is_applied_without_reload(
+    hass: HomeAssistant, operator: MagicMock
+) -> None:
+    """Отказ в токене, после которого опрос снова успешен, перезагрузку не держит.
+
+    Признак `auth_failed` описывает только последний опрос: ядро не
+    сбрасывает `last_exception` при успехе, поэтому одна проверка типа
+    исключения навсегда помнила бы старый отказ, и любая смена политики
+    go2rtc перезагружала бы запись. Здесь опрос поднял ручной refresh после
+    отказа (как сделал бы ремонт или «Обновить»), и политика публикации
+    применяется на лету.
+    """
+    entry = await _loaded_entry(hass, use_go2rtc=True)
+    api = operator.return_value
+    places = api.query_places.return_value
+    api.query_places = AsyncMock(side_effect=_unauthorized())
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    assert entry.runtime_data.auth_failed
+    api.query_places = AsyncMock(return_value=places)
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    assert entry.runtime_data.last_update_success
+    setups = operator.call_count
+
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, CONF_GO2RTC_KEEP_WARM: True}
+    )
+    await hass.async_block_till_done()
+
+    assert operator.call_count == setups, "запись перезагружена"
+    assert entry.state is ConfigEntryState.LOADED
