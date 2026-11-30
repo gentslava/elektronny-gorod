@@ -118,7 +118,7 @@ website/test/                       # 73 Vitest: compat/wizard/scenario/automati
 - `test_reauth_by_account_subscriber` — совпадение account+subscriber+name → обновление data → abort `reauth_successful`.
 - `test_reauth_into_another_account_leaves_entry_untouched` — нативный reauth в другой аккаунт → abort `wrong_account`, `entry.data` не изменён.
 - `test_reauth_keeps_the_stored_device` — нативный reauth сохраняет uuid и модель телефона записи.
-- `test_reauth_reload.py` — reauth загруженной записи (с go2rtc и без), с неизменными данными, после неудачного setup и устаревшая ветка повторного добавления: ровно одна перезагрузка и ни одного отчёта ядра `update listener` (A-148).
+- `test_reauth_reload.py` — reauth загруженной записи (с go2rtc и без), с неизменными данными, после неудачного setup, устаревшая ветка повторного добавления и ключи FCM, записанные посреди выгрузки: ровно одна перезагрузка и ни одного отчёта ядра `update listener` (A-148).
 - `test_missing_phone_abort` — переход в password без phone → abort `missing_phone`.
 - `test_missing_contract_abort` → abort `missing_contract`.
 
