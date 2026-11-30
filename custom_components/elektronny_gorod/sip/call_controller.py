@@ -50,8 +50,10 @@ from .bridge import AudioBridge, detect_lan_ip
 from .manager import SipManager
 from .uplink import UplinkSink
 
-# mint SIP-кредов — на критическом пути hold/ответа. Жёсткий таймаут, чтобы зависший
-# POST не «съел» окно вызова (http.py без ClientTimeout, A-21).
+# mint SIP-кредов — на критическом пути hold/ответа. Общий REST-таймаут `http.py`
+# (`_REST_TIMEOUT`, 30 с, A-21) сравним со всем окном ответа (~30–35 с): зависший
+# POST «съел» бы его целиком. Свой кап короче — REGISTER/INVITE успеют в окно,
+# а при отказе экран вызова деградирует, пока звонок ещё идёт.
 _MINT_TIMEOUT_SEC = 8.0
 
 # Аудио-мост downlink: фикс HTTP-порт ffmpeg-сервера + имя go2rtc-стрима вызова.
@@ -604,7 +606,7 @@ class DoorbellCallController:
         await self._async_hold_current()
 
     async def _mint(self, call: ActiveCall) -> dict[str, Any]:
-        """mint SIP-device для вызова с жёстким таймаутом (http.py без ClientTimeout)."""
+        """mint SIP-device для вызова с капом короче окна ответа (`_MINT_TIMEOUT_SEC`)."""
         async with asyncio.timeout(_MINT_TIMEOUT_SEC):
             return await self._api.mint_sip_device(call.place_id, call.access_control_id)
 
