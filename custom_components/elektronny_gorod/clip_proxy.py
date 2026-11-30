@@ -542,6 +542,11 @@ class ClipProxyView(HomeAssistantView):
             )
             if isinstance(data_or_error, web.Response):
                 return data_or_error
+            if async_get_coordinator(hass, entry_id) is not coordinator:
+                # Запись выгрузили или перезагрузили, пока клип качался:
+                # её кэш уже очищен, и `_cache_put` вернул бы туда клип до
+                # конца TTL. Ответ начатому запросу отдаём без кэша.
+                return _CachedClip(data_or_error)
             LOGGER.debug(
                 "Clip proxy cached event_id=%s (%s bytes)",
                 event_id,

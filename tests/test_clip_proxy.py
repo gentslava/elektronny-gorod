@@ -315,6 +315,51 @@ async def test_view_total_timeout_is_502_without_traceback(
         upstream.close.assert_called_once()
 
 
+async def test_clip_finished_after_unload_is_not_cached(hass, clip_client) -> None:
+    """Клип, дочитанный после выгрузки записи, не возвращается в кэш.
+
+    Выгрузка чистит кэш записи сразу; загрузка, начатая до неё, иначе
+    дописала бы клип обратно и держала его в памяти до истечения TTL.
+    """
+    import asyncio
+
+    from custom_components.elektronny_gorod import clip_proxy
+
+    entry = MockConfigEntry(domain=DOMAIN, title="Test")
+    entry.add_to_hass(hass)
+    entry.runtime_data = _coordinator()
+    entry.mock_state(hass, ConfigEntryState.LOADED)
+    entered = asyncio.Event()
+    gate = asyncio.Event()
+    upstream = _fake_upstream()
+
+    async def _slow_get(*args, **kwargs):
+        entered.set()
+        await gate.wait()
+        return upstream
+
+    session = MagicMock()
+    session.get = AsyncMock(side_effect=_slow_get)
+
+    with patch(
+        "custom_components.elektronny_gorod.clip_proxy.async_get_clientsession",
+        return_value=session,
+    ):
+        request = asyncio.create_task(
+            clip_client.get(clip_proxy_url(hass, entry.entry_id, _EVENT_ID))
+        )
+        await asyncio.wait_for(entered.wait(), 1)
+        entry.mock_state(hass, ConfigEntryState.NOT_LOADED)
+        clip_proxy.async_release_clip_cache(hass, entry.entry_id)
+        gate.set()
+        resp = await request
+
+    # Уже идущий ответ дочитан: запрос пришёл до выгрузки.
+    assert resp.status == 200
+    assert await resp.read() == _CLIP
+    assert clip_proxy._cache_get(hass, entry.entry_id, _EVENT_ID) is None
+
+
 async def test_view_rejects_non_ascii_token_without_500(
     hass, clip_client
 ) -> None:
