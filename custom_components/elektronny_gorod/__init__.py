@@ -319,12 +319,19 @@ def _loaded_controllers(hass: HomeAssistant) -> list[DoorbellCallController]:
 
 
 async def _service_answer(hass: HomeAssistant, _call: ServiceCall) -> None:
-    for controller in _loaded_controllers(hass):
+    controllers = _loaded_controllers(hass)
+    for controller in controllers:
         if controller.current_call() is not None:
             # Отказ (связь не поднялась, уже идёт разговор, гость повесил
             # трубку) контроллер поднимает сам: причину знает только он.
             await controller.async_answer()
             return
+    # Окно ответа истекло, а разговор идёт: `current_call()` уже пуст, но
+    # «нет вызова» отправило бы человека искать пропущенный звонок.
+    if any(controller.in_conversation for controller in controllers):
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="call_already_active"
+        )
     # Успешно завершиться, ничего не сделав, — значит соврать вызывающему.
     # Автоматизация не отличит ответ на звонок от промаха по времени, а
     # человек в интерфейсе не поймёт, почему кнопка молчит. Тот же случай,

@@ -82,6 +82,7 @@ def _controller(*, ringing: bool = False, live: bool | None = None) -> MagicMock
     """
     controller = MagicMock()
     controller.current_call.return_value = object() if ringing else None
+    controller.in_conversation = False
     controller.async_answer = AsyncMock(return_value=True)
     controller.async_hangup = AsyncMock(
         return_value=ringing if live is None else live
@@ -214,6 +215,40 @@ async def test_second_answer_during_a_conversation_is_refused(
         await hass.async_block_till_done()
         await _answer(hass)
         manager.in_call = True
+
+        with pytest.raises(ServiceValidationError) as err:
+            await _answer(hass)
+
+    assert err.value.translation_key == "call_already_active"
+    manager.async_answer.assert_awaited_once()
+
+
+async def test_answer_past_the_answer_window_names_the_conversation(
+    hass: HomeAssistant, make_controller, freezer
+) -> None:
+    """Разговор дольше окна ответа: повторный ответ — «уже идёт», а не «нет вызова».
+
+    Окно ответа задаёт дедлайн звонка, а разговор живёт дальше. После
+    дедлайна `current_call()` пуст, и сервис отвечал `no_active_call` —
+    человек искал пропущенный звонок, пока шёл разговор.
+    """
+    from custom_components.elektronny_gorod.const import (
+        DOORBELL_CALL_WINDOW_FALLBACK_SEC,
+    )
+
+    controller = make_controller(token="FCMTOK")
+    _register(hass, controller)
+    with patch(_MGR_PATH) as manager_cls:
+        manager = manager_cls.return_value
+        manager.register_and_hold = AsyncMock(return_value=False)
+        manager.async_answer = AsyncMock(return_value=True)
+        manager.in_call = False
+        controller.handle_signal(_ring())
+        await hass.async_block_till_done()
+        await _answer(hass)
+        manager.in_call = True
+        freezer.tick(timedelta(seconds=DOORBELL_CALL_WINDOW_FALLBACK_SEC + 1))
+        assert controller.current_call() is None
 
         with pytest.raises(ServiceValidationError) as err:
             await _answer(hass)

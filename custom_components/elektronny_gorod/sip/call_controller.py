@@ -325,6 +325,11 @@ class DoorbellCallController:
                 return parsed
         return dt_util.utcnow() + timedelta(seconds=DOORBELL_CALL_WINDOW_FALLBACK_SEC)
 
+    @property
+    def in_conversation(self) -> bool:
+        """Идёт ли отвеченный разговор — и после истечения окна ответа."""
+        return self._manager is not None and self._manager.in_call
+
     def current_call(self, now: datetime | None = None) -> ActiveCall | None:
         """Активный вызов, если он есть и окно ещё не истекло; иначе None."""
         if self._active is None:
@@ -378,15 +383,16 @@ class DoorbellCallController:
 
         Вызов мог кончиться, пока ответ ждал лок, — та же причина, что у
         сервиса без звонка. Без FCM-токена REGISTER не отправить (push-params),
-        для человека это та же несостоявшаяся связь."""
+        для человека это та же несостоявшаяся связь. Идущий разговор
+        проверяется первым: окно ответа могло истечь, а разговор — нет."""
+        if self.in_conversation:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="call_already_active"
+            )
         call = self.current_call()
         if call is None:
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="no_active_call"
-            )
-        if self._manager is not None and self._manager.in_call:
-            raise ServiceValidationError(
-                translation_domain=DOMAIN, translation_key="call_already_active"
             )
         fcm_token = self._fcm_token_getter()
         if not fcm_token:
