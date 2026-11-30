@@ -317,3 +317,15 @@ async def test_cleanup_swallows_404() -> None:
 async def test_cleanup_swallows_client_error() -> None:
     session = _make_session(delete_resp=ClientConnectionError("nope"))
     await cleanup_go2rtc_stream("http://127.0.0.1:1984", "stream", session)
+
+
+async def test_cleanup_is_bounded_and_swallows_its_timeout() -> None:
+    """DELETE ограничен своим таймаутом; его истечение — не исключение.
+
+    Бюджет запроса aiohttp выражает `TimeoutError`, который не наследует
+    `ClientError`, а без своего таймаута действует пятиминутный бюджет
+    общей сессии HA.
+    """
+    session = _make_session(delete_resp=TimeoutError())
+    await cleanup_go2rtc_stream("http://127.0.0.1:1984", "stream", session)
+    assert session.delete.call_args.kwargs["timeout"].total == 10

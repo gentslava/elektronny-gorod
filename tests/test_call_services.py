@@ -7,10 +7,12 @@
 """
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from aiohttp import ClientTimeout
 from pytest_homeassistant_custom_component.common import (
     async_capture_events,
     async_fire_time_changed,
@@ -28,10 +30,12 @@ from custom_components.elektronny_gorod import (
 from custom_components.elektronny_gorod.const import DOMAIN, EVENT_CALL_STATE
 from custom_components.elektronny_gorod.sip.call_controller import (
     DoorbellCallController,
+    Go2RtcConfig,
 )
 
 _SIP_DATA = f"{DOMAIN}_sip"
-_MGR_PATH = "custom_components.elektronny_gorod.sip.call_controller.SipManager"
+_CC = "custom_components.elektronny_gorod.sip.call_controller"
+_MGR_PATH = f"{_CC}.SipManager"
 
 
 def _ring() -> dict:
@@ -407,3 +411,73 @@ async def test_unloaded_controller_publishes_nothing(hass: HomeAssistant) -> Non
     await hass.async_block_till_done()
 
     assert after_unload == []
+
+
+class _HungGo2rtc:
+    """go2rtc, который принял соединение и молчит.
+
+    aiohttp в таком случае ждёт ответа до `timeout` запроса и бросает
+    `TimeoutError` — не `ClientError`. Без `timeout` действует бюджет общей
+    сессии HA, пять минут; дублёр тогда висит, пока его не отменят.
+    """
+
+    def __init__(self) -> None:
+        self.timeouts: list[ClientTimeout | None] = []
+
+    def delete(self, _url: str, *, headers=None, timeout=None):
+        self.timeouts.append(timeout)
+        return self._Request(timeout)
+
+    class _Request:
+        def __init__(self, timeout: ClientTimeout | None) -> None:
+            self._timeout = timeout
+
+        async def __aenter__(self):
+            if self._timeout is None:
+                await asyncio.Event().wait()
+            raise TimeoutError
+
+        async def __aexit__(self, *_exc) -> bool:
+            return False
+
+
+async def test_hangup_survives_a_hung_go2rtc(hass: HomeAssistant, make_controller) -> None:
+    """Повисший go2rtc не держит отбой минутами и не роняет его.
+
+    Отбой снимает стрим вызова в go2rtc под тем же локом, что и ответ.
+    Без своего таймаута DELETE ждал пять минут общей сессии HA. Всё это
+    время лок держался, следующий звонок нельзя было принять, а потом
+    сырой `TimeoutError` уходил из действия и из задачи открытия двери.
+    Снятие стрима — уборка: разговор к этому моменту уже завершён.
+    """
+    controller = make_controller(token="FCMTOK")
+    controller._go2rtc = Go2RtcConfig("http://127.0.0.1:1984", {}, "127.0.0.1")
+    _register(hass, controller)
+    go2rtc = _HungGo2rtc()
+    with (
+        patch(_MGR_PATH) as manager_cls,
+        patch(f"{_CC}.AudioBridge") as bridge_cls,
+        patch(f"{_CC}.detect_lan_ip", return_value="192.0.2.10"),
+        patch(f"{_CC}.async_get_clientsession", return_value=go2rtc),
+    ):
+        manager = manager_cls.return_value
+        manager.register_and_hold = AsyncMock(return_value=False)
+        manager.async_answer = AsyncMock(return_value=True)
+        manager.async_end = AsyncMock()
+        manager.in_call = False
+        bridge = bridge_cls.return_value
+        bridge.start = AsyncMock()
+        bridge.stop = AsyncMock()
+        controller.handle_signal(_ring())
+        await hass.async_block_till_done()
+        await _answer(hass)
+        manager.in_call = True
+
+        async with asyncio.timeout(5):
+            await hass.services.async_call(DOMAIN, SERVICE_HANGUP, {}, blocking=True)
+
+    manager.async_end.assert_awaited_once()
+    bridge.stop.assert_awaited_once()
+    (timeout,) = go2rtc.timeouts
+    assert timeout is not None and timeout.total is not None
+    assert timeout.total <= 10
