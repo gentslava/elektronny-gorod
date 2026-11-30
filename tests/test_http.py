@@ -511,6 +511,9 @@ _SHAPE2_PREFIX = "<div id='info'>ip: 0<br>datetime: 0"
         pytest.param("<p " * 21845, False, id="shape1-open-tags-spaced"),
         pytest.param("<p id='REQUEST-ID'" * 3640, True, id="shape1-id-unclosed"),
         pytest.param(
+            "<p " + " id='REQUEST-ID'" * 4000, True, id="shape1-one-tag-repeated-id"
+        ),
+        pytest.param(
             _SHAPE2_PREFIX + "\n" * (65536 - len(_SHAPE2_PREFIX)),
             True,
             id="shape2-newlines",
@@ -529,7 +532,9 @@ async def test_servicepipe_detection_is_linear_on_hostile_body(
 
     Распознавание идёт синхронно в event loop: регулярное выражение с
     квадратичным перебором на таком теле держало весь Home Assistant
-    десятки секунд. Порог щедрый — линейный разбор занимает миллисекунды.
+    от долей секунды до десятков секунд. Линейный разбор занимает
+    миллисекунды, поэтому порог в 0,25 с оставляет запас на медленный CI,
+    но ловит квадратичный перебор, которому на 64 KiB хватает и полсекунды.
     """
     fake_session.get = AsyncMock(return_value=_html_response(200, body))
 
@@ -541,7 +546,7 @@ async def test_servicepipe_detection_is_linear_on_hostile_body(
         await http_client.get("/rest/v3/subscriber-places")
     elapsed = time.perf_counter() - started
 
-    assert elapsed < 1.0, f"разбор тела занял {elapsed:.1f} с"
+    assert elapsed < 0.25, f"разбор тела занял {elapsed:.2f} с"
 
 
 @pytest.mark.parametrize(

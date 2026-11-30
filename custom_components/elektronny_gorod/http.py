@@ -40,14 +40,17 @@ _MAX_BLOCK_BODY_BYTES = 65536
 # S-32: разбор идёт синхронно в event loop, поэтому выражения обязаны быть
 # линейными на любом теле до 64 KiB. Атрибуты тега ограничены `[^<>]*`, а не
 # `[^>]*`: иначе с каждого `<p` перебор уходил до конца тела, и тело из
-# одних `<p` держало loop десятки секунд. По той же причине между переводом
-# строки и `id:` допускаются только пробелы и табуляция — `\s*` захватывал
-# все следующие переводы строки с каждого стартового.
+# одних `<p` держало loop десятки секунд. Номер запроса shape 1 ищется в два
+# шага: сначала целый тег `<p …>` — каждый тег проходится один раз, — потом
+# атрибут внутри найденного тега. Одно выражение «тег с атрибутом и `>`»
+# при одном незакрытом `<p` с повторами атрибута откатывалось к каждому
+# `id=` и с каждого снова шло до конца тела. По той же причине между
+# переводом строки и `id:` допускаются только пробелы и табуляция — `\s*`
+# захватывал все следующие переводы строки с каждого стартового.
 _SP_SHAPE1_RE = re.compile(r"""<p\b[^<>]*\bid\s*=\s*["']REQUEST-ID["']""", re.IGNORECASE)
-_SP_SHAPE1_ID_RE = re.compile(
-    r"""<p\b[^<>]*\bid\s*=\s*["']REQUEST-ID["'][^<>]*>\s*(?:ID:\s*)?([^<\r\n]+)""",
-    re.IGNORECASE,
-)
+_SP_P_TAG_RE = re.compile(r"""<p\b[^<>]*>""", re.IGNORECASE)
+_SP_REQUEST_ID_ATTR_RE = re.compile(r"""\bid\s*=\s*["']REQUEST-ID["']""", re.IGNORECASE)
+_SP_SHAPE1_ID_TEXT_RE = re.compile(r"""\s*(?:ID:\s*)?([^<\r\n]+)""", re.IGNORECASE)
 _SP_SHAPE2_INFO_RE = re.compile(r"""\bid\s*=\s*["']info["']""", re.IGNORECASE)
 _SP_SHAPE2_DATETIME_RE = re.compile(r"""\bdatetime\s*:""", re.IGNORECASE)
 _SP_SHAPE2_IP_RE = re.compile(r"""\bip\s*:""", re.IGNORECASE)
@@ -237,6 +240,17 @@ async def _read_bounded_body(response: ClientResponse) -> tuple[str, bytes]:
     return "", b""
 
 
+def _shape1_request_id(body: str) -> str | None:
+    """Текст после первого тега `<p id="REQUEST-ID">`, за которым он есть."""
+    for tag in _SP_P_TAG_RE.finditer(body):
+        if not _SP_REQUEST_ID_ATTR_RE.search(tag.group()):
+            continue
+        text = _SP_SHAPE1_ID_TEXT_RE.match(body, tag.end())
+        if text:
+            return text.group(1).strip()
+    return None
+
+
 def _detect_service_pipe(
     status: int | None,
     sp_crid: str | None,
@@ -244,8 +258,7 @@ def _detect_service_pipe(
 ) -> tuple[bool, str | None]:
     """Распознать HTML-страницу блокировки ServicePipe по содержимому тела."""
     if body and _SP_SHAPE1_RE.search(body):
-        match = _SP_SHAPE1_ID_RE.search(body)
-        raw_id = match.group(1).strip() if match else None
+        raw_id = _shape1_request_id(body)
         return True, raw_id or sp_crid or None
 
     if (
