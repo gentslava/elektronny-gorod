@@ -129,21 +129,17 @@ def place_identifier(place_id: str) -> tuple[str, str]:
     return (DOMAIN, f"{_PLACE_PREFIX}{place_id}")
 
 
-def place_id_from_identifiers(
-    identifiers: Iterable[tuple[str, str]] | None,
-) -> str | None:
+def device_place_id(device: dr.BaseDeviceEntry | None) -> str | None:
     """Обратное к `place_identifier`: адрес, который представляет устройство.
 
     `None` — устройство не наше или не адрес (камера, домофон, экран вызова).
     Кодировка id живёт в одном модуле с прямой функцией: разъехавшись, они
-    молча вернули бы не тот адрес, а не ошибку.
-
-    Аргумент — сами `identifiers`, а не устройство: реестр отдаёт то
-    `DeviceEntry`, то `ChildDeviceEntry`, а общий базовый класс появился
-    только после минимальной поддерживаемой линии HA. Имя поля есть у обоих
-    и во всех версиях, класс — нет.
+    молча вернули бы не тот адрес, а не ошибку. Реестр отдаёт то
+    `DeviceEntry`, то `ChildDeviceEntry` — оба наследуют `BaseDeviceEntry`.
     """
-    for domain, identifier in identifiers or ():
+    if device is None:
+        return None
+    for domain, identifier in device.identifiers:
         if domain == DOMAIN and identifier.startswith(_PLACE_PREFIX):
             return identifier.removeprefix(_PLACE_PREFIX) or None
     return None

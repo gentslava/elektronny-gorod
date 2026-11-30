@@ -283,7 +283,7 @@ async def test_migrate_v1_to_v3(hass: HomeAssistant) -> None:
     )
     entry.add_to_hass(hass)
 
-    assert await async_migrate_entry(hass, entry) is True
+    await async_migrate_entry(hass, entry)
 
     assert entry.version == 3
     # v1→2: user_agent появился и это валидный JSON с operator_id.
@@ -313,7 +313,7 @@ async def test_migrate_v2_to_v3(hass: HomeAssistant) -> None:
     )
     entry.add_to_hass(hass)
 
-    assert await async_migrate_entry(hass, entry) is True
+    await async_migrate_entry(hass, entry)
 
     assert entry.version == 3
     # user_agent не перезаписан миграцией.
@@ -339,7 +339,7 @@ async def test_migrate_v3_noop(hass: HomeAssistant) -> None:
     )
     entry.add_to_hass(hass)
 
-    assert await async_migrate_entry(hass, entry) is True
+    await async_migrate_entry(hass, entry)
 
     assert entry.version == 3
     # Существующие go2rtc-значения не сброшены дефолтами.

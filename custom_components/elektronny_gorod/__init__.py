@@ -64,7 +64,7 @@ from .go2rtc import (
     read_go2rtc_call_settings,
     read_go2rtc_entry_settings,
 )
-from .device import async_register_place_devices, place_id_from_identifiers
+from .device import async_register_place_devices, device_place_id
 from .history import HistoryManager
 from .history_ws import async_register_history_ws_command
 from .sip.call_controller import DoorbellCallController, Go2RtcConfig
@@ -159,7 +159,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: ElektronnyGorodConfigEntry
-) -> bool:
+) -> None:
     """Set up Elektronny Gorod from a config entry."""
     coordinator = ElektronnyGorodUpdateCoordinator(hass, entry=entry)
     await coordinator.async_config_entry_first_refresh()
@@ -284,8 +284,6 @@ async def async_setup_entry(
             name=f"{DOMAIN}_migration_reload",
         )
 
-    return True
-
 
 def _build_go2rtc_config(entry: ConfigEntry) -> Go2RtcConfig | None:
     """go2rtc-конфиг для аудио-моста (downlink) из entry. None если go2rtc выключен."""
@@ -376,7 +374,7 @@ def _place_entry(
     """
     registry = dr.async_get(hass)
     device = registry.async_get(device_id)
-    place_id = place_id_from_identifiers(device.identifiers if device else None)
+    place_id = device_place_id(device)
     if device is None or place_id is None:
         raise ServiceValidationError(
             translation_domain=DOMAIN, translation_key="invite_not_a_place"
@@ -1027,7 +1025,7 @@ def _sync_visibility(
     return registry_changed
 
 
-async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> bool:
+async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> None:
     """Migrate old entry."""
     version = config_entry.version
     new_data: ConfigType = {**config_entry.data}
@@ -1060,8 +1058,6 @@ async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) ->
         LOGGER.debug("Migration to version %s successful", version)
 
     LOGGER.debug("Migration to config version %s successful", config_entry.version)
-
-    return True
 
 
 async def async_update_options(
