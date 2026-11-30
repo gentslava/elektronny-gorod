@@ -28,6 +28,7 @@ import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 
 from custom_components.elektronny_gorod.const import DOMAIN
 from custom_components.elektronny_gorod.device import (
@@ -394,3 +395,57 @@ def test_dedupe_access_controls_preserves_raw_keys_and_picks_min_entrance() -> N
 
     assert list(result) == [("1001", 2001), ("1001", "2001"), ("1001", ""), ("1001", 0)]
     assert result[("1001", 2001)]["entrance_id"] == "10"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        pytest.param(7, "7", id="number"),
+        pytest.param({"ru": "Подъезд"}, None, id="object"),
+    ],
+)
+async def test_non_text_operator_names_keep_entities(
+    hass, mock_api, caplog, raw, expected
+) -> None:
+    """Имя оператора не строкой не уносит сущности устройства.
+
+    Ядро склеивает `entity_id` из имени устройства и сущности; число или
+    объект роняли `TypeError` на каждой сущности, хотя устройство
+    создавалось. Число — законное имя, объект заменяется запасной подписью.
+    """
+    mock_api.return_value.query_access_controls = AsyncMock(
+        return_value=[
+            {
+                "id": _AC_A,
+                "name": raw,
+                "entrances": [
+                    {
+                        "id": _ENTRANCE_A,
+                        "name": raw,
+                        "externalCameraId": int(_INTERCOM_CAMERA),
+                        "allowOpen": True,
+                    }
+                ],
+            }
+        ]
+    )
+    mock_api.return_value.query_cameras = AsyncMock(
+        return_value=[{"id": 5, "externalCameraId": 5, "name": raw}]
+    )
+    caplog.set_level(logging.ERROR)
+
+    entry = await _setup(hass, with_account_history=False)
+
+    entrance = _device(hass, entry, _entrance_uid(_PLACE_A, _AC_A, _ENTRANCE_A))
+    camera = _device(hass, entry, "camera_5")
+    assert entrance is not None and entrance.name == expected
+    assert camera is not None and camera.name == (expected or "5")
+    failed = [
+        record.getMessage()
+        for record in caplog.records
+        if "Error adding entity" in record.getMessage()
+    ]
+    assert not failed, failed
+    entities = er.async_get(hass)
+    for device in (entrance, camera):
+        assert er.async_entries_for_device(entities, device.id), device.name

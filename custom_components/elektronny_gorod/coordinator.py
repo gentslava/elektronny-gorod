@@ -803,7 +803,7 @@ def _append_camera_entries(
         cid = cam.get("externalCameraId") or cam.get("id")
         cameras.append({
             "id": cid,
-            "name": cam.get("name"),
+            "name": _row_name(cam),
             "place_id": place_id,
             "source": source,
             "hidden": bool(hidden_ids is not None and str(cid) in hidden_ids),
@@ -854,8 +854,31 @@ def _access_control_rows(raw: object) -> list[dict[str, Any]]:
         entrances = _dict_rows(raw_entrances)
         if raw_entrances and not entrances:
             continue
-        access_controls.append({**ac, "entrances": entrances})
+        access_controls.append({
+            **ac,
+            "name": _row_name(ac),
+            "entrances": [
+                {**entrance, "name": _row_name(entrance)} for entrance in entrances
+            ],
+        })
     return access_controls
+
+
+def _row_name(row: Mapping[str, Any]) -> str | None:
+    """Return the display name of an operator row as text, or `None`.
+
+    Имя становится именем устройства, а ядро собирает из него `entity_id`
+    склейкой строк: число или объект вместо строки роняет `TypeError` на
+    добавлении каждой сущности устройства (на всех линиях HA с 2026.8),
+    хотя само устройство создаётся. Число — законное имя вроде номера
+    подъезда, объект — нет: без имени сработает запасная подпись.
+    """
+    name = row.get("name")
+    if isinstance(name, str):
+        return name
+    if isinstance(name, int | float) and not isinstance(name, bool):
+        return str(name)
+    return None
 
 
 def _extract_screens_list(screens: Any, drift: set[str]) -> tuple[list[Any], bool]:
