@@ -1,4 +1,4 @@
-Status: Active Owner: QA / Testing Agent Last reviewed: 2026-11-30 (регрессии доводки перед 5.0, current-плечо на выпущенном ядре, PyAV в обоих плечах CI)
+Status: Active Owner: QA / Testing Agent Last reviewed: 2026-11-30 (регрессии доводки перед 5.0, current-плечо на выпущенном ядре, PyAV в обоих плечах CI; совместимость с HA 2026.11/2026.12)
 
 Source files:
 - `tests/**` (test-модули + `conftest.py`)
@@ -72,7 +72,7 @@ Quality gates:
 ```
 tests/
 ├── conftest.py                    # PHC fixtures + optional HA-module mocks
-├── test_init.py / test_config_flow.py / test_options_flow_clear_creds.py
+├── test_init.py / test_config_flow.py / test_options_flow_clear_creds.py / test_reauth_reload.py
 ├── test_http.py / test_api_push.py / test_api_camera.py / test_api_history.py / test_api_sip.py / test_diagnostics.py
 ├── test_camera_*.py / test_call_camera.py / test_go2rtc_*.py
 ├── test_stream_manager*.py / test_sensor_rtsp_urls.py / test_config_flow_keep_warm.py
@@ -118,6 +118,7 @@ website/test/                       # 73 Vitest: compat/wizard/scenario/automati
 - `test_reauth_by_account_subscriber` — совпадение account+subscriber+name → обновление data → abort `reauth_successful`.
 - `test_reauth_into_another_account_leaves_entry_untouched` — нативный reauth в другой аккаунт → abort `wrong_account`, `entry.data` не изменён.
 - `test_reauth_keeps_the_stored_device` — нативный reauth сохраняет uuid и модель телефона записи.
+- `test_reauth_reload.py` — reauth загруженной записи (с go2rtc и без), с неизменными данными, после неудачного setup и устаревшая ветка повторного добавления: ровно одна перезагрузка и ни одного отчёта ядра `update listener` (A-148).
 - `test_missing_phone_abort` — переход в password без phone → abort `missing_phone`.
 - `test_missing_contract_abort` → abort `missing_contract`.
 
@@ -264,6 +265,8 @@ PYTHONPATH=. .venv/bin/pytest tests/ \
 | `async_setup_entry` для config-flow тестов | как в текущем `conftest.py` через patch |
 | go2rtc | direct mocked aiohttp context managers for exact method/query/error assertions |
 | Время / UUID | `freezegun`, `unittest.mock.patch("uuid.uuid4")` |
+
+`DeviceInfo` в тестах читается фикстурой `device_info_fields` из `conftest.py`, а не ключом: с HA 2026.11 это dataclass, и на 2026.12 чтение ключом из фрейма теста поднимает `RuntimeError` (A-147). Перед подъёмом current-плеча suite прогоняется на новом ядре: на 2026.11.3 и 2026.12.0b2 это делалось локально, с поправленной копией PHC и `import homeassistant` до PHC, — см. [`ha-compatibility.md`](../architecture/ha-compatibility.md#устаревшие-api-ядра).
 
 ## Acceptance Coverage
 

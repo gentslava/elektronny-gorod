@@ -1,4 +1,4 @@
-Status: Active Owner: Lead Architect Agent Last reviewed: 2026-11-30 (pre-release review 4.1.0..2d065a9: A-129..A-146, A-55/A-128 remediation in fix/pre-5.0-hardening, A-127 reconciled with master 2d065a9; review round 1: A-136 absolute session lifetime, A-138 test wait, A-129 answer past the window; CodeRabbit on PR #115: A-128 non-list answer, A-136 eviction of expired sessions)
+Status: Active Owner: Lead Architect Agent Last reviewed: 2026-11-30 (pre-release review 4.1.0..2d065a9: A-129..A-146, A-55/A-128 remediation in fix/pre-5.0-hardening, A-127 reconciled with master 2d065a9; review round 1: A-136 absolute session lifetime, A-138 test wait, A-129 answer past the window; CodeRabbit on PR #115: A-128 non-list answer, A-136 eviction of expired sessions; HA 2026.11/2026.12 compatibility: A-147..A-150)
 
 Source files:
 - `custom_components/elektronny_gorod/**`
@@ -1572,6 +1572,50 @@ Quality gates:
 - **Evidence:** карточка вызывает действия через `void this.hass?.callService(...)`. После A-110/A-129 действия отказывают ошибкой; HA показывает её всплывающим уведомлением, но rejection промиса в карточке не обработан — карточка не знает об отказе и не меняет своё состояние, а в консоли браузера остаётся unhandled rejection.
 - **Recommended fix:** обработать rejection: показать причину в карточке и не оставлять её в фазе соединения.
 
+## Findings совместимости с HA 2026.11 и 2026.12 (2026-11-30)
+
+> Источник — исследование `ha-expert` на HA 2026.11.3 и 2026.12.0b2: полный suite запускался на обоих ядрах (PHC под 2026.11+ нет, харнесс поправлен локально — см. [`ha-compatibility.md`](../architecture/ha-compatibility.md#устаревшие-api-ядра)). Правки A-147..A-149 совместимы с минимальной HA 2026.8.1. Минимум в 5.0 не поднимается; отложенное до его подъёма — A-150 и [`roadmap.md`](../roadmap.md).
+
+### A-147. `DeviceInfo` стал dataclass в HA 2026.11, доступ ключом устарел в 2026.12
+
+- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — ветка `fix/pre-5.0-hardening` (`9792a41`), pending merge.
+- **Severity:** **P2** — на 2026.12 строка `Detected that custom integration ... sets DeviceInfo['via_device_id']` на каждое устройство домофона (76 в suite); с 2027.12 запись ключом перестанет работать, и устройства потеряют привязку к адресу ([A-100](#a-100-камеры-и-замки-пропали-из-ha-после-обновления-ядра-до-20269)).
+- **Area:** `device.py` (`intercom_device_info`, бывший `linked_to_place`); тесты, читавшие `DeviceInfo` ключом.
+- **Evidence:** с 2026.11 `DeviceInfo` — dataclass с совместимым доступом как к словарю; 2026.12 помечает этот доступ устаревшим (`breaks_in_ha_version` 2027.12), а вне фрейма интеграции поднимает `RuntimeError`. `linked_to_place` дописывал `via_device_id` в собранный объект. Присвоить атрибут нельзя: на 2026.8–2026.10 `DeviceInfo` — `TypedDict`. Других чтений и записей `DeviceInfo` ключом в production нет. На 2026.12b2 падали `test_setup_does_not_use_deprecated_via_device`, `test_linked_to_place_omits_key_when_unknown`, `test_balance_sensor_device_name_matches_raw_place_id`, `test_indoor_camera_gets_its_own_model`.
+- **Как исправлено (`9792a41`):** связь с адресом передаётся в конструктор `DeviceInfo` через `**_place_link(...)` (типизированный `TypedDict`, чтобы pyright проверял ключ), и по-прежнему пропускается вместо `None`. Тесты читают поля фикстурой `device_info_fields` из `tests/conftest.py` (`as_dict()` на dataclass, словарь на старой линии). Новый `test_setup_reports_no_core_usage_of_integration` ловит любой отчёт ядра о коде интеграции при setup, а не только `via_device`.
+- **Проверка:** `tests/test_device_hierarchy.py`, `tests/test_camera_auto_recovery.py` на 2026.8.1, 2026.10.4, 2026.11.3 и 2026.12.0b2.
+
+### A-148. Повторный вход перезагружал запись дважды и вызывал предупреждение ядра
+
+- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — ветка `fix/pre-5.0-hardening` (`b11da6a`), pending merge.
+- **Severity:** **P2** — видимое пользователю: `WARNING` в журнале на каждом повторном входе (на 2026.8.1 с `breaks_in_ha_version` 2026.12, на 2026.12 — без срока) и лишний цикл выгрузки и загрузки записи.
+- **Area:** `config_flow.py` (`get_account`, `_async_update_and_reload`), `__init__.py:async_update_options`, `coordinator.py:operator_credentials`.
+- **Evidence:** reauth шёл через `async_update_reload_and_abort`, хотя у записи есть update listener. Ядро писало `has an update listener and should use it for scheduling a reload`; без go2rtc слушатель перезагружал запись из-за новых данных, а helper ставил вторую перезагрузку — две вместо одной. Устаревшая ветка «добавили тот же аккаунт ещё раз» делала `async_update_entry` и `async_reload` сама — тоже две, а заменяя данные целиком, теряла отметку миграции видимости и ключи FCM: миграция видимости шла заново, со сбросом отметок `disabled_by` и ещё двумя перезагрузками (всего три). Воспроизведено `tests/test_reauth_reload.py` на 2026.8.1 и 2026.12.0b2.
+- **Как исправлено (`b11da6a`):** обе ветки только дописывают данные (`async_update_and_abort`), а загруженную запись перезагружает её слушатель — канон ядра, как в `harmony` и `waqi`. Flow сам ставит перезагрузку, только когда слушатель не сработает: setup упал до его регистрации или данные не изменились (ядро слушатель не зовёт, а координатор после отказа в токене уже не опрашивает оператора). Слушатель с go2rtc применял политику публикации без перезагрузки при любом изменении записи; теперь он перезагружает запись, если учётные данные в ней разошлись с теми, из которых собран клиент координатора (`operator_credentials`), — иначе клиент остался бы со старым токеном. Abort `reauth_successful`/`wrong_account`, восстановление User-Agent и `operator_id` (S-14) и options flow go2rtc не изменились.
+- **Вне scope:** запись ключей FCM в `entry.data` (`fcm.py:_on_credentials_updated`) тоже будит слушатель; без go2rtc это одна перезагрузка записи после первой регистрации FCM, с go2rtc — ни одной. Поведение прежнее, правкой не затронуто.
+- **Проверка:** `tests/test_reauth_reload.py` (загруженная запись с go2rtc и без, неизменённые данные, запись после неудачного setup, устаревшая ветка: ровно одна перезагрузка и ни одной жалобы ядра), `test_new_operator_credentials_reload_even_with_live_policy`, прежние тесты reauth и options в `tests/test_config_flow.py`, `tests/test_stream_manager_lifecycle.py`.
+
+### A-149. Имя оператора не строкой роняло сущности устройства
+
+- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — ветка `fix/pre-5.0-hardening` (`a8d80c1`), pending merge.
+- **Severity:** **P3** — дрейф схемы оператора, в HAR не наблюдался; последствие — пропажа замка, камеры, событий и сенсора вызова без понятной причины.
+- **Area:** `coordinator.py` (`_access_control_rows`, `_append_camera_entries`, `_row_name`); потребители имени — `device.py:intercom_device_info`, `camera.py`, `event.py`, `lock.py`, `sensor.py`.
+- **Evidence:** имена домофонов, подъездов и камер шли из ответа без проверки типа и становились именами устройств. Ядро собирает `entity_id` склейкой имени устройства и сущности, поэтому число или объект давали `TypeError` в `entity_registry._async_get_full_entity_name` на каждой сущности устройства, хотя само устройство создавалось. Воспроизведено на 2026.8.1, 2026.11.3 и 2026.12.0b2 — поведение не новое. Предположение исследования о `TypeError` реестра устройств на 2026.12 для имени не подтвердилось: строгая проверка типов 2026.12 (`_validate_str`) касается `manufacturer`, `model`, `model_id`, `serial_number`, `sw_version`, `hw_version` и `configuration_url`, а их интеграция задаёт константами.
+- **Как исправлено (`a8d80c1`):** имя приводится к тексту на той же границе, где нормализуются строки домофонов и камер ([A-128](#a-128-повреждённая-строка-ответа-оператора-скрывает-камеры-адреса)): число становится строкой, объект — `None`, и срабатывает прежняя запасная подпись (id камеры; домофон без имени, как при отсутствующем поле).
+- **Проверка:** `test_non_text_operator_names_keep_entities` в `tests/test_device_hierarchy.py` (число и объект: устройства с текстовым именем или запасной подписью, сущности созданы, ни одной ошибки добавления).
+
+### A-150. Изменения ядра 2026.11 и 2026.12, отложенные до подъёма минимума
+
+- **Status:** 🔴 **OPEN** — P3 later, исследование `ha-expert` 2026-11-30; правки в 5.0 нет.
+- **Severity:** **P3** — сегодня ничего не ломают; часть требует минимальной HA выше 2026.8.1, часть — решения.
+- **Evidence и что сделать:**
+  - unload, вернувший `False`, с 2026.11 ядро поднимает как `ConfigEntryError`: проверить, что `async_unload_entry` не возвращает `False` на штатном пути, и решить, нужен ли явный отказ;
+  - `ir.async_create_issue(config_entry_id=…)` для FCM-issue — после подъёма минимума до линии, где параметр есть: issue будет сниматься вместе с записью;
+  - встроенный two-way audio камеры (Labs, 2026.11) — оценить как возможную замену собственного uplink-микрофона (ADR-0013), когда выйдет из Labs;
+  - `UpdateFailedUnreachable` (2026.12) — вариант `UpdateFailed` для недоступного источника; оценить для отказов оператора в координаторе после подъёма минимума;
+  - `category` в manifest — новое поле; выбрать категорию при следующем изменении manifest;
+  - около 600 предупреждений `coroutine ... MagicMock can't be awaited` в `fcm.py:298`, когда в окружении тестов установлен настоящий `firebase-messaging` — артефакт моков в тестах, не дефект кода; убрать при следующей правке тестов FCM.
+
 ## Maintenance rules (повтор)
 
 См. [`project-map.md#maintenance-rules`](../project/project-map.md#maintenance-rules).
@@ -1603,7 +1647,8 @@ Quality gates:
 | A-95 | mobile-app parity: private-camera settings (hardware evidence gate: HAR or live probe, else static-only; enums only observed) |
 | A-27..A-36, A-39..A-41, A-53 | по мере touch / документирование |
 | A-42, A-46 | информация (не задача) |
-| 🟡 A-55, 🟡 A-128 (остаток), 🟡 A-129..A-140 (`fix/pre-5.0-hardening`); 🔴 A-141..A-146 | доводка перед 5.0 ([план](../plans/2026-11-30-pre-5.0-hardening.md)); открытые — после релиза, по мере touch |
+| 🟡 A-55, 🟡 A-128 (остаток), 🟡 A-129..A-140, 🟡 A-147..A-149 (`fix/pre-5.0-hardening`); 🔴 A-141..A-146 | доводка перед 5.0 ([план](../plans/2026-11-30-pre-5.0-hardening.md)); открытые — после релиза, по мере touch |
+| 🔴 A-150 | подъём минимальной HA до 2026.11/2026.12 отдельным 5.x ([roadmap](../roadmap.md)) |
 
 ## Next reading
 
