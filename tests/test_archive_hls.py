@@ -944,6 +944,70 @@ async def test_hung_upstream_stops_immediately_without_waiting_for_network(
     release.set()
 
 
+async def test_live_session_tasks_do_not_hold_block_till_done_or_startup(
+    hass,
+) -> None:
+    """Задачи живой сессии — фоновые: ядро не ждёт поток архива.
+
+    Сессия живёт, пока её смотрят, а `async_block_till_done` и старт HA ждут
+    все обычные задачи. Остановка сессии и HA по-прежнему их гасит.
+    """
+    entry = _loaded_entry(hass)
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def _hung_aenter():
+        started.set()
+        await release.wait()
+
+    cm_hung = MagicMock()
+    cm_hung.__aenter__ = AsyncMock(side_effect=_hung_aenter)
+    cm_hung.__aexit__ = AsyncMock(return_value=False)
+    http_session = MagicMock()
+    http_session.get = MagicMock(return_value=cm_hung)
+    fake_av, _, _ = _fake_av_module(video_streams=[], audio_streams=[], packets=[])
+
+    def _blocking_open(pipe: _BytePipe, *_args: Any, **_kwargs: Any):
+        pipe.read(16)
+        raise EOFError("pipe closed")
+
+    fake_av.open = _blocking_open
+    sess = ArchiveHlsSession(
+        hass,
+        entry_id=entry.entry_id,
+        camera_id=_CAMERA_ID,
+        event_id="live",
+        coordinator=entry.runtime_data,
+    )
+    archive_sessions_by_id(hass)[sess.session_id] = sess
+
+    with (
+        patch(
+            "custom_components.elektronny_gorod.archive_hls.async_get_clientsession",
+            return_value=http_session,
+        ),
+        patch(
+            "custom_components.elektronny_gorod.archive_hls._import_av",
+            return_value=fake_av,
+        ),
+    ):
+        sess.start(_OPERATOR_URL)
+        await asyncio.wait_for(started.wait(), timeout=1.0)
+        await asyncio.wait_for(hass.async_block_till_done(), timeout=1.0)
+        assert sess.alive
+        tasks = {sess._upstream_task, sess._worker_task}
+        assert tasks <= hass._background_tasks
+
+        hass.bus.async_fire("homeassistant_stop")
+        await asyncio.wait_for(hass.async_block_till_done(), timeout=1.0)
+        await asyncio.wait_for(
+            asyncio.gather(*tasks, return_exceptions=True), timeout=1.0
+        )
+    assert sess.alive is False
+    assert not release.is_set()
+    release.set()
+
+
 def _build_synthetic_flv(
     av: Any,
     *,

@@ -750,11 +750,14 @@ class ArchiveHlsSession:
             return
         ensure_archive_stop_listener(self.hass)
         self.touch()
-        self._upstream_task = self.hass.async_create_task(
+        # Фоновые: сессия живёт, пока её смотрят, и ни старт HA, ни
+        # `async_block_till_done` не должны её ждать. Гасят их `stop()` при
+        # выгрузке и простое, а при остановке HA — `ensure_archive_stop_listener`.
+        self._upstream_task = self.hass.async_create_background_task(
             self._read_upstream(source_url),
             name=f"{DOMAIN}_archive_upstream_{self.camera_id}",
         )
-        self._worker_task = self.hass.async_create_task(
+        self._worker_task = self.hass.async_create_background_task(
             self._run_worker(),
             name=f"{DOMAIN}_archive_worker_{self.camera_id}",
         )
