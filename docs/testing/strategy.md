@@ -83,8 +83,8 @@ tests/
 ├── test_aidd_contracts.py
 └── entity, visibility, balance, DND, helpers и migration regressions
 
-frontend/test/                      # 62 Vitest: call card/history/mic/i18n/build
-website/test/                       # 73 Vitest: compat/wizard/scenario/automations/sync
+frontend/test/                      # Vitest: call card/history/mic/i18n/build
+website/test/                       # Vitest: compat/wizard/scenario/automations/sync/seo
 ```
 
 ## Coverage checklist по слоям

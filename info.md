@@ -2,9 +2,9 @@
 
 ![Logo](https://brands.home-assistant.io/elektronny_gorod/icon.png)
 
-# Elektronny Gorod & Dom.ru for Home Assistant
+# Dom.ru and Elektronny Gorod Intercom for Home Assistant
 
-Custom integration for the My Home — Elektronny Gorod (Novotelecom) and Umnyy Dom.ru mobile services.
+Free, open-source integration for Dom.ru (ER-Telecom, the Umnyy Dom.ru app) and Elektronny Gorod (Novotelecom, the My Home app) intercoms, cameras and locks. Both operators share one API, so there is no need to pick the operator: sign in with the phone or contract number of your account.
 
 ## Features
 
@@ -15,12 +15,11 @@ Custom integration for the My Home — Elektronny Gorod (Novotelecom) and Umnyy 
 - Answer and hang up SIP calls, watch and hear the visitor, and talk through a browser microphone using the ready-to-use `eg-intercom-call-card`.
 - Browse answered and missed call history with date/device filters, pagination, and combined timelines for multiple places or accounts.
 - Use new accepted/missed-call events in automations. Camera-motion history is available through a disabled-by-default entity that polls only when enabled.
+- Browse camera motion-event recordings in the Home Assistant media browser and play them with seeking.
 - Monitor balance, blocked status and days until blocking.
 - Control do-not-disturb settings for intercom and management-company calls.
 
-**4.0.1 is the recommended update for every 4.0.0 user.** It restores FCM doorbell delivery after an operator-side header format change and prevents a failed push connection from hanging Home Assistant or growing the log without bounds. Install 4.0.1 through HACS when offered, then restart Home Assistant; existing config entries do not need to be recreated or reauthenticated. See the [4.0.1 release notes](docs/releases/4.0.1.md).
-
-The 4.0 line adds call answering, two-way audio, event history, and opt-in external RTSP camera publishing. See the full [README](README.en_EN.md) and the original [4.0.0 feature overview](docs/releases/4.0.0.md).
+What changed in each version and how to upgrade: [latest release notes](https://github.com/gentslava/elektronny-gorod/releases/latest) and the full [release list](https://github.com/gentslava/elektronny-gorod/releases). Updates install through HACS and take effect after a Home Assistant restart. Setup, go2rtc, two-way audio and automation examples are in the full [README](https://github.com/gentslava/elektronny-gorod/blob/master/README.en_EN.md).
 
 ## Configuration
 - Use this button:<br>

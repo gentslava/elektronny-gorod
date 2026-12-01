@@ -56,7 +56,7 @@ Quality gates:
 | Release pipeline | [`.github/workflows/release.yaml`](../../.github/workflows/release.yaml) | разработчик | GitHub Actions |
 | Brand assets | brands.home-assistant.io/elektronny_gorod/ | разработчик (через PR в brands repo) | HA UI, README badge |
 | Пользовательская документация | [`README.md`](../../README.md) + [`README.en_EN.md`](../../README.en_EN.md) | разработчик | пользователь |
-| Краткая HACS feature card | [`info.md`](../../info.md), производна от README и latest release notes | разработчик | HACS-пользователь |
+| Краткий английский обзор | [`info.md`](../../info.md), производен от README и release notes; текущий HACS его не показывает — карточка репозитория в HACS рендерит `README.md` | разработчик | читатель репозитория |
 | Контент продуктового сайта | [`website/index.html`](../../website/index.html) + [`website/src/data/*`](../../website/src/data/) | разработчик сайта | GitHub Pages visitor |
 | Версия и release link сайта | [`manifest.json:version`](../../custom_components/elektronny_gorod/manifest.json#L18) + latest `docs/releases/X.Y.Z.md`; производные поля перечислены в [`website/docs/sync.md`](../../website/docs/sync.md) | release/docs owner | `website/index.html`, `website/src/data/project.ts` |
 | Публикация продуктового сайта | [`.github/workflows/website.yml`](../../.github/workflows/website.yml) | GitHub Actions | GitHub Pages |
