@@ -156,6 +156,19 @@ async def _to_sms_step(hass: HomeAssistant, operator: _Operator) -> dict[str, An
     return result
 
 
+def _our_log(caplog: pytest.LogCaptureFixture) -> str:
+    """Журнал только логгеров интеграции, на всех уровнях.
+
+    `caplog.text` содержит и чужие строки — время, длительности, порты, — и
+    короткий маркер вроде кода из SMS иногда совпадал с ними случайно (F-08).
+    """
+    return "\n".join(
+        record.getMessage()
+        for record in caplog.records
+        if record.name.startswith("custom_components.elektronny_gorod")
+    )
+
+
 def _assert_refusal_logged(
     caplog: pytest.LogCaptureFixture, status: int, error_code: str
 ) -> None:
@@ -166,8 +179,8 @@ def _assert_refusal_logged(
     assert any(
         str(status) in line and error_code in line for line in warnings
     ), warnings
-    assert _PHONE_DIGITS not in caplog.text
-    assert _CODE not in caplog.text
+    assert _PHONE_DIGITS not in _our_log(caplog)
+    assert _CODE not in _our_log(caplog)
 
 
 # ─── Подтверждение кода из SMS ─────────────────────────────────────────────
@@ -347,7 +360,7 @@ async def test_password_refusal_has_its_own_reason(
 
     assert result["errors"] == {CONF_PASSWORD: expected}
     _assert_refusal_logged(caplog, status, "88")
-    assert "hunter2" not in caplog.text
+    assert "hunter2" not in _our_log(caplog)
 
 
 # ─── Номер в любом формате ─────────────────────────────────────────────────
@@ -467,7 +480,7 @@ async def test_subscriber_refusal_is_a_form_error(
 
     assert result["errors"] == {CONF_PHONE: "unauthorized"}
     _assert_refusal_logged(caplog, 401, "401")
-    assert "MHAT-pasted" not in caplog.text
+    assert "MHAT-pasted" not in _our_log(caplog)
 
 
 async def test_no_places_is_a_form_error(
