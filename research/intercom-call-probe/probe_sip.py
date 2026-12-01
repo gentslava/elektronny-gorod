@@ -1,6 +1,6 @@
 """Проба канала SIP — REGISTER на домофон-registrar, детект входящего INVITE.
 
-Это проверенный экосистемой domru путь (domru-webhook/domru-ha/z81/homey):
+Это путь, которым пользуются сторонние клиенты Дом.ру:
   POST /rest/v1/places/{placeId}/accesscontrols/{acId}/sipdevices {installationId}
     → {data:{login,password,realm}}, realm = {acId}.intercom.2090000.ru
   → SIP REGISTER (Digest MD5) на realm:5060/UDP
