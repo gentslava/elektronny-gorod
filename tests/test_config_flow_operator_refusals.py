@@ -19,7 +19,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from aiohttp import ClientResponse
+from aiohttp import ClientResponse, ClientResponseError
 
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import CONF_NAME
@@ -76,6 +76,10 @@ _PLACES_PATH = "/rest/v3/subscriber-places"
 _PROFILE_PATH = "/rest/v1/subscribers/profiles"
 
 
+# Тело, которое `json()` разобрать не может: обрыв или HTML вместо JSON.
+_BROKEN_BODY = object()
+
+
 def _response(method: str, url: str, status: int, payload: Any) -> MagicMock:
     response = MagicMock(spec=ClientResponse)
     response.status = status
@@ -84,7 +88,10 @@ def _response(method: str, url: str, status: int, payload: Any) -> MagicMock:
     response.method = method
     response.url = url
     response.headers = {"Content-Type": "application/json"}
-    response.json = AsyncMock(return_value=payload)
+    if payload is _BROKEN_BODY:
+        response.json = AsyncMock(side_effect=ValueError("not json"))
+    else:
+        response.json = AsyncMock(return_value=payload)
     return response
 
 
@@ -94,6 +101,7 @@ class _Operator:
     def __init__(self) -> None:
         self.routes: dict[tuple[str, str], list[Any]] = {}
         self.requests: list[tuple[str, str, Any]] = []
+        self.responses: list[MagicMock] = []
 
     def reply(self, method: str, path: str, status: int, payload: Any = None) -> None:
         self.routes.setdefault((method, path), []).append((status, payload))
@@ -110,7 +118,9 @@ class _Operator:
         if isinstance(answer, BaseException):
             raise answer
         status, payload = answer
-        return _response(method, url, status, payload)
+        response = _response(method, url, status, payload)
+        self.responses.append(response)
+        return response
 
     async def get(self, url: str, **kwargs: Any) -> Any:
         return await self._call("GET", url, **kwargs)
@@ -236,6 +246,8 @@ async def test_error_code_3002_is_a_wrong_code_whatever_the_status(
         (504, None, "planned_work"),
         (500, {"errorCode": "6"}, "unknown_status"),
         (418, "не JSON", "unknown_status"),
+        # Плановые работы проверяются раньше `errorCode` (static `zf0`).
+        (503, {"errorCode": "3002"}, "planned_work"),
     ],
 )
 async def test_sms_confirmation_refusal_has_its_own_reason(
@@ -298,6 +310,57 @@ async def test_sms_confirmation_network_failure(
     )
 
     assert result["errors"] == {CONF_SMS: "cannot_connect"}
+
+
+async def test_unparsed_operator_answer_is_not_a_network_failure(
+    hass: HomeAssistant, operator: _Operator
+) -> None:
+    """`ClientResponseError` без статуса — ответ был, связь есть (F-12)."""
+    result = await _to_sms_step(hass, operator)
+    operator.fail(
+        "POST", _SMS_CONFIRM, ClientResponseError(MagicMock(), (), message="bad")
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_SMS: _CODE}
+    )
+
+    assert result["errors"] == {CONF_SMS: "unknown_status"}
+
+
+async def test_refusal_body_is_released_even_if_unreadable(
+    hass: HomeAssistant, operator: _Operator, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Тело отказа читается и освобождается; нечитаемое — код `unknown` (F-11)."""
+    result = await _to_sms_step(hass, operator)
+    operator.reply("POST", _SMS_CONFIRM, 406, _BROKEN_BODY)
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_SMS: _CODE}
+    )
+
+    assert result["errors"] == {CONF_SMS: "invalid_code"}
+    refusal = operator.responses[-1]
+    refusal.json.assert_awaited_once()
+    refusal.release.assert_called_once_with()
+    _assert_refusal_logged(caplog, 406, "errorCode=unknown")
+
+
+async def test_unsafe_error_code_is_not_logged(
+    hass: HomeAssistant, operator: _Operator, caplog: pytest.LogCaptureFixture
+) -> None:
+    """`errorCode` с переводом строки и номером в журнал не попадает (F-10)."""
+    result = await _to_sms_step(hass, operator)
+    operator.reply(
+        "POST", _SMS_CONFIRM, 406, {"errorCode": f"x\n{_PHONE_DIGITS}"}
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_SMS: _CODE}
+    )
+
+    assert result["errors"] == {CONF_SMS: "invalid_code"}
+    _assert_refusal_logged(caplog, 406, "errorCode=unknown")
 
 
 # ─── Запрос SMS и пароль ───────────────────────────────────────────────────
