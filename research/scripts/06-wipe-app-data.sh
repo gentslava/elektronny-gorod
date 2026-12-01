@@ -33,7 +33,7 @@ case "${1:-}" in
 esac
 
 require_var APP_PACKAGE
-require_adb_serial
+require_emulator_serial
 
 # Пути установленных APK пакета (base + split), по одному на строку.
 apk_paths() {

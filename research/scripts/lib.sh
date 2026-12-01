@@ -107,6 +107,17 @@ require_adb_serial() {
     export ADB_SERIAL
 }
 
+# Как require_adb_serial, но только для эмулятора: скрипты, которые
+# перезапускают AVD или удаляют приложение, не должны дойти до реального
+# телефона, оставшегося в ADB_SERIAL. Ставит EMULATOR_PORT.
+require_emulator_serial() {
+    require_adb_serial
+    [[ "$ADB_SERIAL" =~ ^emulator-([0-9]+)$ ]] \
+        || die "ADB_SERIAL=$ADB_SERIAL — не эмулятор; скрипт работает только с AVD"
+    EMULATOR_PORT="${BASH_REMATCH[1]}"
+    export EMULATOR_PORT
+}
+
 # adb_dev <adb args...> — adb -s $ADB_SERIAL с таймаутом ADB_TIMEOUT.
 # Долгие операции: `ADB_TIMEOUT=300 adb_dev install ...`. В сообщение о
 # таймауте попадает только подкоманда: аргументы могут быть секретами

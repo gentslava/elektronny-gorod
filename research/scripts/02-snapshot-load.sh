@@ -32,10 +32,7 @@ fi
 
 require_cmd emulator
 require_var AVD_NAME
-require_adb_serial
-[[ "$ADB_SERIAL" =~ ^emulator-([0-9]+)$ ]] \
-    || die "ADB_SERIAL=$ADB_SERIAL — не эмулятор; baseline грузится только в AVD"
-EMULATOR_PORT="${BASH_REMATCH[1]}"
+require_emulator_serial
 
 AVD_DIR=$(avd_dir "$AVD_NAME")
 SNAPSHOT_PB="$AVD_DIR/snapshots/$BASELINE_SNAPSHOT/snapshot.pb"

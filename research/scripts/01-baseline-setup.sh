@@ -38,9 +38,7 @@ if [[ ! -f "$PATCHED_APK" ]]; then
 fi
 
 require_var AVD_NAME
-require_adb_serial
-[[ "$ADB_SERIAL" =~ ^emulator-([0-9]+)$ ]] || die "ADB_SERIAL=$ADB_SERIAL — не эмулятор"
-EMULATOR_PORT="${BASH_REMATCH[1]}"
+require_emulator_serial
 
 if avd_is_play_image "$AVD_NAME"; then
     WRITABLE="no"
