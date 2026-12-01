@@ -56,12 +56,12 @@ Quality gates:
 
 | Поле | Текущее | Замечание |
 |---|---|---|
-| `name` | `Электронный город` | ✅ |
+| `name` | `Электронный город и Дом.ру` | ✅ — имя карточки репозитория в HACS; имя интеграции в HA задаёт `manifest.json` |
 | `homeassistant` | `2026.8.1` | ✅ — `DeviceInfo.via_device_id` (иерархия устройств) появился в 2026.8 |
 | `zip_release` | `true` | ✅ |
 | `filename` | `elektronny_gorod.zip` | ✅ |
 | `country` | `RU` | ✅ |
-| `render_readme` | ❌ | можно добавить |
+| `render_readme` | ❌ | не нужно: текущий HACS ни на что его не использует и в карточке репозитория всегда показывает `README.md` (`async_get_info_file_contents` ищет только README) |
 
 ## Config Flow
 
