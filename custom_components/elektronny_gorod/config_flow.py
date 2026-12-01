@@ -149,6 +149,13 @@ class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
                     contracts = res.get("contracts")
                     if not contracts:
                         errors[CONF_PHONE] = "no_contracts"
+                    elif res.get("single"):
+                        # Ответ 307: договор один, выбирать нечего — как в
+                        # приложении, сразу SMS по нему.
+                        self.contracts = contracts
+                        await self.api.request_sms_code(contracts[0])
+                        self.contract = contracts[0]
+                        return await self.async_step_sms()
                     else:
                         self.contracts = contracts
                         return await self.async_step_contract()

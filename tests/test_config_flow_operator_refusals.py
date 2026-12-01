@@ -474,6 +474,68 @@ async def _to_sms_step_typed(
     )
 
 
+# ─── Один договор: ответ 307 ───────────────────────────────────────────────
+#
+# Приложение 9.12.0 (static: обработчик ответа `GET auth/v2/login/{login}`)
+# на 307 разбирает тело как один `ContractAddressRaw` и сразу открывает ввод
+# кода по нему, без экрана выбора адреса; SMS запрашивается тем же
+# `POST auth/v2/confirmation/{login}`, что и после выбора договора.
+
+
+async def test_single_contract_goes_straight_to_sms(
+    hass: HomeAssistant, operator: _Operator, mock_setup_entry
+) -> None:
+    operator.reply("GET", _LOGIN, 307, _CONTRACT)
+    operator.reply("POST", _SMS_REQUEST, 200)
+    operator.reply("POST", _SMS_CONFIRM, 200, _TOKENS)
+    operator.reply("GET", _PLACES_PATH, 200, _places(_OWN))
+
+    result = await _submit_phone(hass, _PHONE_DIGITS)
+
+    assert result["step_id"] == "sms", result.get("errors")
+    assert operator.body(_SMS_REQUEST) == {
+        "accountId": _CONTRACT["accountId"],
+        "address": _CONTRACT["address"],
+        "operatorId": _CONTRACT["operatorId"],
+        "subscriberId": str(_CONTRACT["subscriberId"]),
+        "placeId": _CONTRACT["placeId"],
+    }
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_SMS: _CODE}
+    )
+    result = await _finish(hass, result)
+
+    assert result["title"] == "Ivan (1000001)"
+    assert result["data"][CONF_SUBSCRIBER_ID] == 2000002
+    assert operator.paths() == [_LOGIN, _SMS_REQUEST, _SMS_CONFIRM, _PLACES_PATH]
+
+
+async def test_single_contract_sms_refusal_is_shown_on_phone_form(
+    hass: HomeAssistant, operator: _Operator
+) -> None:
+    """Экрана выбора нет, поэтому отказ запроса SMS — в форме телефона."""
+    operator.reply("GET", _LOGIN, 307, _CONTRACT)
+    operator.reply("POST", _SMS_REQUEST, 429, {"errorCode": "5"})
+
+    result = await _submit_phone(hass, _PHONE_DIGITS)
+
+    assert result["step_id"] == "user"
+    assert result["errors"] == {CONF_PHONE: "limit_exceeded"}
+
+
+async def test_single_contract_body_not_an_object_is_unknown(
+    hass: HomeAssistant, operator: _Operator
+) -> None:
+    """Тело 307 не объект договора — как у приложения, неизвестный ответ."""
+    operator.reply("GET", _LOGIN, 307, [_CONTRACT])
+
+    result = await _submit_phone(hass, _PHONE_DIGITS)
+
+    assert result["errors"] == {CONF_PHONE: "unknown_status"}
+    assert operator.paths() == [_LOGIN]
+
+
 async def test_contract_login_is_sent_as_typed(
     hass: HomeAssistant, operator: _Operator
 ) -> None:

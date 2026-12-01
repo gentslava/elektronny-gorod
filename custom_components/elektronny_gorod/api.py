@@ -299,6 +299,17 @@ class ElektronnyGorodAPI:
                 contracts = await response.json()
                 return {"password": False, "contracts": contracts}
 
+            # Один договор: приложение 9.12.0 (static, разбор ответа
+            # `auth/v2/login`) берёт из тела один `ContractAddressRaw` и сразу
+            # запрашивает SMS по нему, без экрана выбора. Как редирект 307 не
+            # следуется ни там, ни здесь: OkHttp и aiohttp идут по 307 только
+            # при заголовке `Location`, а без него отдают ответ как есть.
+            if response.status == 307:
+                contract = await response.json()
+                if not isinstance(contract, dict):
+                    raise ValueError("unknown_status")
+                return {"password": False, "contracts": [contract], "single": True}
+
             if response.status == 200:
                 return {"password": True, "contracts": []}
 
