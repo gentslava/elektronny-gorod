@@ -13,8 +13,10 @@
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
+import re
 from collections.abc import Iterator
 from types import SimpleNamespace
 from typing import Any
@@ -25,6 +27,7 @@ from aiohttp import ClientError, ClientResponse
 
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from test_coordinator_assembly import _api, _coordinator
 from test_operator_failures import _make_config_entry
@@ -438,10 +441,28 @@ _OWN_CAMERA = 9001
 
 # Перечисления оператора: им выгрузку покидать можно, остальным — нет.
 _ENUMS = {
-    "ACCESS_CONTROL_CAMERA", "SOMETHING_NEW", "Соседние подъезды", "Прочее",
+    "ACCESS_CONTROL_CAMERA", "SOMETHING_NEW", "Соседние подъезды",
     "NEIGHBOR_CAMERAS", "NEIGHBORING_ENTRANCE", "PUBLIC_CAMERAS", "PUBLIC_CAMERA",
     "CONTINUOUS",
 }
+
+# Ключи-данные: номер, UUID, телефон, отрицательное и дробное число, адрес.
+# Имени поля они не похожи и открытыми выйти не должны — ни в схеме, ни в
+# наборе ключей сводки. `title`/`type` элемента — не перечисление секции:
+# с открытыми на всех уровнях ключами (мутант `deep=True`) они бы вышли.
+_DATA_KEYS = {
+    "8765432": True,
+    "3f2b6c1e-0a4d-4e8b-9c1d-2f3e4a5b6c7d": True,
+    "+79991234567": True,
+    "-5": True,
+    "12.5": True,
+    "ул. Ключевая 7": True,
+    "title": "Заголовок-Элемента-Секрет",
+    "type": "SECRET_ENTITY_ENUM",
+}
+_ODD_TYPE = "Тип-Секрет-Кириллица"
+_LONG_TYPE = "LONG_" + "X" * 70
+_FIELD_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 def _own_access_controls() -> list:
@@ -471,6 +492,7 @@ def _diagnostic_sections() -> list:
                     name="Подъезд-Б-Секрет",
                     quota=604814,
                     timeZone=25218,
+                    **_DATA_KEYS,
                 ),
                 _neighbor(
                     externalCameraId=str(_OWN_CAMERA),
@@ -483,7 +505,10 @@ def _diagnostic_sections() -> list:
                 ),
             ],
         },
-        {"order": 7352, "title": "Прочее", "type": "SOMETHING_NEW", "entities": []},
+        {"order": 7352, "title": "Прочее-Секретная-Подпись", "type": "SOMETHING_NEW", "entities": []},
+        {"type": _ODD_TYPE, "entities": []},
+        {"type": _LONG_TYPE, "entities": []},
+        [{"title": "Вложенный-Заголовок-Секрет", "type": "ACCESS_CONTROL_CAMERA"}],
     ]
 
 
@@ -497,7 +522,11 @@ def _diagnostic_screens() -> dict:
         {
             "type": "PUBLIC_CAMERAS",
             "entities": [],
-            "hidden": [{"id": 5551234, "type": "PUBLIC_CAMERA"}],
+            "hidden": [
+                {"id": 5551234, "type": "PUBLIC_CAMERA"},
+                {"id": 5551235, "type": "тип-скрытия-секрет",
+                 "9a8b7c6d-1e2f-4a3b-8c9d-0e1f2a3b4c5d": True},
+            ],
         },
     ]}
 
@@ -517,8 +546,11 @@ def _diagnostic_api() -> MagicMock:
 
 
 def _leaves(value: Any) -> Iterator[Any]:
+    """Every scalar of an answer, and every key that is not a field name."""
     if isinstance(value, dict):
-        for item in value.values():
+        for key, item in value.items():
+            if not _FIELD_NAME.fullmatch(key):
+                yield key
             yield from _leaves(item)
     elif isinstance(value, list):
         for item in value:
@@ -528,7 +560,7 @@ def _leaves(value: Any) -> Iterator[Any]:
 
 
 def _secret_values() -> set[str]:
-    """Every string and number of the synthetic answers except operator enums."""
+    """Every string, number and data key of the synthetic answers except enums."""
     sources = [
         _diagnostic_sections(), _diagnostic_screens(), _own_access_controls(),
         _PLACE, "ул. Секретная 1", "CAM-PUB-SECRET", "Двор-Секрет", 6661,
@@ -547,14 +579,22 @@ def _assert_no_secret(blob: str) -> None:
 
 _EXPECTED_SUMMARY = {
     "places": 1,
-    "sections_by_type": {"ACCESS_CONTROL_CAMERA": 1, "SOMETHING_NEW": 1},
+    "sections_by_type": {
+        "ACCESS_CONTROL_CAMERA": 1,
+        "SOMETHING_NEW": 1,
+        f"<str len={len(_ODD_TYPE)}>": 1,
+        f"<str len={len(_LONG_TYPE)}>": 1,
+    },
     "neighbor_entities": 3,
     "without_external_camera_id": 1,
     "service_not_activated": 1,
     "video_not_allowed": 1,
     "skipped_by_tariff": 1,
     "neighbor_cameras": 1,
-    "entity_keys": sorted(_neighbor()),
+    "entity_keys": sorted(
+        {*_neighbor(), "title", "type"}
+        | {f"<key: str len={len(k)}>" for k in _DATA_KEYS if k not in ("title", "type")}
+    ),
 }
 
 
@@ -587,7 +627,7 @@ async def test_sections_schema_rebuilds_the_answer_without_values(
     [place] = coordinator.screen_sections["places"]
     assert place["place"] == 1
     sections = place["screen_sections"]
-    assert sections["type"] == "list" and sections["len"] == 2
+    assert sections["type"] == "list" and sections["len"] == 5
     section = sections["items"][0]["keys"]
     assert list(section) == ["order", "title", "type", "entities"]
     assert section["type"] == {"type": "str", "value": "ACCESS_CONTROL_CAMERA"}
@@ -601,6 +641,8 @@ async def test_sections_schema_rebuilds_the_answer_without_values(
     assert rows[0]["keys"]["allowVideo"] == {"type": "bool", "value": True}
     assert rows[0]["keys"]["recordType"] == {"type": "str", "len": len("CONTINUOUS")}
     assert rows[1]["keys"]["externalCameraId"] == {"type": "null", "value": None}
+    assert rows[1]["keys"]["title"] == {"type": "str", "len": len(_DATA_KEYS["title"])}
+    assert rows[1]["keys"]["<key 11: str len=7>"] == {"type": "bool", "value": True}
     assert rows[2]["keys"]["accessControlId"] == {
         "type": "int", "digits": 4, "matches": "own_access_control",
     }
@@ -639,6 +681,34 @@ async def test_sections_diagnostics_and_log_leak_no_value(
     logged = json.loads(lines[0].split(": ", 1)[1])
     assert logged == coordinator.screen_sections
     _assert_no_secret(lines[0])
+
+
+async def test_sections_summary_is_per_tick(hass: HomeAssistant, caplog) -> None:
+    """Сводка — за один опрос: второй цикл её не удваивает."""
+    _, coordinator = await _diagnostic_tick(hass, caplog)
+    await coordinator._async_update_data()
+
+    assert coordinator.screen_sections["summary"] == _EXPECTED_SUMMARY
+
+
+@pytest.mark.parametrize(
+    "second_tick",
+    [
+        pytest.param({"return_value": []}, id="no-places"),
+        pytest.param({"side_effect": ClientError("нет ответа")}, id="places-failed"),
+    ],
+)
+async def test_sections_diagnostics_do_not_outlive_their_tick(
+    hass: HomeAssistant, caplog, second_tick: dict[str, Any]
+) -> None:
+    """Опрос без мест или прерванный не оставляет в выгрузке прошлую схему."""
+    _, coordinator = await _diagnostic_tick(hass, caplog)
+    coordinator._api.query_places = AsyncMock(**second_tick)
+
+    with contextlib.suppress(UpdateFailed):
+        await coordinator._async_update_data()
+
+    assert coordinator.screen_sections is None
 
 
 async def test_failed_sections_are_not_counted_as_answered(hass: HomeAssistant) -> None:

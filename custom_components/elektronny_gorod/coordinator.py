@@ -52,7 +52,7 @@ from .const import (
     LOGGER,
 )
 from .helpers import dedupe_by_id
-from .response_schema import OwnIds, response_schemas
+from .response_schema import OwnIds, enum_or_mask, masked_key, response_schemas
 from .user_agent import UserAgent
 
 _T = TypeVar("_T")
@@ -319,6 +319,9 @@ class ElektronnyGorodUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ⚠️ Race-safety: serial по places (см. module docstring).
         """
         self._waf_blocked_this_tick = False
+        # Опрос без мест или прерванный не должен оставить в выгрузке схему
+        # прошлого опроса: она описывала бы ответ, которого уже нет.
+        self.screen_sections = None
         self._sections_shape = _SectionsShape()
         self._tick_responses = {}
         places = await self._fetch_places()
@@ -972,8 +975,9 @@ class _SectionsShape:
     """Форма ответов `screen-sections` за опрос: счётчики и ключи, без значений.
 
     Идентификаторы, имена и заголовки секций сюда не попадают: выгрузку
-    диагностики человек выкладывает в issue. Тип секции — перечисление
-    оператора, а не данные абонента.
+    диагностики человек выкладывает в issue. Тип секции и ключи элемента
+    проходят ту же маску, что схема (`response_schema`): открыты только
+    перечисление и имя поля, ключ-номер или длинный тип — маской.
     """
 
     places: int = 0
@@ -990,18 +994,13 @@ class _SectionsShape:
         """Count one place answer."""
         self.places += 1
         for section in _dict_rows(sections):
-            section_type = section.get("type")
-            self.sections_by_type[
-                section_type
-                if isinstance(section_type, str)
-                else f"<{type(section_type).__name__}>"
-            ] += 1
+            self.sections_by_type[enum_or_mask(section.get("type"))] += 1
         for row in _neighbor_rows(sections):
             self._add_row(row)
 
     def _add_row(self, row: Mapping[str, Any]) -> None:
         self.neighbor_entities += 1
-        self.entity_keys.update(key for key in row if isinstance(key, str))
+        self.entity_keys.update(masked_key(key) for key in row)
         self.service_not_activated += row.get("serviceActivated") is not True
         self.video_not_allowed += row.get("allowVideo") is not True
         if _neighbor_camera_id(row) is None:
