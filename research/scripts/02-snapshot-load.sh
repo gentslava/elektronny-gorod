@@ -164,6 +164,9 @@ start_emulator() {
     echo "→ Ожидание boot completed (до ${EMULATOR_BOOT_TIMEOUT} с)..."
     local waited=0 boot
     while ((waited < EMULATOR_BOOT_TIMEOUT)); do
+        # Сначала пауза: сразу после `nohup … &` процесса qemu ещё может не быть.
+        sleep 2
+        ((waited += 2))
         if [[ -z "$(avd_processes)" ]]; then
             tail -20 "$EMULATOR_LOG" >&2 || true
             die "Эмулятор завершился при старте (см. $EMULATOR_LOG)"
@@ -171,8 +174,6 @@ start_emulator() {
         boot=$(run_with_timeout 10 adb -s "$ADB_SERIAL" shell getprop sys.boot_completed \
             </dev/null 2>/dev/null | tr -d '\r') || true
         [[ "$boot" == "1" ]] && { echo "✓ Device ready"; return 0; }
-        sleep 2
-        ((waited += 2))
     done
     die "Эмулятор не загрузился за ${EMULATOR_BOOT_TIMEOUT} с (см. $EMULATOR_LOG)"
 }
