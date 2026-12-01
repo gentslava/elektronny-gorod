@@ -127,7 +127,7 @@ if [[ -z "$STATE" ]]; then
 else
     [[ "$STATE" == "device" ]] \
         || die "$ADB_SERIAL в состоянии '$STATE'. Дождись загрузки или перезапусти эмулятор"
-    RUNNING_AVD=$(adb_dev emu avd name </dev/null | tr -d '\r' | head -1)
+    RUNNING_AVD=$(adb_dev emu avd name | tr -d '\r' | head -1)
     [[ "$RUNNING_AVD" == "$AVD_NAME" ]] \
         || die "На $ADB_SERIAL запущен AVD '$RUNNING_AVD', а baseline — для '$AVD_NAME'"
 
@@ -137,7 +137,7 @@ else
     fi
     if [[ "$RUNNING_WRITABLE" != "$WRITABLE" ]]; then
         echo "→ Эмулятор запущен с -writable-system=$RUNNING_WRITABLE, baseline снят с $WRITABLE — перезапускаю."
-        adb_dev emu kill </dev/null >/dev/null || true
+        adb_dev emu kill >/dev/null || true
         wait_serial_gone
         start_emulator
     else
@@ -149,12 +149,12 @@ fi
 
 # Uptime гостя, целые секунды.
 guest_uptime() {
-    adb_dev shell cat /proc/uptime </dev/null | tr -d '\r' | awk '{print int($1)}'
+    adb_dev shell cat /proc/uptime | tr -d '\r' | awk '{print int($1)}'
 }
 
 # VM clock snapshot-а (секунды) из `snapshot list`; пусто — не найден.
 snapshot_vm_clock() {
-    adb_dev emu avd snapshot list </dev/null | tr -d '\r' \
+    adb_dev emu avd snapshot list | tr -d '\r' \
         | awk -v tag="$BASELINE_SNAPSHOT" '$2 == tag {
             split($NF, t, ":")
             print int(t[1] * 3600 + t[2] * 60 + t[3])
@@ -168,14 +168,14 @@ SNAP_CLOCK=$(snapshot_vm_clock)
 PRE_UPTIME=$(guest_uptime)
 
 echo "→ Loading snapshot '$BASELINE_SNAPSHOT'..."
-LOAD_OUT=$(ADB_TIMEOUT=300 adb_dev emu avd snapshot load "$BASELINE_SNAPSHOT" </dev/null 2>&1 \
+LOAD_OUT=$(ADB_TIMEOUT=300 adb_dev emu avd snapshot load "$BASELINE_SNAPSHOT" 2>&1 \
     | tr -d '\r') || true
 printf '%s\n' "$LOAD_OUT" | sed 's/^/  /'
 if grep -q '^KO' <<< "$LOAD_OUT" || ! grep -qx 'OK' <<< "$LOAD_OUT"; then
     die "Snapshot '$BASELINE_SNAPSHOT' не загружен. Если ошибка про 'does not have the requested snapshot' — режим эмулятора не совпадает с baseline (задай EMULATOR_WRITABLE_SYSTEM=yes|no)"
 fi
 
-ADB_TIMEOUT=120 adb_dev wait-for-device </dev/null
+ADB_TIMEOUT=120 adb_dev wait-for-device
 POST_UPTIME=$(guest_uptime)
 
 # После load гость продолжает с момента save: uptime ≈ VM clock snapshot-а

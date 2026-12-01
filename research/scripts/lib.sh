@@ -122,10 +122,15 @@ require_emulator_serial() {
 # Долгие операции: `ADB_TIMEOUT=300 adb_dev install ...`. В сообщение о
 # таймауте попадает только подкоманда: аргументы могут быть секретами
 # (`shell input text <пароль>` в 07-auth-flow.sh).
+#
+# stdin всегда /dev/null: GNU timeout запускает команду в своей process
+# group, и `adb shell`, читающий терминал, останавливается по SIGTTIN; в
+# циклах `while read` adb к тому же съедал бы ввод цикла. Ни одному вызову
+# в скриптах stdin не нужен.
 adb_dev() {
     [[ -n "$ADB_SERIAL" ]] || require_adb_serial
     local rc=0
-    run_with_timeout "$ADB_TIMEOUT" adb -s "$ADB_SERIAL" "$@" || rc=$?
+    run_with_timeout "$ADB_TIMEOUT" adb -s "$ADB_SERIAL" "$@" </dev/null || rc=$?
     if [[ "$rc" -eq 124 ]]; then
         echo "❌ adb $1 ($ADB_SERIAL): нет ответа за ${ADB_TIMEOUT} с" >&2
     fi
@@ -145,7 +150,7 @@ adb_serial_state() {
 # PII: dumpsys account читается в переменную и никогда не печатается.
 
 _dumpsys_account() {
-    adb_dev shell dumpsys account </dev/null | tr -d '\r'
+    adb_dev shell dumpsys account | tr -d '\r'
 }
 
 # Тип аккаунта приложения: APP_ACCOUNT_TYPE или type authenticator-а,

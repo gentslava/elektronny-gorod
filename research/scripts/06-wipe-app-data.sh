@@ -37,7 +37,7 @@ require_emulator_serial
 
 # Пути установленных APK пакета (base + split), по одному на строку.
 apk_paths() {
-    adb_dev shell pm path "$APP_PACKAGE" </dev/null | tr -d '\r' | sed -n 's/^package://p'
+    adb_dev shell pm path "$APP_PACKAGE" | tr -d '\r' | sed -n 's/^package://p'
 }
 
 [[ "$(adb_serial_state)" == "device" ]] || die "$ADB_SERIAL не подключён (adb devices)"
@@ -87,7 +87,7 @@ reinstall_app() {
     echo "→ Снимаю APK с устройства → $apk_dir"
     while IFS= read -r p; do
         [[ -n "$p" ]] || continue
-        ADB_TIMEOUT=300 adb_dev pull "$p" "$apk_dir/$(basename "$p")" </dev/null >/dev/null
+        ADB_TIMEOUT=300 adb_dev pull "$p" "$apk_dir/$(basename "$p")" >/dev/null
         [[ -s "$apk_dir/$(basename "$p")" ]] || die "Не снят $(basename "$p")"
         files+=("$apk_dir/$(basename "$p")")
     done <<< "$paths"
@@ -96,7 +96,7 @@ reinstall_app() {
     # Подсказка взводится до uninstall: при таймауте adb пакет на устройстве
     # мог успеть удалиться.
     RESTORE_CMD="adb -s $ADB_SERIAL install-multiple $apk_dir/*.apk"
-    out=$(ADB_TIMEOUT=120 adb_dev uninstall "$APP_PACKAGE" </dev/null 2>&1 | tr -d '\r') || true
+    out=$(ADB_TIMEOUT=120 adb_dev uninstall "$APP_PACKAGE" 2>&1 | tr -d '\r') || true
     if ! grep -q '^Success' <<< "$out"; then
         # Пакет на месте — восстанавливать нечего.
         [[ -z "$(apk_paths)" ]] || RESTORE_CMD=""
@@ -109,7 +109,7 @@ reinstall_app() {
     fi
 
     echo "→ Ставлю те же APK обратно..."
-    out=$(ADB_TIMEOUT=300 adb_dev install-multiple "${files[@]}" </dev/null 2>&1 | tr -d '\r') || true
+    out=$(ADB_TIMEOUT=300 adb_dev install-multiple "${files[@]}" 2>&1 | tr -d '\r') || true
     grep -q '^Success' <<< "$out" || die "install-multiple не удался: $out"
     RESTORE_CMD=""
     rm -rf "$apk_dir"
@@ -120,7 +120,7 @@ if [[ -n "$ACCOUNT_TYPE" ]] && (($(app_account_count "$ACCOUNT_TYPE") > 0)); the
     echo "→ Аккаунт type=$ACCOUNT_TYPE есть в AccountManager; pm clear его не удалит."
     reinstall_app
 else
-    adb_dev shell pm clear "$APP_PACKAGE" </dev/null
+    adb_dev shell pm clear "$APP_PACKAGE"
     echo "✓ Data $APP_PACKAGE очищена."
 fi
 
