@@ -175,7 +175,7 @@ To remove the integration itself rather than one account: open "Электрон
 - Request and enter an SMS code or password for authentication.
 - Add available intercoms, cameras and locks.
 - Get previews and streams from intercoms and cameras.
-- **Neighbouring-entrance cameras** — the ones the app shows in its "Neighbouring entrances" («Соседние подъезды») section. Each is a separate device under the address device, with no lock and no doorbell. Only cameras whose video the app actually shows are added: if the operator asks you to subscribe to a plan or the camera is unavailable, there is no entity. A neighbour hidden in the app is hidden in Home Assistant too.
+- **Neighbouring-entrance cameras** — the ones the app shows in its "Neighbouring entrances" («Соседние подъезды») section. Each is a separate device under the address device, with no lock and no doorbell. Only cameras whose video the app actually shows are added: if the operator asks you to subscribe to a plan or the camera is unavailable, there is no entity. A neighbour hidden in the app is hidden in Home Assistant too after the integration is reloaded or Home Assistant restarts.
 - Manage the opening of locks in real time.
 - **Real-time doorbell call events** (FCM push) — an `event` entity for notifications and automations (show the camera, open the door).
 - **Two-way intercom audio** — answer/hang up, guest video and sound in one card, and talk through the browser microphone.

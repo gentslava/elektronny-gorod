@@ -10,7 +10,7 @@ Free, open-source integration for Dom.ru (ER-Telecom, the Umnyy Dom.ru app) and 
 
 - Add multiple available contracts using SMS or password authentication.
 - View intercom/private/public camera previews and live streams with optional go2rtc audio and lower latency.
-- Get the neighbouring-entrance cameras the app shows in its "Neighbouring entrances" section, each as its own device; only those whose video the app actually shows, and a neighbour hidden in the app stays hidden in Home Assistant.
+- Get the neighbouring-entrance cameras the app shows in its "Neighbouring entrances" section, each as its own device; only those whose video the app actually shows, and a neighbour hidden in the app is hidden in Home Assistant after a reload.
 - Open intercom doors from Home Assistant.
 - Receive real-time doorbell events through FCM for notifications and automations.
 - Answer and hang up SIP calls, watch and hear the visitor, and talk through a browser microphone using the ready-to-use `eg-intercom-call-card`.
