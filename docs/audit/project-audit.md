@@ -1,4 +1,4 @@
-Status: Active Owner: Lead Architect Agent Last reviewed: 2026-12-01 (#117: A-18 revised, A-152 remediation in review in `feat/117-neighbor-cameras`; 2026-11-30: PR #115 merged as `3b90d4f`: A-55, A-128..A-140, A-147..A-149 resolved; pre-release review 4.1.0..2d065a9: A-129..A-146, A-55/A-128 remediation in fix/pre-5.0-hardening, A-127 reconciled with master 2d065a9; review round 1: A-136 absolute session lifetime, A-138 test wait, A-129 answer past the window; CodeRabbit on PR #115: A-128 non-list answer, A-136 eviction of expired sessions; HA 2026.11/2026.12 compatibility: A-147..A-150)
+Status: Active Owner: Lead Architect Agent Last reviewed: 2026-12-01 (#117: A-18 revised, PR #118 merged as `214ab9f`: A-152 resolved; 2026-11-30: PR #115 merged as `3b90d4f`: A-55, A-128..A-140, A-147..A-149 resolved; pre-release review 4.1.0..2d065a9: A-129..A-146, A-55/A-128 remediation in fix/pre-5.0-hardening, A-127 reconciled with master 2d065a9; review round 1: A-136 absolute session lifetime, A-138 test wait, A-129 answer past the window; CodeRabbit on PR #115: A-128 non-list answer, A-136 eviction of expired sessions; HA 2026.11/2026.12 compatibility: A-147..A-150)
 
 Source files:
 - `custom_components/elektronny_gorod/**`
@@ -1623,7 +1623,7 @@ Quality gates:
 
 ### A-152. Камеры соседних подъездов не создавались
 
-- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — фикс в candidate `feat/117-neighbor-cameras` (pending merge); независимые ревью по матрице плана пройдены для кода (раунд 3 PR #118). Автор [#117](https://github.com/gentslava/elektronny-gorod/issues/117) подтвердил на пререлизе `pr-118` (2026-12-01): вместо одной камеры подъезда — семь (свой и шесть соседних), диагностика — секция `ACCESS_CONTROL_CAMERA` из 6 элементов без отсева по тарифу и `externalCameraId`; скрытие соседа в приложении после перезагрузки записи даёт `hidden_by=integration` только ему. Видео соседних камер и выгрузка схемы элемента не присланы.
+- **Status:** ✅ **RESOLVED** — в `master` через [PR #118](https://github.com/gentslava/elektronny-gorod/pull/118) (merge `214ab9f`). Автор [#117](https://github.com/gentslava/elektronny-gorod/issues/117) подтвердил на пререлизе `pr-118` (2026-12-01): вместо одной камеры подъезда — семь (свой и шесть соседних), диагностика — секция `ACCESS_CONTROL_CAMERA` из 6 элементов без отсева по тарифу и `externalCameraId`; скрытие соседа в приложении после перезагрузки записи даёт `hidden_by=integration` только ему. Видео соседних камер и выгрузка схемы элемента не присланы.
 - **Severity:** **P2** — камеры, которые приложение показывает в разделе «Соседние подъезды», в HA отсутствовали.
 - **Area:** `coordinator.py` (`_collect_cameras_for_place`, `_collect_neighbor_cameras`, `_extract_hidden_ids`, устранение дублей), `api.py:query_sections`, `camera.py` / `device.py:neighbor_camera_device_info`, `media_source.py:_has_archive`, `diagnostics.py`, `response_schema.py`.
 - **Evidence:** HAR 2026-12-01 — приложение на cold start и при каждом refresh запрашивает `GET /rest/v1/places/{p}/screen-sections` вместе с `cameras`/`accesscontrols`/`public/cameras`; ответ одноподъездного аккаунта — пустая секция `ACCESS_CONTROL_CAMERA` «Соседние подъезды». `GET /rest/v1/forpost/cameras` (список) приложение не вызывает. Интеграция `screen-sections` не запрашивала (A-18), `api.py:query_sections` глотал любой отказ в пустой список.
@@ -1673,7 +1673,7 @@ Quality gates:
 | A-42, A-46 | информация (не задача) |
 | 🟡 A-55, 🟡 A-128 (остаток), 🟡 A-129..A-140, 🟡 A-147..A-149 (`fix/pre-5.0-hardening`); 🔴 A-141..A-146 | доводка перед 5.0 ([план](../plans/2026-11-30-pre-5.0-hardening.md)); открытые — после релиза, по мере touch |
 | 🔴 A-150 | подъём минимальной HA до 2026.12.0 в 5.0 отдельным PR ([roadmap](../roadmap.md)) |
-| 🟡 A-152 | камеры соседних подъездов (#117) в 5.0 ([план](../plans/2026-12-01-issues-116-117.md)) |
+| ✅ A-152 | камеры соседних подъездов (#117) в 5.0, PR #118; follow-up — тип раздела соседей в `settings/screens` после файла диагностики автора |
 
 ## Next reading
 
