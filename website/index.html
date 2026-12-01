@@ -3,38 +3,24 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Домофон в Home Assistant — Электронный город и Дом.ру</title>
-  <meta name="description" content="Открытая интеграция для Home Assistant: звонок с домофона в реальном времени, видео и разговор с гостем, открытие двери, история вызовов и автоматизации. Электронный город (Новотелеком) и Дом.ру." />
-  <link rel="canonical" href="https://gentslava.github.io/elektronny-gorod/" />
+  <title>Дом.ру и Электронный город в Home Assistant — домофон, камеры, звонок</title>
+  <meta name="description" content="Домофон Дом.ру («Умный Дом.ру», ЭР-Телеком) и Электронного города («Мой Дом», Новотелеком) в Home Assistant: звонок в реальном времени, видео и разговор с гостем, открытие двери, камеры. Установка через HACS." />
+  <link rel="canonical" href="%SITE_URL%" />
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
   <meta name="theme-color" content="#0e1014" />
 
   <meta property="og:type" content="website" />
   <meta property="og:locale" content="ru_RU" />
-  <meta property="og:title" content="Домофон в Home Assistant — Электронный город и Дом.ру" />
-  <meta property="og:description" content="Звонок в реальном времени, разговор с гостем, открытие двери и автоматизации. Открытая интеграция, установка через HACS." />
-  <meta property="og:url" content="https://gentslava.github.io/elektronny-gorod/" />
-  <meta property="og:image" content="https://gentslava.github.io/elektronny-gorod/og.jpg" />
+  <meta property="og:site_name" content="Электронный город и Дом.ру для Home Assistant" />
+  <meta property="og:title" content="Домофон Дом.ру и Электронного города в Home Assistant" />
+  <meta property="og:description" content="Звонок в реальном времени, видео и разговор с гостем, открытие двери и автоматизации. Работает с аккаунтами «Умный Дом.ру» и «Мой Дом», установка через HACS." />
+  <meta property="og:url" content="%SITE_URL%" />
+  <meta property="og:image" content="%SITE_URL%og.jpg" />
   <meta name="twitter:card" content="summary_large_image" />
-
-  <script type="application/ld+json">
-  {
-    "@context": "https://schema.org",
-    "@type": "SoftwareApplication",
-    "name": "Электронный город и Дом.ру для Home Assistant",
-    "operatingSystem": "Home Assistant %MIN_HA%+",
-    "applicationCategory": "SmartHomeApplication",
-    "softwareVersion": "%APP_VERSION%",
-    "license": "https://opensource.org/license/mit/",
-    "isAccessibleForFree": true,
-    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "RUB" },
-    "url": "https://gentslava.github.io/elektronny-gorod/",
-    "downloadUrl": "https://github.com/gentslava/elektronny-gorod/releases",
-    "codeRepository": "https://github.com/gentslava/elektronny-gorod",
-    "author": { "@type": "Person", "name": "gentslava" },
-    "description": "Открытая интеграция домофонов, камер и замков Электронного города (Новотелеком) и Дом.ру в Home Assistant: событие звонка в реальном времени, двусторонний звук, открытие двери, история вызовов."
-  }
-  </script>
+  <meta name="twitter:title" content="Домофон Дом.ру и Электронного города в Home Assistant" />
+  <meta name="twitter:description" content="Звонок в реальном времени, видео и разговор с гостем, открытие двери и автоматизации. Работает с аккаунтами «Умный Дом.ру» и «Мой Дом», установка через HACS." />
+  <meta name="twitter:image" content="%SITE_URL%og.jpg" />
+  <!-- JSON-LD (SoftwareApplication, FAQPage) и теги верификации вставляет при сборке seo/plugin.ts -->
 
   <link rel="preload" href="./fonts/Unbounded-cyrillic.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="./fonts/Unbounded-latin.woff2" as="font" type="font/woff2" crossorigin />
@@ -50,11 +36,13 @@
   <header class="top">
     <div class="wrap top-in">
       <a class="wordmark" href="#hero">домофон<span class="dim">·в·</span>home assistant</a>
-      <nav class="top-nav" aria-label="Разделы страницы">
+      <nav class="top-nav" aria-label="Навигация">
         <a href="#scenario">Как работает</a>
         <a href="#automations">Сценарии</a>
         <a href="#install">Установка</a>
         <a href="#faq">FAQ</a>
+        <a href="./domru/">Дом.ру</a>
+        <a href="./elektronny-gorod/">Электронный город</a>
         <a class="gh-link" href="https://github.com/gentslava/elektronny-gorod" data-track="open_github" rel="noopener"><svg class="gh-mark" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>GitHub</a>
       </nav>
       <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Переключить светлую и тёмную тему">
@@ -69,8 +57,9 @@
     <section class="hero deep" id="hero" aria-label="Главное">
       <div class="wrap hero-grid">
         <div>
-          <h1>Ваш домофон умеет&nbsp;больше</h1>
-          <p class="lead">«Электронный город» и «Дом.ру» — прямо в Home Assistant.
+          <p class="kicker">Ваш домофон умеет больше</p>
+          <h1>Домофон Дом.ру и Электронного города в&nbsp;Home&nbsp;Assistant</h1>
+          <p class="lead">Аккаунт из «Умного Дом.ру» или «Мой Дом» — прямо в Home Assistant.
             Звонок приходит мгновенно: видео гостя, разговор, открытие двери
             и любые автоматизации умного дома.</p>
           <div class="hero-ctas">
@@ -78,7 +67,8 @@
             <a class="btn btn-ghost" data-track="cta_watch_demo" href="#scenario">Посмотреть, как работает</a>
           </div>
           <div class="hero-badges">
-            <span class="chip">Электронный город · Дом.ру</span>
+            <a class="chip" href="./domru/">Дом.ру</a>
+            <a class="chip" href="./elektronny-gorod/">Электронный город</a>
             <span class="chip">Home Assistant %MIN_HA%+</span>
             <span class="chip">%APP_VERSION% · архив камер</span>
             <span class="chip">Open source · MIT</span>
@@ -344,7 +334,9 @@
         <h2>Поддерживается ли ваш домофон</h2>
         <p class="lead">«Электронный город» и Дом.ру работают одинаково — у них одно API,
           оператора выбирать не нужно. Укажите устройство и нужные функции — покажем, что
-          заработает сразу, что потребует go2rtc или HTTPS, а что пока экспериментально.</p>
+          заработает сразу, что потребует go2rtc или HTTPS, а что пока экспериментально.
+          Подробнее для своего оператора: <a href="./domru/">домофон Дом.ру</a> и
+          <a href="./elektronny-gorod/">домофон Электронного города</a>.</p>
 
         <div class="compat-panel">
           <form class="compat-form" id="compat-form">
@@ -418,6 +410,30 @@
 
         <div class="faq-list">
           <details>
+            <summary>Как подключить домофон Дом.ру к Home Assistant?</summary>
+            <div class="faq-a"><p>Установите интеграцию через HACS и перезапустите Home Assistant.
+              Затем «Настройки → Устройства и службы → Добавить интеграцию → «Электронный город»»:
+              введите номер телефона или договора Дом.ру, выберите договор и подтвердите вход
+              кодом из SMS. Если у оператора для аккаунта задан пароль, вместо договора и SMS
+              спросят пароль. Оператора выбирать не нужно. Подробно — на странице
+              <a href="./domru/">домофон Дом.ру в Home Assistant</a>; для Новотелекома —
+              <a href="./elektronny-gorod/">домофон Электронного города</a>.</p></div>
+          </details>
+          <details>
+            <summary>Работает ли с приложениями «Мой Дом» и «Умный Дом.ру»?</summary>
+            <div class="faq-a"><p>Да. «Мой Дом» — приложение Электронного города (Новотелеком),
+              «Умный Дом.ру» — приложение Дом.ру (ЭР-Телеком). Интеграция воспроизводит API
+              обоих приложений и входит в тот же аккаунт, поэтому в Home Assistant появляются
+              те же домофоны, камеры и замки, что и на телефоне.</p></div>
+          </details>
+          <details>
+            <summary>Чем отличается подключение Дом.ру и Электронного города?</summary>
+            <div class="faq-a"><p>Почти ничем: у операторов одно API, поэтому это одна интеграция,
+              а в списке Home Assistant она называется «Электронный город». Вход, камеры, замки,
+              звонок, история и баланс устроены одинаково. Исключение — приглашение в дом:
+              пока оно поддержано только для Электронного города.</p></div>
+          </details>
+          <details>
             <summary>Будет ли работать с моим домофоном?</summary>
             <div class="faq-a"><p>Если домофон обслуживает «Электронный город» (Новотелеком) или
               «Дом.ру» и он виден в официальном мобильном приложении — да. Интеграция
@@ -467,13 +483,6 @@
             <summary>Можно ли добавить несколько квартир или адресов?</summary>
             <div class="faq-a"><p>Да, интеграция поддерживает несколько договоров и несколько аккаунтов —
               карточка истории даже объединяет их в одну ленту.</p></div>
-          </details>
-          <details>
-            <summary>Нужно ли обновляться с 4.0.0?</summary>
-            <div class="faq-a"><p>Да. Версия 4.0.1 восстанавливает доставку FCM-звонков и не даёт
-              ошибочному соединению подвесить Home Assistant или бесконечно раздувать журнал.
-              Обновитесь через HACS и перезапустите Home Assistant; перенастраивать аккаунт и
-              проходить авторизацию заново не нужно. <a href="https://github.com/gentslava/elektronny-gorod/blob/master/docs/releases/4.0.1.md" rel="noopener">Что исправлено в 4.0.1</a>.</p></div>
           </details>
           <details>
             <summary>Долгий просмотр камеры замирает через полчаса. Это баг?</summary>
@@ -540,6 +549,8 @@
           <a href="https://github.com/gentslava/elektronny-gorod/releases" rel="noopener">Releases</a>
           <a href="https://github.com/gentslava/elektronny-gorod/blob/master/CHANGELOG.md" rel="noopener">Changelog</a>
           <a href="https://github.com/gentslava/elektronny-gorod/issues" rel="noopener">Issues</a>
+          <a href="./domru/">Дом.ру</a>
+          <a href="./elektronny-gorod/">Электронный город</a>
         </nav>
       </div>
       <p class="legal">Неофициальный проект сообщества. Не является продуктом и не

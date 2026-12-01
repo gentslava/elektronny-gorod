@@ -2,6 +2,9 @@ import { defineConfig } from "vitest/config";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
+import { PAGES } from "./seo/config";
+import { seo } from "./seo/plugin";
+
 // Реальный production-бандл карточки вызова из интеграции (Lit вшит).
 // Сайт демонстрирует именно shipped-артефакт, а не копию интерфейса.
 const CARD_BUNDLE = fileURLToPath(
@@ -26,17 +29,32 @@ export const versionPlaceholders = () => ({
     );
     const hacs = repoJson("../hacs.json");
 
-    return html
+    const rendered = html
       .replaceAll("%APP_VERSION%", manifest.version)
       .replaceAll("%MIN_HA%", hacs.homeassistant);
+
+    // Последний шаг подстановки: любой оставшийся плейсхолдер — опечатка или
+    // снятый плагин, и на сайт он уехал бы буквально.
+    const leftover = rendered.match(/%[A-Z][A-Z0-9_]*%/);
+    if (leftover) {
+      throw new Error(`Неподставленный плейсхолдер ${leftover[0]}`);
+    }
+    return rendered;
   },
 });
+
+// Входы сборки — из того же списка, что sitemap.xml (seo/config.ts).
+const input = Object.fromEntries(
+  PAGES.map((p) => [p.id, fileURLToPath(new URL(p.file, import.meta.url))]),
+);
 
 export default defineConfig({
   // Относительная база: сайт работает и на своём домене, и в подпапке
   // GitHub Pages (gentslava.github.io/elektronny-gorod/).
   base: "./",
-  plugins: [versionPlaceholders()],
+  // Порядок значим: SEO-плагин вставляет JSON-LD с плейсхолдерами версий,
+  // плагин версий подставляет их и проверяет, что ничего не осталось.
+  plugins: [seo(), versionPlaceholders()],
   resolve: {
     alias: { "@card-bundle": CARD_BUNDLE },
   },
@@ -47,6 +65,7 @@ export default defineConfig({
     target: "es2022",
     // Бандл карточки минифицирован — предупреждение о размере не информативно.
     chunkSizeWarningLimit: 700,
+    rollupOptions: { input },
   },
   test: {
     environment: "node",
