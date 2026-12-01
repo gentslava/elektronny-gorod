@@ -657,7 +657,7 @@ async def test_no_places_is_a_form_error(
 #
 # `subscriber-places` знает абонентов всех мест токена, но не говорит, какой
 # из них «свой», а у гостя `accountId` там `null` (HAR
-# `session_MyHome_vanya`: `subscriberType: "guest"`; в `/auth/v2/login` у
+# гостевой сессии: `subscriberType: "guest"`; в `/auth/v2/login` у
 # того же абонента номер счёта есть). Поэтому абонент выбирается по тому,
 # что вход уже знает: договор SMS-входа, запись при повторном входе.
 
@@ -683,9 +683,22 @@ _STORED_UA = {
 
 
 def _places(*subscribers: dict[str, Any]) -> dict[str, Any]:
+    """Ответ `subscriber-places` без фильтра в форме HAR: место и абонент.
+
+    У гостя `subscriberType: "guest"` и `accountId: null` (HAR гостевой
+    сессии); `visibleAddress` уже содержит квартиру.
+    """
     return {
         "data": [
-            {"id": n, "subscriberType": "owner", "subscriber": sub}
+            {
+                "id": n,
+                "place": {
+                    "id": 3000000 + n,
+                    "address": {"visibleAddress": f"Test St {n}, apt {n}"},
+                },
+                "subscriberType": "guest" if sub.get("accountId") is None else "owner",
+                "subscriber": sub,
+            }
             for n, sub in enumerate(subscribers, 1)
         ]
     }
