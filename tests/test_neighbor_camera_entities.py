@@ -92,7 +92,7 @@ async def test_neighbor_is_its_own_device_under_the_place(
         (DOMAIN, f"place_{_PLACE}"), entry.entry_id
     )
     assert device.identifiers == {(DOMAIN, f"camera_{_NEIGHBOR_CAM}")}
-    assert device.model == "Neighbor entrance camera"
+    assert device.model == "Neighbor Entrance Camera"
     assert device.name == _NEIGHBOR_NAME
     assert device.via_device_id == place.id
 

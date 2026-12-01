@@ -70,7 +70,7 @@ def neighbor_camera_device_info(
         identifiers={(DOMAIN, f"camera_{camera_id}")},
         name=name,
         manufacturer=MANUFACTURER,
-        model="Neighbor entrance camera",
+        model="Neighbor Entrance Camera",
         suggested_area=AREA_INTERCOM,
         **_place_link(via_device_id),
     )
