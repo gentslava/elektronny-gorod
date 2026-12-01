@@ -410,6 +410,7 @@ Response shape (с реальными значениями оператора Д
 - Имя поля `erid` — вероятно, отсылка к российскому требованию рекламной маркировки (ERID), но используется здесь как identifier provider config.
 - `appId: 2` для «Мой Дом»; у «Умный Дом.ру» — `4` (static-only, константа бренда `ERTH(4)` в 9.12.0).
 - `AUTH_PROVIDER.erid` в клиенте 9.12.0 — `{url, clientId, showInWebView}`; `showInWebView` появился после «Умный Дом.ру» 9.9.0 (static-only).
+- Живая проба 2026-12-01 (pre-auth, без токена, случайный `installationId`, User-Agent 9.12.0): и `appId: 4` (`erth`), и `appId: 2` (`ntk`) получили `AUTH_PROVIDER: {"myhome": {}}` без `erid`, ключи `data` — `AUTH_PROVIDER`, `MOBILE_URL`. По `f70`/`ke6` это `MYHOME_AUTH`: «Умный Дом.ру» сейчас ведёт на тот же вход по SMS/паролю через `myhome.proptech.ru`, что и «Мой Дом». В HAR «Умного Дом.ру» 9.3.0 (2026-05) было только `erid` — выбор способа входа сервер меняет без обновления приложения.
 
 **Частично используется:** интеграция шлёт этот POST в рамках привязки push-токена (см. [Push-регистрация (FCM)](#push-регистрация-fcm), ADR-0011), но **не** для динамического discovery URLs из ответа — `BASE_API_URL` пока hardcoded. Динамический discovery поможет при миграции бэкенда. См. [audit A-51](../audit/project-audit.md).
 
