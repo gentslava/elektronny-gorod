@@ -45,7 +45,7 @@ from .const import (
     DEFAULT_GO2RTC_KEEP_WARM_HIDDEN,
 )
 from .api import ElektronnyGorodAPI, OperatorMessageError
-from .helpers import find, hash_password, hash_password_timestamp, normalize_login
+from .helpers import hash_password, hash_password_timestamp, normalize_login
 from .user_agent import UserAgent
 from .time import Time
 from .go2rtc import entry_option_or_data, normalize_base_url, validate_go2rtc
@@ -74,6 +74,11 @@ def _form_error(err: ValueError, placeholders: dict[str, str]) -> str:
     if isinstance(err, OperatorMessageError):
         placeholders["message"] = err.message
     return str(err)
+
+
+def _as_id(value: object) -> str | None:
+    """Номер абонента строкой для сверки; null — не известен."""
+    return None if value is None else str(value)
 
 
 class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -279,9 +284,17 @@ class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="no_contracts")
 
         # Build contract choices for the UI
+        # Ключ — номер абонента договора; он и `accountId` в модели
+        # приложения допускают null, тогда ключ — позиция в списке.
+        by_key = {
+            _as_id(contract.get("subscriberId")) or f"#{index}": contract
+            for index, contract in enumerate(contracts)
+        }
         contract_choices = {
-            str(contract["subscriberId"]): f'{contract["address"]} (Account ID: {contract["accountId"]})'
-            for contract in contracts
+            key: f'{contract["address"]} (Account ID: {contract["accountId"]})'
+            if contract.get("accountId") is not None
+            else str(contract["address"])
+            for key, contract in by_key.items()
         }
 
         if user_input is not None:
@@ -290,10 +303,7 @@ class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
             if not isinstance(selected_id, str) or not selected_id:
                 errors[CONF_CONTRACT] = "invalid_contract"
             else:
-                contract = find(
-                    contracts,
-                    lambda c: str(c["subscriberId"]) == selected_id,
-                )
+                contract = by_key.get(selected_id)
 
                 if contract is None:
                     errors[CONF_CONTRACT] = "invalid_contract"
@@ -352,19 +362,19 @@ class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
             description_placeholders=placeholders,
         )
 
-    def _known_subscriber(self) -> tuple[str, Any] | None:
-        """Абонент, которого вход уже знает: `(id, accountId)` или `None`.
+    def _known_subscriber(self) -> tuple[str | None, Any] | None:
+        """Что вход уже знает об абоненте: `(id, accountId)` или `None`.
 
         Вход по SMS знает абонента и номер счёта выбранного договора (так и
-        приложение — из `/auth/v2/login`). Повторный вход знает абонента
-        записи. Вход паролем или токеном в новую запись не знает никого.
+        приложение — из `/auth/v2/login`); у договора оба могут быть null
+        (модель приложения). Повторный вход знает то, что сохранила запись.
+        Вход паролем или токеном в новую запись не знает ничего.
         """
         if self.contract is not None:
-            return str(self.contract["subscriberId"]), self.contract.get("accountId")
+            return _as_id(self.contract.get("subscriberId")), self.contract.get("accountId")
         if self.source == SOURCE_REAUTH:
             stored = self._get_reauth_entry().data
-            if stored.get(CONF_SUBSCRIBER_ID) is not None:
-                return str(stored[CONF_SUBSCRIBER_ID]), stored.get(CONF_ACCOUNT_ID)
+            return _as_id(stored.get(CONF_SUBSCRIBER_ID)), stored.get(CONF_ACCOUNT_ID)
         return None
 
     async def _login_subscriber(self) -> dict[str, Any] | None:
@@ -380,13 +390,15 @@ class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
         if known is None:
             return found
         subscriber_id, known_account = known
-        if str(found.get("id")) != subscriber_id:
+        if subscriber_id is not None and str(found.get("id")) != subscriber_id:
             return None
-        # SMS — номер счёта договора; повторный вход — из ответа, а если там
-        # `null` (гость), то из записи.
-        if self.contract is not None or not found.get("accountId"):
-            found = {**found, "accountId": known_account}
-        return found
+        # SMS — номер счёта договора, а если там null — из ответа; повторный
+        # вход — из ответа, а если там null (гость), то из записи.
+        if self.contract is not None:
+            account = known_account or found.get("accountId")
+        else:
+            account = found.get("accountId") or known_account
+        return {**found, "accountId": account}
 
     def _abort_wrong_account(self) -> ConfigFlowResult:
         return self.async_abort(

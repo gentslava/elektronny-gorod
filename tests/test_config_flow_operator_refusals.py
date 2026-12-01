@@ -604,9 +604,9 @@ async def test_null_contract_fields_are_not_sent(
     hass: HomeAssistant, operator: _Operator
 ) -> None:
     """Поле договора со значением null в тело не попадает — как у Moshi."""
-    await _sms_login_with(hass, operator, {**_CONTRACT, "address": None})
+    await _sms_login_with(hass, operator, {**_CONTRACT, "placeId": None})
 
-    assert "address" not in operator.body(_SMS_REQUEST)
+    assert "placeId" not in operator.body(_SMS_REQUEST)
     assert None not in operator.body(_SMS_REQUEST).values()
     assert None not in operator.body(_SMS_CONFIRM).values()
 
@@ -640,6 +640,63 @@ async def test_contracts_shape_is_logged_without_values(
     assert "accountId" in line and "nulls=profileId" in line
     for value in ("1000001", "2000002", "2000009", "3000003", "Test St", "P-0001", _PHONE_DIGITS):
         assert value not in _our_log(caplog), value
+
+
+# ─── Обязательные поля договора — как у приложения ─────────────────────────
+#
+# `ContractAddressRawJsonAdapter` приложения 9.12.0 требует только
+# `operatorId` и `address`; `accountId`, `profileId`, `subscriberId` и
+# `placeId` допускают null. Без обязательного поля парсер бросает, и разбор
+# ответа уходит в «неизвестную ошибку» — на 300 весь список.
+
+
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [
+        pytest.param(307, {}, id="307-empty"),
+        pytest.param(307, {**_CONTRACT, "address": None}, id="307-null-address"),
+        pytest.param(300, [_CONTRACT, {**_CONTRACT, "operatorId": None}], id="300-null-operator"),
+        pytest.param(300, [_CONTRACT, {k: v for k, v in _CONTRACT.items() if k != "address"}], id="300-no-address"),
+        pytest.param(300, _CONTRACT, id="300-not-a-list"),
+        pytest.param(300, [_CONTRACT, "x"], id="300-not-objects"),
+    ],
+)
+async def test_contract_without_required_fields_is_unknown(
+    hass: HomeAssistant, operator: _Operator, status: int, body: Any
+) -> None:
+    operator.reply("GET", _LOGIN, status, body)
+
+    result = await _submit_phone(hass, _PHONE_DIGITS)
+
+    assert result["step_id"] == "user"
+    assert result["errors"] == {CONF_PHONE: "unknown_status"}
+    assert operator.paths() == [_LOGIN]
+
+
+async def test_contract_with_null_ids_logs_in_by_the_token(
+    hass: HomeAssistant, operator: _Operator, mock_setup_entry
+) -> None:
+    """`subscriberId` и `accountId` договора могут быть null (модель приложения).
+
+    В тела запросов они не уходят (ни `null`, ни строка `"None"`); сверять
+    абонента не с чем — в записи абонент токена, счёт — из ответа.
+    """
+    contract = {**_CONTRACT, "subscriberId": None, "accountId": None}
+    operator.reply("GET", _LOGIN, 307, contract)
+    operator.reply("POST", _SMS_REQUEST, 200)
+    operator.reply("POST", _SMS_CONFIRM, 200, _TOKENS)
+    operator.reply("GET", _PLACES_PATH, 200, _places(_OWN))
+
+    result = await _submit_phone(hass, _PHONE_DIGITS)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_SMS: _CODE}
+    )
+    result = await _finish(hass, result)
+
+    assert list(operator.body(_SMS_REQUEST)) == ["operatorId", "address", "placeId"]
+    assert list(operator.body(_SMS_CONFIRM)) == ["operatorId", "login", "confirm1", "confirm2"]
+    assert result["title"] == "Ivan (1000001)"
+    assert result["data"][CONF_SUBSCRIBER_ID] == 2000002
 
 
 async def test_contract_login_is_sent_as_typed(
@@ -907,6 +964,25 @@ async def test_reauth_of_guest_keeps_stored_account(
 ) -> None:
     """Гость без номера счёта в списке мест — номер остаётся из записи."""
     entry = _stored_entry(hass)
+    operator.reply("GET", _PLACES_PATH, 200, _places(_GUEST))
+
+    result = await _reauth_with_token(hass, entry)
+
+    assert result["reason"] == "reauth_successful"
+    assert entry.data[CONF_ACCOUNT_ID] == "1000001"
+    _assert_no_none(dict(entry.data))
+
+
+async def test_reauth_of_guest_with_account_only_keeps_stored_account(
+    hass: HomeAssistant, operator: _Operator, mock_setup_entry
+) -> None:
+    """Запись хранит только счёт, токен гостевой — счёт берётся из записи.
+
+    Так же, как у записи с обоими номерами: пустой `accountId` ответа при
+    повторном входе заменяется сохранённым (CodeRabbit 4752915862).
+    """
+    entry = _stored_entry(hass)
+    _strip_ids(hass, entry, CONF_SUBSCRIBER_ID)
     operator.reply("GET", _PLACES_PATH, 200, _places(_GUEST))
 
     result = await _reauth_with_token(hass, entry)

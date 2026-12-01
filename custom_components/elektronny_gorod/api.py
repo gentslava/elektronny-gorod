@@ -91,6 +91,22 @@ def _login_segment(login: str) -> str:
     return quote(login, safe="")
 
 
+def _is_contract(contract: object) -> bool:
+    """Договор ответа `auth/v2/login`, который приложение принимает.
+
+    `ContractAddressRawJsonAdapter` (static 9.12.0) требует только
+    `operatorId` (число) и `address` (строка); `accountId`, `profileId`,
+    `subscriberId` и `placeId` допускают null. Без обязательного поля
+    приложение весь ответ считает неизвестной ошибкой — так и здесь.
+    """
+    return (
+        isinstance(contract, dict)
+        and isinstance(contract.get("operatorId"), int)
+        and not isinstance(contract.get("operatorId"), bool)
+        and isinstance(contract.get("address"), str)
+    )
+
+
 def _contract_shape(contract: object) -> str:
     """Форма одного договора без значений: оператор, ключи, null, `profileId`.
 
@@ -351,6 +367,10 @@ class ElektronnyGorodAPI:
             if response.status == 300:
                 contracts = await response.json()
                 _log_contracts_shape(contracts)
+                if not isinstance(contracts, list) or not all(
+                    _is_contract(contract) for contract in contracts
+                ):
+                    raise ValueError("unknown_status")
                 return {"password": False, "contracts": contracts}
 
             # Один договор: приложение 9.12.0 (static, разбор ответа
@@ -361,7 +381,7 @@ class ElektronnyGorodAPI:
             if response.status == 307:
                 contract = await response.json()
                 _log_contracts_shape([contract])
-                if not isinstance(contract, dict):
+                if not _is_contract(contract):
                     raise ValueError("unknown_status")
                 return {"password": False, "contracts": [contract], "single": True}
 
