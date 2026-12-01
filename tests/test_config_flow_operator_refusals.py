@@ -631,7 +631,7 @@ async def test_contracts_shape_is_logged_without_values(
     lines = [
         r.getMessage()
         for r in caplog.records
-        if r.levelno >= logging.INFO and r.getMessage().startswith("Login contracts")
+        if r.levelno == logging.WARNING and r.getMessage().startswith("Login contracts")
     ]
     assert len(lines) == 1, lines
     line = lines[0]
@@ -674,7 +674,10 @@ async def test_contract_without_required_fields_is_unknown(
 
 
 async def test_contract_with_null_ids_logs_in_by_the_token(
-    hass: HomeAssistant, operator: _Operator, mock_setup_entry
+    hass: HomeAssistant,
+    operator: _Operator,
+    mock_setup_entry,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """`subscriberId` и `accountId` договора могут быть null (модель приложения).
 
@@ -697,6 +700,41 @@ async def test_contract_with_null_ids_logs_in_by_the_token(
     assert list(operator.body(_SMS_CONFIRM)) == ["operatorId", "login", "confirm1", "confirm2"]
     assert result["title"] == "Ivan (1000001)"
     assert result["data"][CONF_SUBSCRIBER_ID] == 2000002
+    assert any(
+        r.levelno == logging.WARNING
+        and r.getMessage().startswith("Login contracts n=1:")
+        and "nulls=accountId,profileId,subscriberId" in r.getMessage()
+        for r in caplog.records
+    ), "форма договора 307 не попала в журнал"
+
+
+async def test_contracts_with_null_subscriber_are_chosen_by_position(
+    hass: HomeAssistant, operator: _Operator
+) -> None:
+    """Два договора без `subscriberId` — ключи по позиции, выбор уходит в SMS.
+
+    `subscriberId` и `accountId` договора допускают null (модель приложения
+    `ContractAddressRaw`); ключ по номеру абонента совпал бы у обоих.
+    """
+    first = {**_CONTRACT, "subscriberId": None}
+    second = {**_CONTRACT, "subscriberId": None, "accountId": None, "placeId": 3000009}
+    operator.reply("GET", _LOGIN, 300, [first, second])
+    operator.reply("POST", _SMS_REQUEST, 200)
+
+    result = await _submit_phone(hass, _PHONE_DIGITS)
+
+    choices = result["data_schema"].schema[CONF_CONTRACT].container
+    assert list(choices) == ["#0", "#1"]
+    assert "Account ID" in choices["#0"]
+    assert "Account ID" not in choices["#1"]
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_CONTRACT: "#1"}
+    )
+
+    assert result["step_id"] == "sms"
+    assert operator.body(_SMS_REQUEST)["placeId"] == 3000009
+    assert "accountId" not in operator.body(_SMS_REQUEST)
 
 
 async def test_contract_login_is_sent_as_typed(
