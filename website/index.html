@@ -249,7 +249,7 @@
         <p class="lead">Не список API, а то, что вы реально сможете делать каждый день.</p>
 
         <div class="feat-cols">
-          <article class="feat"><p class="idx">01</p><h3>Увидеть, кто пришёл</h3><p>Видео с домофона и дворовых камер — в Home Assistant, на телефоне и планшете.</p></article>
+          <article class="feat"><p class="idx">01</p><h3>Увидеть, кто пришёл</h3><p>Видео с домофона, дворовых камер и камер соседних подъездов — в Home Assistant, на телефоне и планшете.</p></article>
           <article class="feat"><p class="idx">02</p><h3>Поговорить с гостем</h3><p>Примите вызов и говорите через микрофон — как по видеосвязи, даже не дома.</p></article>
           <article class="feat"><p class="idx">03</p><h3>Открыть дверь одним движением</h3><p>Из карточки, из пуша, из автоматизации. Защищённый слайдер — от случайных нажатий.</p></article>
           <article class="feat"><p class="idx">04</p><h3>Узнать о звонке мгновенно</h3><p>Пуш с кадром камеры приходит одновременно со звонком трубки.</p></article>
@@ -272,7 +272,7 @@
           </div>
           <dl class="hood-grid">
             <div class="hood-row"><dt><code>event</code></dt><dd>Звонок в реальном времени (FCM, device class <code>doorbell</code>): <code>ring</code>/<code>ended</code> с атрибутами <code>gate_name</code>, <code>apartment</code>, <code>call_id</code>, <code>allow_open</code>. Плюс события истории по каждому месту.</dd></div>
-            <div class="hood-row"><dt><code>camera</code></dt><dd>Домофоны и камеры двора; на время вызова — <code>camera.*_intercom_call</code>: видео и звук гостя по HA-native WebRTC.</dd></div>
+            <div class="hood-row"><dt><code>camera</code></dt><dd>Домофоны, камеры двора и соседних подъездов (камера соседа — своё устройство под адресом, без замка и звонка); на время вызова — <code>camera.*_intercom_call</code>: видео и звук гостя по HA-native WebRTC.</dd></div>
             <div class="hood-row"><dt><code>lock</code></dt><dd>Дверь домофона и калитки — открытие из интерфейса, пушей и автоматизаций.</dd></div>
             <div class="hood-row"><dt><code>sensor</code></dt><dd>Баланс, дни до блокировки, состояние вызова <code>ringing/active/…</code>, диагностика RTSP-потоков.</dd></div>
             <div class="hood-row"><dt><code>switch</code></dt><dd>«Не беспокоить» для домофонных и управляющих звонков; <code>binary_sensor</code> блокировки договора.</dd></div>
@@ -443,7 +443,9 @@
           <details>
             <summary>Нужна ли подписка оператора?</summary>
             <div class="faq-a"><p>Нужен действующий договор с оператором — тот же, по которому работает
-              мобильное приложение. Отдельной платы за интеграцию нет: она бесплатна и open source.</p></div>
+              мобильное приложение. Отдельной платы за интеграцию нет: она бесплатна и open source.
+              Камеры соседних подъездов, для которых приложение просит подключить тариф,
+              без него не появятся и в Home Assistant.</p></div>
           </details>
           <details>
             <summary>Можно ли открыть дверь из Home Assistant?</summary>

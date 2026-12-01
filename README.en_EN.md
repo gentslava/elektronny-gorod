@@ -175,6 +175,7 @@ To remove the integration itself rather than one account: open "Электрон
 - Request and enter an SMS code or password for authentication.
 - Add available intercoms, cameras and locks.
 - Get previews and streams from intercoms and cameras.
+- **Neighbouring-entrance cameras** — the ones the app shows in its "Neighbouring entrances" («Соседние подъезды») section. Each is a separate device under the address device, with no lock and no doorbell. Only cameras whose video the app actually shows are added: if the operator asks you to subscribe to a plan or the camera is unavailable, there is no entity. A neighbour hidden in the app is hidden in Home Assistant too.
 - Manage the opening of locks in real time.
 - **Real-time doorbell call events** (FCM push) — an `event` entity for notifications and automations (show the camera, open the door).
 - **Two-way intercom audio** — answer/hang up, guest video and sound in one card, and talk through the browser microphone.
@@ -498,6 +499,8 @@ A clip opens on click and supports seeking. The operator renders the mp4 on dema
 **What to know about access.** The link the browser receives points at Home Assistant itself, is valid for a limited time and **opens without signing in again**. This is the same approach Home Assistant uses for its built-in camera and TTS proxies: a `<video>` tag cannot attach a session, so access is proven by the signature in the link. The practical consequence: do not forward such a link to anyone else. The operator's own signed URL never leaves the server and is never logged.
 
 Cameras hidden via the "Visible on dashboard" toggle are excluded from the archive entirely.
+
+Recordings of neighbouring-entrance cameras are listed only when the operator allows downloading video from that camera.
 
 **Current slice limitations:** motion-event clips only (no continuous timeline scrubbing), event thumbnails are not exposed, and personal cameras are not supported.
 
