@@ -969,7 +969,7 @@ POST /rest/v1/places/<place_id>/accesscontrols/activations
 | `serviceActivated` | boolean |
 | `recordType` | enum, nullable |
 
-Живой непустой ответ (адрес с несколькими подъездами) не снят — подтверждается HAR такого аккаунта.
+Живой непустой ответ (адрес с несколькими подъездами) HAR-ом не снят; на пререлизе `pr-118` автор #117 подтвердил секцию `ACCESS_CONTROL_CAMERA` из 6 элементов и скрытие соседа через `settings/screens`.
 
 Поведение клиента — static-only, одинаково у «Мой Дом» и «Умный Дом.ру» 9.12.0 ([`umnydom-9.12.0-analysis.md`](../../research/apk/umnydom-9.12.0-analysis.md)):
 
