@@ -346,6 +346,51 @@ class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
             description_placeholders=placeholders,
         )
 
+    def _known_subscriber(self) -> tuple[str, Any] | None:
+        """Абонент, которого вход уже знает: `(id, accountId)` или `None`.
+
+        Вход по SMS знает абонента и номер счёта выбранного договора (так и
+        приложение — из `/auth/v2/login`). Повторный вход знает абонента
+        записи. Вход паролем или токеном в новую запись не знает никого.
+        """
+        if self.contract is not None:
+            return str(self.contract["subscriberId"]), self.contract.get("accountId")
+        if self.source == SOURCE_REAUTH:
+            stored = self._get_reauth_entry().data
+            if stored.get(CONF_SUBSCRIBER_ID) is not None:
+                return str(stored[CONF_SUBSCRIBER_ID]), stored.get(CONF_ACCOUNT_ID)
+        return None
+
+    async def _login_subscriber(self) -> dict[str, Any] | None:
+        """`{id, name, accountId}` абонента входа; `None` — токен не его.
+
+        «Первый в списке» не подставляется никогда: у токена могут быть места
+        разных абонентов, и запись молча досталась бы чужому.
+        """
+        subscribers = await self.api.query_login_subscribers()
+        if not subscribers:
+            raise ValueError("no_contracts")
+        known = self._known_subscriber()
+        if known is None:
+            if len(subscribers) == 1:
+                return subscribers[0]
+            return await self.api.query_profile()
+        subscriber_id, known_account = known
+        found = next((s for s in subscribers if str(s.get("id")) == subscriber_id), None)
+        if found is None:
+            return None
+        # SMS — номер счёта договора; повторный вход — из ответа, а если там
+        # `null` (гость), то из записи.
+        if self.contract is not None or not found.get("accountId"):
+            found = {**found, "accountId": known_account}
+        return found
+
+    def _abort_wrong_account(self) -> ConfigFlowResult:
+        return self.async_abort(
+            reason="wrong_account",
+            description_placeholders={"account": self._get_reauth_entry().title},
+        )
+
     async def get_account(self) -> ConfigFlowResult:
         """Fetch the subscriber and finalize entry data (entry is created after go2rtc choice)."""
         token = self.access_token
@@ -353,16 +398,22 @@ class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="missing_access_token")
 
         self.api.http.access_token = token
-        # Вход по SMS уже знает абонента выбранного договора; вход паролем и
-        # токеном — нет, у них абонент тот, под которым выдан токен.
-        subscriber = await self.api.query_subscriber(
-            self.contract["subscriberId"] if self.contract else None
-        )
-        self.user_agent.account_id = subscriber["accountId"]
+        subscriber = await self._login_subscriber()
+        if subscriber is None:
+            if self.source == SOURCE_REAUTH:
+                return self._abort_wrong_account()
+            raise ValueError("no_contracts")
+        name, account_id = subscriber.get("name"), subscriber.get("accountId")
+        # Имя и номер счёта уходят в заголовок, данные записи и User-Agent:
+        # `None` там становится строкой "None" и ломает историю и проверку
+        # повторного входа. Лучше понятная ошибка, чем тихая запись.
+        if not isinstance(name, str) or not name or account_id in (None, ""):
+            raise ValueError("unknown_account")
+        self.user_agent.account_id = account_id
 
         data: dict[str, Any] = {
-            CONF_NAME: f'{subscriber["name"]} ({subscriber["accountId"]})',
-            CONF_ACCOUNT_ID: subscriber["accountId"],
+            CONF_NAME: f"{name} ({account_id})",
+            CONF_ACCOUNT_ID: account_id,
             CONF_SUBSCRIBER_ID: subscriber["id"],
             CONF_ACCESS_TOKEN: self.access_token,
             CONF_REFRESH_TOKEN: self.refresh_token,
@@ -378,22 +429,27 @@ class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
         if self.source == SOURCE_REAUTH:
             reauth_entry = self._get_reauth_entry()
             if not _is_same_account(reauth_entry.data, data):
-                return self.async_abort(
-                    reason="wrong_account",
-                    description_placeholders={"account": reauth_entry.title},
-                )
+                return self._abort_wrong_account()
             return self._async_update_and_reload(reauth_entry, data)
 
-        # Повторная настройка руками: ту же учётную запись добавляют ещё раз.
+        return self._readd_or_continue(data) or await self.async_step_go2rtc_menu()
+
+    def _readd_or_continue(self, data: dict[str, Any]) -> ConfigFlowResult | None:
+        """Повторная настройка руками: ту же учётную запись добавляют ещё раз.
+
+        Запись узнаётся по номерам счёта и абонента, а не по имени: имя
+        приходит из списка мест и может отличаться от сохранённого, и тогда
+        вместо обновления заводился бы дубль. `None` — записи нет, данные
+        сохранены для шага go2rtc.
+        """
         for entry in self._async_current_entries():
             if data[CONF_ACCESS_TOKEN] == entry.data.get(CONF_ACCESS_TOKEN):
                 LOGGER.info("Entry %s already exists", entry.entry_id)
                 return self.async_abort(reason="already_configured")
 
-            if (
-                data[CONF_NAME] == entry.data.get(CONF_NAME)
-                and data[CONF_ACCOUNT_ID] == entry.data.get(CONF_ACCOUNT_ID)
-                and data[CONF_SUBSCRIBER_ID] == entry.data.get(CONF_SUBSCRIBER_ID)
+            if all(
+                str(data[key]) == str(entry.data.get(key))
+                for key in (CONF_ACCOUNT_ID, CONF_SUBSCRIBER_ID)
             ):
                 LOGGER.info("Reauth entry %s", entry.entry_id)
 
@@ -412,7 +468,7 @@ class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
                 )
 
         self._entry_data = data
-        return await self.async_step_go2rtc_menu()
+        return None
 
     @callback
     def _async_update_and_reload(

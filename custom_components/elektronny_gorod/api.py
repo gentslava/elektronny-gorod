@@ -23,6 +23,7 @@ _DEVICE_INSTALLATIONS = (
     "/api/mh-customer-device/mobile/public/v1/customers/device-installations"
 )
 _SUBSCRIBER_NOTIFICATIONS = "/rest/v1/subscriberNotifications"
+_SUBSCRIBER_PLACES = "/rest/v3/subscriber-places"
 
 
 @dataclass(frozen=True, slots=True)
@@ -390,34 +391,46 @@ class ElektronnyGorodAPI:
                 error_codes={"3002": "invalid_code"},
             )
 
-    async def query_subscriber(self, subscriber_id: object = None) -> dict[str, Any]:
-        """Абонент, под которым выдан токен: `{id, name, accountId}`.
+    async def query_login_subscribers(self) -> list[dict[str, Any]]:
+        """Абоненты мест токена из `subscriber-places`, без повторов по `id`.
 
-        Приложение профиль не запрашивает (`/rest/v1/subscribers/profiles` нет
-        ни в одном HAR): после входа оно вызывает `subscriber-places`, и у
-        каждого места там есть `subscriber`. Тот же запрос делает и
-        координатор, поэтому лишнего эндпоинта у оператора не появляется.
-        Если вход шёл по договору, берётся место этого абонента.
+        Приложение профиль после входа не запрашивает: оно вызывает
+        `subscriber-places`, где у каждого места есть `subscriber{id, name,
+        accountId}` (HAR 2026-07-15). Тот же запрос делает и координатор.
+        Список не говорит, какой абонент «свой», а у гостя `accountId` там
+        `null` (HAR `session_MyHome_vanya`), поэтому выбирает config flow:
+        он знает договор и запись.
         """
-        api_url = "/rest/v3/subscriber-places"
+        try:
+            places = await self.query_places()
+        except Exception as e:
+            await _raise_auth_error(e, step="subscriber", path=_SUBSCRIBER_PLACES)
+
+        subscribers: dict[str, dict[str, Any]] = {}
+        for place in places if isinstance(places, list) else []:
+            subscriber = place.get("subscriber") if isinstance(place, dict) else None
+            if isinstance(subscriber, dict):
+                subscribers.setdefault(str(subscriber.get("id")), subscriber)
+        return list(subscribers.values())
+
+    async def query_profile(self) -> dict[str, Any]:
+        """Абонент токена из профиля — запасной путь, отклонение от ADR-0006.
+
+        Приложение этот запрос не делает. Config flow зовёт его, только когда
+        у нового токена несколько абонентов и выбрать по договору или записи
+        нельзя: подставлять «первого» значило бы сохранить чужого (A-151).
+        """
+        api_url = "/rest/v1/subscribers/profiles"
 
         try:
             response = _require_client_response(await self.http.get(api_url))
-            places = (await response.json() or {}).get("data") or []
+            profile = await response.json()
         except Exception as e:
-            await _raise_auth_error(e, step="subscriber", path=api_url)
+            await _raise_auth_error(e, step="profile", path=api_url)
 
-        subscribers = [
-            place["subscriber"]
-            for place in places
-            if isinstance(place, dict) and isinstance(place.get("subscriber"), dict)
-        ]
-        if not subscribers:
-            raise ValueError("no_contracts")
-        return next(
-            (s for s in subscribers if str(s.get("id")) == str(subscriber_id)),
-            subscribers[0],
-        )
+        data = profile.get("data") if isinstance(profile, dict) else None
+        subscriber = data.get("subscriber") if isinstance(data, dict) else None
+        return subscriber if isinstance(subscriber, dict) else {}
 
     async def query_balance(self, place_id: str) -> dict[str, Any]:
         """Query the balance/finance info for a place."""
@@ -431,7 +444,7 @@ class ElektronnyGorodAPI:
     async def query_places(self, place_id: str = "") -> list[dict[str, Any]]:
         """Query the list of places for the subscriber."""
         suffix = f"?placeId={place_id}" if place_id else ""
-        api_url = f"/rest/v3/subscriber-places{suffix}"
+        api_url = f"{_SUBSCRIBER_PLACES}{suffix}"
 
         response = _require_client_response(await self.http.get(api_url))
 

@@ -37,6 +37,7 @@
       "contract_problem": "The operator reports a problem with the contract. Contact the operator's support.",
       "operator_message": "Operator response: {message}",
       "cannot_connect": "Could not reach the operator. Check the network connection and try again.",
+      "unknown_account": "The operator did not report the subscriber's name or account number. Sign in by phone number and SMS code.",
       "go2rtc_required_fields": "Please fill in the go2rtc API URL field",
       "go2rtc_invalid_url": "Invalid URL (could not determine host)",
       "go2rtc_unreachable": "Could not connect to go2rtc (check the URL or network)",

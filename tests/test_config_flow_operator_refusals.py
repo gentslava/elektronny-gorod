@@ -22,18 +22,23 @@ import pytest
 from aiohttp import ClientResponse
 
 from homeassistant.config_entries import SOURCE_USER
+from homeassistant.const import CONF_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.elektronny_gorod.const import (
     CONF_ACCESS_TOKEN,
     CONF_ACCOUNT_ID,
     CONF_ADVANCED,
     CONF_CONTRACT,
+    CONF_OPERATOR_ID,
     CONF_PASSWORD,
     CONF_PHONE,
+    CONF_REFRESH_TOKEN,
     CONF_SMS,
     CONF_SUBSCRIBER_ID,
+    CONF_USER_AGENT,
     DOMAIN,
 )
 
@@ -479,3 +484,236 @@ async def test_no_places_is_a_form_error(
     )
 
     assert result["errors"] == {CONF_PHONE: "no_contracts"}
+    assert operator.paths() == [_PLACES_PATH]
+
+
+# ─── Какой абонент попадает в запись ───────────────────────────────────────
+#
+# `subscriber-places` знает абонентов всех мест токена, но не говорит, какой
+# из них «свой», а у гостя `accountId` там `null` (HAR
+# `session_MyHome_vanya`: `subscriberType: "guest"`; в `/auth/v2/login` у
+# того же абонента номер счёта есть). Поэтому абонент выбирается по тому,
+# что вход уже знает: договор SMS-входа, запись при повторном входе.
+
+_OWN = {"id": 2000002, "name": "Ivan", "accountId": "1000001", "nickName": None}
+_GUEST = {**_OWN, "accountId": None}
+_FOREIGN = {"id": 5000005, "name": "Petr", "accountId": "4000004", "nickName": None}
+_FOREIGN_CONTRACT = {
+    **_CONTRACT,
+    "subscriberId": 5000005,
+    "accountId": "4000004",
+    "placeId": 6000006,
+}
+_STORED_UA = {
+    "phone_manufacturer": "Google",
+    "phone_model": "Pixel Test",
+    "android_ver": "14",
+    "app_version": {"name": "0.0.0", "code": "0"},
+    "account_id": "1000001",
+    "operator_id": "1",
+    "uuid": "00000000-0000-4000-8000-000000000001",
+    "place_id": "null",
+}
+
+
+def _places(*subscribers: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "data": [
+            {"id": n, "subscriberType": "owner", "subscriber": sub}
+            for n, sub in enumerate(subscribers, 1)
+        ]
+    }
+
+
+def _stored_entry(
+    hass: HomeAssistant, name: str = "Ivan (1000001)"
+) -> MockConfigEntry:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=3,
+        title=name,
+        data={
+            CONF_NAME: name,
+            CONF_ACCOUNT_ID: "1000001",
+            CONF_SUBSCRIBER_ID: 2000002,
+            CONF_ACCESS_TOKEN: "MHAT-old",
+            CONF_REFRESH_TOKEN: None,
+            CONF_OPERATOR_ID: "1",
+            CONF_USER_AGENT: json.dumps(_STORED_UA),
+        },
+    )
+    entry.add_to_hass(hass)
+    return entry
+
+
+async def _finish(hass: HomeAssistant, result: dict[str, Any]) -> dict[str, Any]:
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "skip_go2rtc"}
+    )
+    await hass.async_block_till_done()
+    return result
+
+
+def _assert_no_none(data: dict[str, Any]) -> None:
+    assert "None" not in data[CONF_NAME]
+    assert data[CONF_ACCOUNT_ID] is not None
+    assert json.loads(data[CONF_USER_AGENT])["account_id"] not in (None, "None")
+
+
+async def test_guest_sms_login_takes_account_from_contract(
+    hass: HomeAssistant, operator: _Operator, mock_setup_entry
+) -> None:
+    """Гость: номер счёта — из договора, а не `null` из списка мест."""
+    result = await _to_sms_step(hass, operator)
+    operator.reply("POST", _SMS_CONFIRM, 200, _TOKENS)
+    operator.reply("GET", _PLACES_PATH, 200, _places(_GUEST))
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_SMS: _CODE}
+    )
+    result = await _finish(hass, result)
+
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert result["title"] == "Ivan (1000001)"
+    assert result["data"][CONF_ACCOUNT_ID] == "1000001"
+    _assert_no_none(result["data"])
+
+
+async def test_sms_login_with_second_contract_stores_its_subscriber(
+    hass: HomeAssistant, operator: _Operator, mock_setup_entry
+) -> None:
+    """Вход по второму договору записывает его абонента, а не первого в списке."""
+    operator.reply("GET", _LOGIN, 300, [_CONTRACT, _FOREIGN_CONTRACT])
+    operator.reply("POST", _SMS_REQUEST, 200)
+    operator.reply("POST", _SMS_CONFIRM, 200, _TOKENS)
+    operator.reply("GET", _PLACES_PATH, 200, _places(_OWN, _FOREIGN))
+    result = await _submit_phone(hass, _PHONE_DIGITS)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_CONTRACT: "5000005"}
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_SMS: _CODE}
+    )
+    result = await _finish(hass, result)
+
+    assert result["title"] == "Petr (4000004)"
+    assert result["data"][CONF_SUBSCRIBER_ID] == 5000005
+    assert result["data"][CONF_ACCOUNT_ID] == "4000004"
+    assert operator.body(_SMS_CONFIRM)["subscriberId"] == "5000005"
+
+
+async def _reauth_with_token(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> dict[str, Any]:
+    result = await entry.start_reauth_flow(hass)
+    with patch.object(
+        hass.config_entries, "async_reload", new=AsyncMock(return_value=True)
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_ADVANCED: {CONF_ACCESS_TOKEN: "MHAT-fresh"}}
+        )
+        await hass.async_block_till_done()
+    return result
+
+
+async def test_reauth_finds_its_subscriber_behind_a_foreign_one(
+    hass: HomeAssistant, operator: _Operator, mock_setup_entry
+) -> None:
+    """Чужой абонент первым в списке мест не делает вход «чужим»."""
+    entry = _stored_entry(hass)
+    operator.reply("GET", _PLACES_PATH, 200, _places(_FOREIGN, _OWN))
+
+    result = await _reauth_with_token(hass, entry)
+
+    assert result["reason"] == "reauth_successful"
+    assert entry.data[CONF_ACCESS_TOKEN] == "MHAT-fresh"
+    assert entry.data[CONF_SUBSCRIBER_ID] == 2000002
+
+
+async def test_reauth_of_guest_keeps_stored_account(
+    hass: HomeAssistant, operator: _Operator, mock_setup_entry
+) -> None:
+    """Гость без номера счёта в списке мест — номер остаётся из записи."""
+    entry = _stored_entry(hass)
+    operator.reply("GET", _PLACES_PATH, 200, _places(_GUEST))
+
+    result = await _reauth_with_token(hass, entry)
+
+    assert result["reason"] == "reauth_successful"
+    assert entry.data[CONF_ACCOUNT_ID] == "1000001"
+    _assert_no_none(dict(entry.data))
+
+
+async def test_reauth_with_token_of_another_subscriber_is_wrong_account(
+    hass: HomeAssistant, operator: _Operator, mock_setup_entry
+) -> None:
+    entry = _stored_entry(hass)
+    before = dict(entry.data)
+    operator.reply("GET", _PLACES_PATH, 200, _places(_FOREIGN))
+
+    result = await _reauth_with_token(hass, entry)
+
+    assert result["reason"] == "wrong_account"
+    assert dict(entry.data) == before
+
+
+async def test_new_token_with_several_subscribers_asks_the_profile(
+    hass: HomeAssistant, operator: _Operator, mock_setup_entry
+) -> None:
+    """Абонентов несколько и выбрать не по чему — профиль, а не «первый»."""
+    operator.reply("GET", _PLACES_PATH, 200, _places(_FOREIGN, _OWN))
+    operator.reply("GET", _PROFILE_PATH, 200, {"data": {"subscriber": _OWN}})
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_ADVANCED: {CONF_ACCESS_TOKEN: "MHAT-pasted"}}
+    )
+    result = await _finish(hass, result)
+
+    assert result["title"] == "Ivan (1000001)"
+    assert result["data"][CONF_SUBSCRIBER_ID] == 2000002
+    assert operator.paths() == [_PLACES_PATH, _PROFILE_PATH]
+
+
+async def test_new_token_for_guest_without_account_is_a_form_error(
+    hass: HomeAssistant, operator: _Operator
+) -> None:
+    """Номер счёта неизвестен — понятная ошибка, а не запись с `None`."""
+    operator.reply("GET", _PLACES_PATH, 200, _places(_GUEST))
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_ADVANCED: {CONF_ACCESS_TOKEN: "MHAT-pasted"}}
+    )
+
+    assert result["type"] == FlowResultType.FORM
+    assert result["errors"] == {CONF_PHONE: "unknown_account"}
+    assert not hass.config_entries.async_entries(DOMAIN)
+
+
+async def test_adding_the_same_account_again_updates_it_despite_new_name(
+    hass: HomeAssistant, operator: _Operator, mock_setup_entry
+) -> None:
+    """Имя теперь из списка мест и может отличаться — дубль не заводится."""
+    entry = _stored_entry(hass, name="Иван Петров (1000001)")
+    operator.reply("GET", _PLACES_PATH, 200, _places(_OWN))
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    with patch.object(
+        hass.config_entries, "async_reload", new=AsyncMock(return_value=True)
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_ADVANCED: {CONF_ACCESS_TOKEN: "MHAT-pasted"}}
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] == FlowResultType.ABORT
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
+    assert entry.data[CONF_ACCESS_TOKEN] == "MHAT-pasted"
