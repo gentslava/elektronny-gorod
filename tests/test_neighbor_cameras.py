@@ -489,6 +489,43 @@ async def test_neighbor_section_hidden_not_a_list_is_drift(
     assert data.get("screens_failed_places") == ([_PLACE] if failed else None)
 
 
+@pytest.mark.parametrize("section_type", ["PUBLIC_CAMERAS", "ACCESS_CONTROLS"])
+async def test_neighbor_item_does_not_hide_a_same_numbered_camera_or_entrance(
+    hass: HomeAssistant, section_type: str
+) -> None:
+    """Элемент соседа в чужом разделе скрывает соседа, но не тёзку по номеру.
+
+    Номера домофонов, подъездов и камер — разные пространства: скрытый сосед
+    с `accessControlId` 42 не должен скрыть общедомовую камеру 42 или
+    подъезд 42.
+    """
+    entry = _make_config_entry()
+    entry.add_to_hass(hass)
+    api = _api(
+        query_sections=_sections(_neighbor(accessControlId=42)),
+        query_public_cameras=[{"id": "p", "externalCameraId": 42, "name": "Двор"}],
+        query_access_controls=[{
+            "id": "2000",
+            "name": "Домофон",
+            "entrances": [{
+                "id": 42, "name": "Подъезд", "externalCameraId": 9001, "allowOpen": True,
+            }],
+        }],
+        query_screens_settings={"screens": [{
+            "type": section_type,
+            "entities": [],
+            "hidden": [{"id": 42, "type": "NEIGHBORING_ENTRANCE"}],
+        }]},
+    )
+
+    data = await _coordinator(hass, entry, api)._async_update_data()
+
+    hidden = {str(c["id"]): c["hidden"] for c in data["cameras"]}
+    assert hidden == {"9001": False, _NEIGHBOR_CAM: True, "42": False}, hidden
+    assert [lock["hidden"] for lock in data["locks"]] == [False]
+    assert "screens_failed_places" not in data
+
+
 async def test_broken_neighbor_hidden_item_marks_the_screens_failed(
     hass: HomeAssistant,
 ) -> None:

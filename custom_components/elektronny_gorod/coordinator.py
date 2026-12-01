@@ -1212,5 +1212,10 @@ def _collect_screen_hidden_items(
         drift.add("hidden не список")
         return
     for item in screen.get("hidden") or []:
+        if isinstance(item, dict) and item.get("type") == _NEIGHBOR_ITEM_TYPE:
+            # Сосед — другое пространство номеров: его `accessControlId` в
+            # чужом разделе скрыл бы тёзку-камеру или подъезд. Его ищет
+            # `_extract_hidden_items_of_type`.
+            continue
         if (item_id := _extract_screen_item_id(item, drift)) is not None:
             result.add(item_id)
