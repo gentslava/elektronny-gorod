@@ -2341,7 +2341,15 @@ async def test_parallel_stalled_resolves_share_single_budget_without_queue_stack
 async def test_unload_during_archive_lock_wait_raises_unresolvable_without_live(
     hass, monkeypatch
 ) -> None:
-    """Выгрузка во время ожидания lock даёт `Unresolvable` без отката на эфир."""
+    """Выгрузка во время ожидания lock даёт `Unresolvable` без отката на эфир.
+
+    Ожидание ограничено бюджетом (здесь 0.04 с), а не прежними 12 с: lock
+    занят до конца теста, и без бюджета resolve не вернулся бы. Граница
+    0.25 с — по настенным часам, поэтому под нагрузкой CI одна попытка
+    могла её перешагнуть (F-14). Сценарий повторяется до трёх раз, и
+    проверяется самая быстрая попытка: верная реализация укладывается в
+    бюджет всегда, ожидание полных 12 с не уложится ни разу.
+    """
     import asyncio
     import time
 
@@ -2362,18 +2370,25 @@ async def test_unload_during_archive_lock_wait_raises_unresolvable_without_live(
             ),
             _patch_camera_resolve() as camera_resolve,
         ):
-            resolve = asyncio.create_task(
-                _source(hass).async_resolve_media(
-                    _resolve_item(hass, entry, day_str=day_str)
+            elapsed: list[float] = []
+            for _attempt in range(3):
+                entry.mock_state(hass, ConfigEntryState.LOADED)
+                resolve = asyncio.create_task(
+                    _source(hass).async_resolve_media(
+                        _resolve_item(hass, entry, day_str=day_str)
+                    )
                 )
-            )
-            await asyncio.sleep(0)
-            # Mark entry unloaded while the resolve is still queued on the lock.
-            entry.mock_state(hass, ConfigEntryState.UNLOAD_IN_PROGRESS)
-            t0 = time.monotonic()
-            with pytest.raises(Unresolvable, match="Unknown media item"):
-                await resolve
-            assert time.monotonic() - t0 < 0.25
+                await asyncio.sleep(0)
+                # Mark entry unloaded while the resolve is still queued on the lock.
+                entry.mock_state(hass, ConfigEntryState.UNLOAD_IN_PROGRESS)
+                t0 = time.monotonic()
+                with pytest.raises(Unresolvable, match="Unknown media item"):
+                    await resolve
+                elapsed.append(time.monotonic() - t0)
+                if elapsed[-1] < 0.25:
+                    break
+            assert min(elapsed) < 0.25, elapsed
+            assert lock.locked(), "resolve вернулся, не получив lock"
 
         coordinator.api.query_camera_archive_stream.assert_not_awaited()
         camera_resolve.assert_not_awaited()
