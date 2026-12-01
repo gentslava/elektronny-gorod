@@ -246,7 +246,7 @@ Content-Type: application/json
 
 Строка `"3001"` в dex приложения 9.12.0 не встречается: приложение распознаёт неверный код по статусу 406, а не по `errorCode`. Код `3002` проверяется до статуса; на этом аккаунте сервер его ни разу не вернул, при каких условиях он приходит — **не проверено**.
 
-🔴 **Отклонение интеграции:** `api.py:verify_sms_code` отображает 406 в `invalid_format` («Некорректный формат данных»), хотя по HAR 406 + `3001` — неверный код.
+🟡 **Отклонение интеграции ([A-151](../audit/project-audit.md#a-151-вход-по-sms-отказ-оператора-показывался-как-неизвестный-ответ-неверный-код--как-некорректный-формат), исправление в ветке `fix/116-sms-auth-errors`):** `api.py:verify_sms_code` отображал 406 в `invalid_format` («Некорректный формат данных»), хотя по HAR 406 + `3001` — неверный код. В ветке отказы всех шагов входа разбираются по этой таблице: 406 и 3002 на подтверждении — `invalid_code`.
 
 ### Refresh access_token
 
@@ -436,7 +436,7 @@ Response shape:
 { "data": { "subscriber": { "id, accountId, name, ... } } }
 ```
 
-Используется в [`api.py:query_profile`](../../custom_components/elektronny_gorod/api.py#L162).
+Интеграция до 5.0 вызывала его после входа (`api.py:query_profile`); с [A-151](../audit/project-audit.md#a-151-вход-по-sms-отказ-оператора-показывался-как-неизвестный-ответ-неверный-код--как-некорректный-формат) абонент берётся из `subscriber-places` (`api.py:query_subscriber`), как у приложения.
 
 🔴 **Приложение этот запрос не делает.** Ни в одном HAR в `research/api/` (9.9.0 и 9.11.0, включая вход по SMS `2026-07-15-login-sms-flow` и `2026-12-01-sms-wrong-code`, cold start и crawl) вызова `subscribers/profiles` нет. После успешного `confirmation` приложение 9.9.0 вызывает `POST /api/mh-customer-communication/mobile/v1/communications`, `GET /rest/v3/subscriber-places` и `POST /rest/v1/subscriberNotifications`, затем запросы места. Те же данные абонента приложение получает из:
 
