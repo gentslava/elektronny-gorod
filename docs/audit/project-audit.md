@@ -1,4 +1,4 @@
-Status: Active Owner: Lead Architect Agent Last reviewed: 2026-11-30 (PR #115 merged as `3b90d4f`: A-55, A-128..A-140, A-147..A-149 resolved; pre-release review 4.1.0..2d065a9: A-129..A-146, A-55/A-128 remediation in fix/pre-5.0-hardening, A-127 reconciled with master 2d065a9; review round 1: A-136 absolute session lifetime, A-138 test wait, A-129 answer past the window; CodeRabbit on PR #115: A-128 non-list answer, A-136 eviction of expired sessions; HA 2026.11/2026.12 compatibility: A-147..A-150)
+Status: Active Owner: Lead Architect Agent Last reviewed: 2026-12-01 (#117: A-18 revised, A-152 remediation in review in `feat/117-neighbor-cameras`; 2026-11-30: PR #115 merged as `3b90d4f`: A-55, A-128..A-140, A-147..A-149 resolved; pre-release review 4.1.0..2d065a9: A-129..A-146, A-55/A-128 remediation in fix/pre-5.0-hardening, A-127 reconciled with master 2d065a9; review round 1: A-136 absolute session lifetime, A-138 test wait, A-129 answer past the window; CodeRabbit on PR #115: A-128 non-list answer, A-136 eviction of expired sessions; HA 2026.11/2026.12 compatibility: A-147..A-150)
 
 Source files:
 - `custom_components/elektronny_gorod/**`
@@ -175,6 +175,7 @@ Quality gates:
 ### A-18. `available_sections` извлекается и игнорируется
 
 - **Status:** ✅ **RESOLVED**. Вызов `query_sections` удалён из coordinator (endpoint `/rest/v1/places/{p}/screen-sections` возвращает UI-конфиг приложения, не нужный HA-интеграции). Подтверждение — в [`coordinator.py:_async_update_data`](../../custom_components/elektronny_gorod/coordinator.py) больше нет упоминаний `available_sections` / `query_sections`.
+- **Revised 2026-12-01 (#117):** вывод «не нужный HA-интеграции» неверен: в ответе секция `ACCESS_CONTROL_CAMERA` «Соседние подъезды» — единственный источник камер соседних подъездов, и приложение запрашивает его в каждом опросе места (HAR 2026-12-01). `screen-sections` снова запрашивается в тике места и используется — см. [A-152](#a-152-камеры-соседних-подъездов-не-создавались). Исходная находка про извлечённый и выброшенный результат остаётся закрытой: результат теперь потребляется.
 - **Area:** Dead code / Performance
 
 ### A-19. Широкий `except Exception` в API + `e.args[0]`
@@ -1618,6 +1619,26 @@ Quality gates:
   - `category` в manifest — новое поле; выбрать категорию при следующем изменении manifest;
   - около 600 предупреждений `coroutine ... MagicMock can't be awaited` в `fcm.py:298`, когда в окружении тестов установлен настоящий `firebase-messaging` — артефакт моков в тестах, не дефект кода; убрать при следующей правке тестов FCM.
 
+## Findings issue #117 (2026-12-01)
+
+### A-152. Камеры соседних подъездов не создавались
+
+- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — фикс в candidate `feat/117-neighbor-cameras` (pending merge), независимые ревью по матрице плана ещё не пройдены; форма непустого ответа ждёт подтверждения автором [#117](https://github.com/gentslava/elektronny-gorod/issues/117) на пререлизе.
+- **Severity:** **P2** — камеры, которые приложение показывает в разделе «Соседние подъезды», в HA отсутствовали.
+- **Area:** `coordinator.py` (`_collect_cameras_for_place`, `_collect_neighbor_cameras`, `_extract_hidden_ids`, устранение дублей), `api.py:query_sections`, `camera.py` / `device.py:neighbor_camera_device_info`, `media_source.py:_has_archive`, `diagnostics.py`, `response_schema.py`.
+- **Evidence:** HAR 2026-12-01 — приложение на cold start и при каждом refresh запрашивает `GET /rest/v1/places/{p}/screen-sections` вместе с `cameras`/`accesscontrols`/`public/cameras`; ответ одноподъездного аккаунта — пустая секция `ACCESS_CONTROL_CAMERA` «Соседние подъезды». `GET /rest/v1/forpost/cameras` (список) приложение не вызывает. Интеграция `screen-sections` не запрашивала (A-18), `api.py:query_sections` глотал любой отказ в пустой список.
+- **Static-only (APK 9.12.0):** элемент секции — `NeighborCameraRaw{accessControlId, name, previewAvailable, videoDownloadAvailable, allowSlideshow, allowVideo, quota?, timeZone, externalCameraId?, serviceActivated, recordType?}`; UI — `isTariffProRequired = !serviceActivated`, `isCameraUnavailable = externalCameraId == null`; видео и снимок — по `externalCameraId`. Видимость в `settings/screens` — элемент `{id: accessControlId, type: NEIGHBORING_ENTRANCE}` в разделе `NEIGHBOR_CAMERAS`. Живой непустой ответ и скрытие соседа в `settings/screens` HAR-ом не подтверждены.
+- **Как исправлено (candidate):**
+  - `screen-sections` — отдельный шаг «Соседние подъезды» в тике места: отказ или не-список — одна жалоба и одна строка о возврате (`log-when-unavailable`), остальные камеры места остаются. `query_sections` больше не глотает отказ.
+  - Камера соседа создаётся только из секции `ACCESS_CONTROL_CAMERA`, при `externalCameraId` и `allowVideo is True` и `serviceActivated is True` (paywall приложения, как у IndeecDen/smart-dom.ru-to-HA); `id = str(externalCameraId)`, `source = "neighbor"`, `accessControlId` — под `neighbor_access_control_id`, не `access_control_id`, поэтому камера не прилипает к нашему домофону (`intercom_device_info`, `_resolve_call_camera_id`). Отсечённые по тарифу считаются в диагностике.
+  - Устранение дублей по рангу источника intercom > neighbor > place > public (`helpers.dedupe_by_id(rank=…)`): победитель не зависит от порядка сборки и адресов, свой подъезд остаётся домофонной камерой; при равном ранге по-прежнему побеждает первый.
+  - Своё устройство камеры под устройством адреса (`Neighbor entrance camera`, `via_device_id`, identifier `camera_<id>`), без замка, вызова и сущности истории движения; `unique_id` прежнего формата; новые соседи — через общий `async_add_cameras_as_discovered`.
+  - Видимость: скрытый элемент `NEIGHBORING_ENTRANCE` в любом разделе `settings/screens`; элемент другого или неизвестного типа соседа не скрывает, по умолчанию сосед видим; скрытие — тем же `hidden` → `hidden_by=INTEGRATION`.
+  - Архив media source — только при `videoDownloadAvailable is True`, срок как у общедомовых (7 дней, срок соседа в приложении не установлен).
+  - Фоновый опрос истории движения соседей не трогает **намеренно**: приложение события чужих подъездов в фоне не запрашивает, а каждый сосед добавил бы запрос в каждый цикл истории (ADR-0006). Зафиксировано комментарием в `history.py:_async_poll_cameras`.
+  - Диагностика для автора #117: в выгрузке и одной debug-строкой JSON — счётчики секций и элементов и обезличенная схема `screen-sections` и `settings/screens` по каждому месту (`response_schema.py`): дерево ключей, тип, для `bool`/`null` значение, для строк и чисел только длина или число цифр и признак совпадения с id своей камеры, домофона или подъезда; `type`/`title` секций и `type` в `settings/screens` — как есть; не больше 20 элементов на список; место — номер по порядку. Регрессия-сторож проверяет, что ни одна строка или число синтетического ответа, кроме перечислений, не попадает ни в выгрузку, ни в лог.
+- **Остаётся до RESOLVED:** независимые ревью (`code-reviewer`, `ha-expert`, `security-auditor`, `qa-engineer`), CI и подтверждение формы ответа и скрытия соседа автором #117 по выгрузке диагностики на пререлизе.
+
 ## Maintenance rules (повтор)
 
 См. [`project-map.md#maintenance-rules`](../project/project-map.md#maintenance-rules).
@@ -1651,6 +1672,7 @@ Quality gates:
 | A-42, A-46 | информация (не задача) |
 | 🟡 A-55, 🟡 A-128 (остаток), 🟡 A-129..A-140, 🟡 A-147..A-149 (`fix/pre-5.0-hardening`); 🔴 A-141..A-146 | доводка перед 5.0 ([план](../plans/2026-11-30-pre-5.0-hardening.md)); открытые — после релиза, по мере touch |
 | 🔴 A-150 | подъём минимальной HA до 2026.12.0 в 5.0 отдельным PR ([roadmap](../roadmap.md)) |
+| 🟡 A-152 | камеры соседних подъездов (#117) в 5.0 ([план](../plans/2026-12-01-issues-116-117.md)) |
 
 ## Next reading
 
