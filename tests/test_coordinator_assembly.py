@@ -44,6 +44,7 @@ def _api(**overrides) -> MagicMock:
     api.query_access_controls = AsyncMock(return_value=[])
     api.query_cameras = AsyncMock(return_value=[])
     api.query_public_cameras = AsyncMock(return_value=[])
+    api.query_sections = AsyncMock(return_value=[])
     api.query_dnd_settings = AsyncMock(return_value=[])
     api.query_balance = AsyncMock(return_value={})
     for key, value in overrides.items():
@@ -451,7 +452,7 @@ async def test_no_front_lets_the_operator_text_into_the_journal(
     """Ни один фронт не выпускает в журнал текст исключения оператора.
 
     Жалоба пишет тип исключения, а не его текст, — но передать
-    отформатированный текст фронту может и вызывающий, а таких мест восемь.
+    отформатированный текст фронту может и вызывающий, а таких мест девять.
     В проде это `ClientError(ClientResponse)`, чей `repr` печатает полный
     URL и весь блок заголовков ответа: то самое, что соседняя строка
     транспорта нарочно прогоняет через редакцию.
@@ -469,6 +470,7 @@ async def test_no_front_lets_the_operator_text_into_the_journal(
         "query_access_controls",
         "query_cameras",
         "query_public_cameras",
+        "query_sections",
         "query_dnd_settings",
     ):
         setattr(api, method, AsyncMock(side_effect=ClientError(marker)))
@@ -477,7 +479,7 @@ async def test_no_front_lets_the_operator_text_into_the_journal(
     # Двумя циклами, потому что фронты сборки и фронты источников взаимно
     # исключают друг друга: пока сборщик падает, его внутренние источники не
     # выполняются, а пока они падают — сборщик отрабатывает успешно. За один
-    # цикл проверка обошла бы два места из восьми.
+    # цикл проверка обошла бы два места из девяти.
     with caplog.at_level(logging.DEBUG):
         await coordinator._async_update_data()
         with (
@@ -500,7 +502,7 @@ async def test_no_front_lets_the_operator_text_into_the_journal(
     ]
     complaints = [r for r in ours if "нет данных" in r.getMessage()]
     fronts = {r.getMessage().split(":", 1)[0] for r in complaints}
-    # Ровно восемь, а не «хотя бы»: замолчавший фронт делает проверку утечки
+    # Ровно девять, а не «хотя бы»: замолчавший фронт делает проверку утечки
     # для него пустой, и на «>= N» это прошло бы незамеченным.
     assert fronts == {
         "Баланс",
@@ -508,6 +510,7 @@ async def test_no_front_lets_the_operator_text_into_the_journal(
         "Домофоны",
         "Камеры места",
         "Общедомовые камеры",
+        "Соседние подъезды",
         "Сборка камер",
         "Замки",
         "Режим «не беспокоить»",

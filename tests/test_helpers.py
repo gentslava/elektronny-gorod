@@ -100,6 +100,22 @@ def test_dedupe_by_id_keeps_first_occurrence() -> None:
     assert [r["v"] for r in result] == ["first", "x"]
 
 
+def test_dedupe_by_id_with_rank_keeps_the_best_at_the_first_position() -> None:
+    """Ранг решает, кто остаётся, а место — первое появление `id`.
+
+    Так приоритет источника камеры не зависит от порядка адресов (#117).
+    """
+    items = [
+        {"id": 1, "rank": 3, "v": "public"},
+        {"id": 2, "rank": 0, "v": "other"},
+        {"id": "1", "rank": 1, "v": "neighbor"},
+        {"id": 1, "rank": 1, "v": "neighbor-later"},
+        {"id": "", "rank": 0, "v": "no-id"},
+    ]
+    result = dedupe_by_id(items, rank=lambda item: item["rank"])
+    assert [r["v"] for r in result] == ["neighbor", "other"]
+
+
 def test_append_unique_skips_existing_id() -> None:
     target = [{"id": 1}, {"id": 2}]
     append_unique(target, {"id": 2})  # уже есть — no-op

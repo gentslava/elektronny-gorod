@@ -33,7 +33,12 @@ from .const import (
     STREAM_MANAGER_DATA,
 )
 from .call_camera import ElektronnyGorodCallCamera
-from .device import MANUFACTURER, intercom_device_info, place_device_id
+from .device import (
+    MANUFACTURER,
+    intercom_device_info,
+    neighbor_camera_device_info,
+    place_device_id,
+)
 from .coordinator import (
     ElektronnyGorodConfigEntry,
     ElektronnyGorodUpdateCoordinator,
@@ -293,6 +298,12 @@ class ElektronnyGorodCamera(
                 entrance_id,
                 self._name,
                 via_device_id,
+            )
+        elif source == "neighbor":
+            # Камера соседнего подъезда (#117): своё устройство под адресом,
+            # без замка и вызова — `neighbor_access_control_id` чужой домофон.
+            self._attr_device_info = neighbor_camera_device_info(
+                self._id, self._name, via_device_id
             )
         else:
             # source="place" — личные подписочные камеры из /rest/v1/.../cameras

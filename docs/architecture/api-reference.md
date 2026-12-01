@@ -643,6 +643,8 @@ HAR 9.11.0, 2026-12-01 (`screens-neighbors`): на аккаунте с одни�
 
 **Использование в интеграции:** `hidden` IDs прокидываются в camera/lock dicts через флаг `hidden`. Скрытие выставляет `_sync_visibility` через `hidden_by=INTEGRATION`: сущность существует и работает, скрыт только показ. Скрытие, выставленное человеком вручную (`hidden_by=USER`), не трогаем — снимаем только своё.
 
+Камеры соседних подъездов (#117) скрываются по элементам `hidden` с `type == "NEIGHBORING_ENTRANCE"` и `id == accessControlId` соседа. Раздел с такими элементами известен только из APK 9.12.0 (`NEIGHBOR_CAMERAS`), поэтому элемент этого типа ищется в любом разделе; элемент другого или неизвестного типа соседа не скрывает, и по умолчанию сосед видим. `hidden` не списком в разделе `NEIGHBOR_CAMERAS` — дрейф, как у `PUBLIC_CAMERAS`/`ACCESS_CONTROLS`: место помечается непригодным, и скрытие не снимается; отсутствующий `hidden` — «ничего не скрыто». Элемент `NEIGHBORING_ENTRANCE` внутри `PUBLIC_CAMERAS` или `ACCESS_CONTROLS` при разборе этих разделов пропускается: номер чужого домофона не должен скрыть камеру или подъезд с тем же номером.
+
 ### `POST /api/mh-customer/mobile/v1/customers/places/{place_id}/settings/screens`
 
 🎯 **Запись** настроек экрана (drag-and-drop / hide/show / favorites). Body — массив объектов секций, **каждый POST = full replace** конфигурации включённых секций (не diff). Backend перезаписывает целиком только те секции, чьи `type` упомянуты в payload; не упомянутые не трогает.
@@ -937,7 +939,7 @@ POST /rest/v1/places/<place_id>/accesscontrols/activations
 
 ### `GET /rest/v1/places/{place_id}/screen-sections`
 
-Структура экрана с группами камер. Response: `{"sections": [...]}`. Используется в [`api.py:query_sections`](../../custom_components/elektronny_gorod/api.py#L261), но результат **игнорируется**. См. [audit A-18](../audit/project-audit.md).
+Структура экрана с группами камер. Response: `{"sections": [...]}`. Запрашивается в [`api.py:query_sections`](../../custom_components/elektronny_gorod/api.py) в каждом опросе места и даёт камеры соседних подъездов (#117) — см. «Использование в интеграции» ниже, [audit A-18](../audit/project-audit.md) (Revised) и [A-152](../audit/project-audit.md).
 
 **Секция «Соседние подъезды»** (found in HAR 2026-12-01-screens-neighbors). Запрос без query; на аккаунте с одним подъездом все четыре ответа сессии одинаковые, секция есть, но пустая:
 
@@ -967,7 +969,7 @@ POST /rest/v1/places/<place_id>/accesscontrols/activations
 | `serviceActivated` | boolean |
 | `recordType` | enum, nullable |
 
-Живой непустой ответ (адрес с несколькими подъездами) не снят — подтверждается HAR такого аккаунта.
+Живой непустой ответ (адрес с несколькими подъездами) HAR-ом не снят; на пререлизе `pr-118` автор #117 подтвердил секцию `ACCESS_CONTROL_CAMERA` из 6 элементов и скрытие соседа через `settings/screens`. Тип раздела соседей в `settings/screens` автор назвал `NEIGHBORING_ENTRANCES` (в APK при сохранении — `NEIGHBOR_CAMERAS`); не сверено до файла диагностики.
 
 Поведение клиента — static-only, одинаково у «Мой Дом» и «Умный Дом.ру» 9.12.0 ([`umnydom-9.12.0-analysis.md`](../../research/apk/umnydom-9.12.0-analysis.md)):
 
@@ -978,6 +980,8 @@ POST /rest/v1/places/<place_id>/accesscontrols/activations
 - видимость — элемент `settings/screens` с `type: NEIGHBORING_ENTRANCE` и `id == accessControlId`; без элемента сосед видим. Редактор экрана собирает раздел `NEIGHBOR_CAMERAS`.
 
 Значения enum `recordType` в клиенте: `CONTINUOUS`, `CONTINUOUS_WITH_SERVER_DETECTION`, `MOTION_ONLY`, `MOTION_WITH_BUFFERING`, `MOTION_WITH_SERVER_DETECTION`, `OFF`.
+
+**Использование в интеграции** (#117, [A-152](../audit/project-audit.md)). Координатор запрашивает `screen-sections` в тике места отдельным шагом «Соседние подъезды»: отказ или ответ не-список — одна жалоба в журнале и одна строка о возврате, остальные камеры места не теряются. Из ответа берутся только секции `type == "ACCESS_CONTROL_CAMERA"`. Элемент без `externalCameraId` пропускается («камера недоступна» в приложении), элемент без `allowVideo: true` или `serviceActivated: true` тоже не становится камерой (экран тарифа в приложении). Камера соседа — `id = str(externalCameraId)`, `source = "neighbor"`, `accessControlId` под отдельным ключом `neighbor_access_control_id`: это чужой домофон, без замка и вызова, и с нашим `access_control_id` его смешивать нельзя. При совпадении `id` с камерой из другого источника побеждает ранг intercom > place > public > neighbor: свой подъезд, попавший в секцию, остаётся камерой домофона, а общедомовая — общедомовой (public-список содержит и камеры подъездов аккаунта), так что секция только добавляет камеры, которых нет в других источниках. Устройство — своё, под устройством адреса (`Neighbor Entrance Camera`). Скрытие — элемент `NEIGHBORING_ENTRANCE` в `settings/screens` (см. ниже), архив media source — только при `videoDownloadAvailable: true`, фоновый опрос истории движения соседей не включает. Конверт `{"sections": [...]}` снимает координатор, а не `api.query_sections`: в выгрузке диагностики — счётчики секций и обезличенная схема всего ответа вместе с конвертом и его ключами верхнего уровня по каждому месту (ключи вида имени поля, типы, длины и признак совпадения со своими id, без значений; открыты только перечисления `type` и подпись секции соседей), чтобы владелец многоподъездного адреса мог подтвердить форму непустой секции.
 
 **Порядок запросов места** (HAR 2026-12-01-screens-neighbors). Cold start залогиненного приложения: `POST device-installations` → `GET /rest/v3/subscriber-places` → `POST communications` → `GET places/{place_id}/cameras` → `GET places/{place_id}/screen-sections` → `GET places/{place_id}/accesscontrols` → `GET /rest/v2/places/{place_id}/public/cameras` → `GET stomp/available-features` → `POST subscriberNotifications` и `GET settings/screens` (примерно через 2 с после `screen-sections`), затем снимки. Pull-to-refresh: `GET subscriber-places`, потом пять запросов места (`cameras`, `accesscontrols`, `settings/screens`, `screen-sections`, `public/cameras`) параллельно в пределах ~25 мс, после них `POST communications`.
 

@@ -80,6 +80,7 @@ def mock_api(monkeypatch):
         }])
         instance.query_access_controls = AsyncMock(return_value=[])
         instance.query_cameras = AsyncMock(return_value=[])
+        instance.query_sections = AsyncMock(return_value=[])
         instance.query_public_cameras = AsyncMock(return_value=[])
         instance.query_screens_settings = AsyncMock(return_value={})
         instance.query_dnd_settings = AsyncMock(return_value=[])

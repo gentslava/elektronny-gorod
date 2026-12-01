@@ -229,6 +229,10 @@ class HistoryPoller:
         any_success = False
         for camera in (self._coordinator.data or {}).get("cameras") or []:
             camera_id = camera.get("id")
+            # Камеры соседних подъездов (`neighbor`, #117) в фоновый опрос не
+            # входят намеренно: приложение события чужих подъездов в фоне не
+            # запрашивает, а каждый сосед добавил бы запрос в каждый цикл
+            # истории (ADR-0006). Их архив открывается по запросу в media source.
             if not camera_id or camera.get("source") not in ("intercom", "public"):
                 continue
             cid = str(camera_id)

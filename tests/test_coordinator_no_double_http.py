@@ -64,6 +64,7 @@ def mock_api_counted():
             }
         ])
         instance.query_cameras = AsyncMock(return_value=[])
+        instance.query_sections = AsyncMock(return_value=[])
         instance.query_public_cameras = AsyncMock(return_value=[
             {"id": 200, "externalCameraId": None, "name": "City cam"}
         ])

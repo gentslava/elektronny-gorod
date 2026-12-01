@@ -157,6 +157,7 @@ async def test_persistent_failure_logs_once_not_every_cycle(
         api.query_screens_settings = AsyncMock(return_value={})
         api.query_access_controls = AsyncMock(return_value=[])
         api.query_cameras = AsyncMock(return_value=[])
+        api.query_sections = AsyncMock(return_value=[])
         api.query_public_cameras = AsyncMock(return_value=[])
         api.query_dnd_settings = AsyncMock(return_value=[])
         api.query_balance = AsyncMock(side_effect=ClientError(_response(500)))
@@ -275,6 +276,7 @@ async def test_one_broken_kind_of_data_does_not_sink_the_rest(
             "entrances": [{"id": "E1", "name": "Подъезд 1", "allowOpen": True}],
         }])
         api.query_cameras = AsyncMock(return_value=[])
+        api.query_sections = AsyncMock(return_value=[])
         api.query_public_cameras = AsyncMock(return_value=[])
         api.query_dnd_settings = AsyncMock(side_effect=ClientError(_response(500)))
 
@@ -319,6 +321,7 @@ async def test_every_kind_of_data_degrades_on_its_own(
         api.query_screens_settings = AsyncMock(return_value={})
         api.query_access_controls = AsyncMock(side_effect=ClientError(_response(500)))
         api.query_cameras = AsyncMock(side_effect=ClientError(_response(500)))
+        api.query_sections = AsyncMock(return_value=[])
         api.query_public_cameras = AsyncMock(side_effect=ClientError(_response(500)))
         api.query_dnd_settings = AsyncMock(return_value=[])
         api.query_balance = AsyncMock(return_value={"balance": 1.0})
@@ -359,6 +362,7 @@ async def test_place_without_identifier_is_skipped(hass: HomeAssistant) -> None:
         api.query_screens_settings = AsyncMock(return_value={})
         api.query_access_controls = AsyncMock(return_value=[])
         api.query_cameras = AsyncMock(return_value=[])
+        api.query_sections = AsyncMock(return_value=[])
         api.query_public_cameras = AsyncMock(return_value=[])
         api.query_dnd_settings = AsyncMock(return_value=[])
         api.query_balance = AsyncMock(return_value=None)
@@ -402,6 +406,7 @@ async def test_intercom_camera_is_taken_from_the_entrance(hass: HomeAssistant) -
             ],
         }])
         api.query_cameras = AsyncMock(return_value=[])
+        api.query_sections = AsyncMock(return_value=[])
         api.query_public_cameras = AsyncMock(return_value=[])
         api.query_dnd_settings = AsyncMock(return_value=[])
         api.query_balance = AsyncMock(return_value=None)
@@ -456,6 +461,7 @@ async def test_malformed_camera_row_keeps_other_cameras(
             }],
         }])
         api.query_cameras = AsyncMock(return_value=camera_rows["place"])
+        api.query_sections = AsyncMock(return_value=[])
         api.query_public_cameras = AsyncMock(return_value=camera_rows["public"])
         api.query_dnd_settings = AsyncMock(return_value=[])
         api.query_balance = AsyncMock(return_value=None)
@@ -569,6 +575,7 @@ async def test_malformed_intercom_rows_keep_other_cameras_and_locks(
         api.query_screens_settings = AsyncMock(return_value={})
         api.query_access_controls = AsyncMock(return_value=payload["access_controls"])
         api.query_cameras = AsyncMock(return_value=payload["place_cameras"])
+        api.query_sections = AsyncMock(return_value=[])
         api.query_public_cameras = AsyncMock(return_value=payload["public_cameras"])
         api.query_dnd_settings = AsyncMock(return_value=[])
         api.query_balance = AsyncMock(return_value=None)
@@ -642,6 +649,7 @@ async def test_list_answer_that_is_not_a_list_complains_once(
         api = cls.return_value
         api.query_places = AsyncMock(return_value=[{"place": {"id": "1000000"}}])
         api.query_screens_settings = AsyncMock(return_value={})
+        api.query_sections = AsyncMock(return_value=[])
         for key, query in queries.items():
             setattr(api, query, AsyncMock(return_value=healthy[key]))
         setattr(api, queries[kind], AsyncMock(return_value=not_a_list))
@@ -756,6 +764,7 @@ async def test_empty_place_list_complains_once_and_notices_recovery(
         api.query_screens_settings = AsyncMock(return_value={})
         api.query_access_controls = AsyncMock(return_value=[])
         api.query_cameras = AsyncMock(return_value=[])
+        api.query_sections = AsyncMock(return_value=[])
         api.query_public_cameras = AsyncMock(return_value=[])
         api.query_dnd_settings = AsyncMock(return_value=[])
         api.query_balance = AsyncMock(return_value={})
@@ -871,6 +880,7 @@ async def test_servicepipe_on_subcall_records_block_and_clears_on_clean_tick(
         api.query_screens_settings = AsyncMock(return_value={})
         api.query_access_controls = AsyncMock(return_value=[])
         api.query_cameras = AsyncMock(return_value=[])
+        api.query_sections = AsyncMock(return_value=[])
         api.query_public_cameras = AsyncMock(return_value=[])
         api.query_dnd_settings = AsyncMock(return_value=[])
 
