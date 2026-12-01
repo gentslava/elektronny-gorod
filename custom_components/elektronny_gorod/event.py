@@ -189,6 +189,8 @@ async def async_setup_entry(
     def _camera_history(
         camera_info: dict[str, Any],
     ) -> ElektronnyGorodCameraHistoryEvent | None:
+        # Соседям (`neighbor`, #117) сущность истории движения не заводится:
+        # фоновый опрос их не трогает (`history.py`), и событий у неё не было бы.
         if camera_info.get("source") not in ("intercom", "public"):
             return None
         return ElektronnyGorodCameraHistoryEvent(

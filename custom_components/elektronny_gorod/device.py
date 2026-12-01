@@ -54,6 +54,28 @@ def intercom_device_info(
     )
 
 
+def neighbor_camera_device_info(
+    camera_id: str,
+    name: str,
+    via_device_id: str | None,
+) -> DeviceInfo:
+    """Собрать `DeviceInfo` камеры соседнего подъезда под устройством адреса.
+
+    Своё устройство, а не устройство домофона: у чужого подъезда нет ни
+    замка, ни вызова (#117). Identifier — тот же `camera_<id>`, что у
+    общедомовых, поэтому камера, сменившая источник при устранении дублей,
+    остаётся тем же устройством.
+    """
+    return DeviceInfo(
+        identifiers={(DOMAIN, f"camera_{camera_id}")},
+        name=name,
+        manufacturer=MANUFACTURER,
+        model="Neighbor entrance camera",
+        suggested_area=AREA_INTERCOM,
+        **_place_link(via_device_id),
+    )
+
+
 def dedupe_access_controls(
     locks: Iterable[dict[str, Any]],
 ) -> dict[tuple[str, str | int], dict[str, Any]]:
