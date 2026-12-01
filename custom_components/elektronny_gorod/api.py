@@ -91,6 +91,43 @@ def _login_segment(login: str) -> str:
     return quote(login, safe="")
 
 
+def _contract_shape(contract: object) -> str:
+    """Форма одного договора без значений: оператор, ключи, null, `profileId`.
+
+    `operatorId` — номер оператора (1 — Новотелеком, 2–74 — филиалы Дом.ру),
+    не PII. У `profileId` — только тип и длина. Номера счёта, абонента,
+    места и адрес не выводятся.
+    """
+    if not isinstance(contract, dict):
+        return f"[{type(contract).__name__}]"
+    operator_id = contract.get("operatorId")
+    op = operator_id if isinstance(operator_id, int) else type(operator_id).__name__
+    profile_id = contract.get("profileId")
+    if profile_id is None:
+        profile = "null"
+    elif isinstance(profile_id, str):
+        profile = f"str({len(profile_id)})"
+    else:
+        profile = type(profile_id).__name__
+    keys = ",".join(sorted(str(key) for key in contract))
+    nulls = ",".join(sorted(str(key) for key, value in contract.items() if value is None))
+    return f"[op={op} keys={keys} nulls={nulls or '-'} profileId={profile}]"
+
+
+def _log_contracts_shape(contracts: object) -> None:
+    """Одна строка о форме списка договоров — видна без debug.
+
+    По ней разбираются отказы входа у абонентов других операторов (#116),
+    не раскрывая ни номеров, ни адресов. Уровень — как у `_log_refusal`.
+    """
+    items = contracts if isinstance(contracts, list) else [contracts]
+    LOGGER.warning(
+        "Login contracts n=%d: %s",
+        len(items),
+        " ".join(_contract_shape(contract) for contract in items),
+    )
+
+
 def _as_text(value: object) -> str | None:
     """Номер строкой, как в теле приложения; отсутствующий остаётся `None`."""
     return None if value is None else str(value)
@@ -313,6 +350,7 @@ class ElektronnyGorodAPI:
 
             if response.status == 300:
                 contracts = await response.json()
+                _log_contracts_shape(contracts)
                 return {"password": False, "contracts": contracts}
 
             # Один договор: приложение 9.12.0 (static, разбор ответа
@@ -322,6 +360,7 @@ class ElektronnyGorodAPI:
             # при заголовке `Location`, а без него отдают ответ как есть.
             if response.status == 307:
                 contract = await response.json()
+                _log_contracts_shape([contract])
                 if not isinstance(contract, dict):
                     raise ValueError("unknown_status")
                 return {"password": False, "contracts": [contract], "single": True}

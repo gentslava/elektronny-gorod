@@ -611,6 +611,37 @@ async def test_null_contract_fields_are_not_sent(
     assert None not in operator.body(_SMS_CONFIRM).values()
 
 
+async def test_contracts_shape_is_logged_without_values(
+    hass: HomeAssistant, operator: _Operator, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Ответ со списком договоров оставляет в журнале форму, без значений.
+
+    Видно без debug: `operatorId` (номер оператора, не PII), набор ключей,
+    какие из них null, тип и длина `profileId`. Номера счёта, абонента,
+    места, адрес, телефон и сам `profileId` в строку не попадают.
+    """
+    contracts = [
+        _CONTRACT,
+        {**_CONTRACT, "operatorId": 5, "subscriberId": 2000009, "profileId": "P-0001"},
+    ]
+    operator.reply("GET", _LOGIN, 300, contracts)
+
+    await _submit_phone(hass, _PHONE_DIGITS)
+
+    lines = [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelno >= logging.INFO and r.getMessage().startswith("Login contracts")
+    ]
+    assert len(lines) == 1, lines
+    line = lines[0]
+    assert "n=2" in line and "op=1" in line and "op=5" in line
+    assert "profileId=null" in line and "profileId=str(6)" in line
+    assert "accountId" in line and "nulls=profileId" in line
+    for value in ("1000001", "2000002", "2000009", "3000003", "Test St", "P-0001", _PHONE_DIGITS):
+        assert value not in _our_log(caplog), value
+
+
 async def test_contract_login_is_sent_as_typed(
     hass: HomeAssistant, operator: _Operator
 ) -> None:
