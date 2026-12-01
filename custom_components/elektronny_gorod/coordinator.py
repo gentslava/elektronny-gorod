@@ -73,6 +73,9 @@ _CAMERA_SOURCE_RANK = {"intercom": 0, "place": 1, "public": 2, "neighbor": 3}
 # элемента видимости соседа в `settings/screens` (только APK 9.12.0, #117).
 _NEIGHBOR_SECTION_TYPE = "ACCESS_CONTROL_CAMERA"
 _NEIGHBOR_ITEM_TYPE = "NEIGHBORING_ENTRANCE"
+# Раздел соседей в `settings/screens` (только APK 9.12.0): его `hidden` не
+# списком — дрейф, как у `PUBLIC_CAMERAS`/`ACCESS_CONTROLS`.
+_NEIGHBOR_SCREEN_TYPE = "NEIGHBOR_CAMERAS"
 
 
 # Запись с уже разобранным координатором. Состояние снимает ядро, поэтому
@@ -1167,9 +1170,20 @@ def _collect_typed_hidden_items(
     drift: set[str],
     result: set[str],
 ) -> None:
-    """Collect hidden item IDs of `item_type` from one section of any type."""
-    hidden = screen.get("hidden") if isinstance(screen, dict) else None
+    """Collect hidden item IDs of `item_type` from one section of any type.
+
+    `hidden` не списком в разделе соседей — дрейф: место становится
+    непригодным, и `_sync_visibility` не снимает скрытие соседей (A-116).
+    Отсутствующий `hidden` — законное «ничего не скрыто». У чужого раздела
+    тот же ввод видимость не ломает: его форму проверяет `_extract_hidden_ids`
+    своего раздела, а неизвестные разделы, как и раньше, не учитываются.
+    """
+    if not isinstance(screen, dict):
+        return
+    hidden = screen.get("hidden")
     if not isinstance(hidden, list):
+        if "hidden" in screen and screen.get("type") == _NEIGHBOR_SCREEN_TYPE:
+            drift.add("hidden не список")
         return
     for item in hidden:
         if not isinstance(item, dict) or item.get("type") != item_type:

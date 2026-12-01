@@ -459,6 +459,36 @@ async def test_neighbor_is_visible_unless_its_own_item_says_otherwise(
     assert _by_id(data)[_NEIGHBOR_CAM]["hidden"] is False
 
 
+@pytest.mark.parametrize(
+    ("section", "failed"),
+    [
+        pytest.param({"type": "NEIGHBOR_CAMERAS", "hidden": None}, True, id="null"),
+        pytest.param({"type": "NEIGHBOR_CAMERAS", "hidden": "x"}, True, id="string"),
+        pytest.param({"type": "NEIGHBOR_CAMERAS", "entities": []}, False, id="no-hidden"),
+        pytest.param({"type": "SOMETHING_NEW", "hidden": None}, False, id="other-section"),
+    ],
+)
+async def test_neighbor_section_hidden_not_a_list_is_drift(
+    hass: HomeAssistant, section: dict[str, Any], failed: bool
+) -> None:
+    """Не-список в `hidden` раздела соседей — дрейф; отсутствие `hidden` — нет.
+
+    Раздел соседей — `NEIGHBOR_CAMERAS` (APK 9.12.0); `NEIGHBORING_ENTRANCE`
+    — тип элемента, а не раздела. Чужой раздел с тем же вводом, как и
+    раньше, видимость не ломает: он не про соседей.
+    """
+    entry = _make_config_entry()
+    entry.add_to_hass(hass)
+    api = _api(
+        query_sections=_sections(_neighbor()),
+        query_screens_settings={"screens": [section]},
+    )
+
+    data = await _coordinator(hass, entry, api)._async_update_data()
+
+    assert data.get("screens_failed_places") == ([_PLACE] if failed else None)
+
+
 async def test_broken_neighbor_hidden_item_marks_the_screens_failed(
     hass: HomeAssistant,
 ) -> None:

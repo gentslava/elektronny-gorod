@@ -150,6 +150,39 @@ async def test_neighbor_hidden_in_app_is_hidden_by_the_integration(
     assert ent_reg.async_get(entity_id).hidden_by is er.RegistryEntryHider.INTEGRATION
 
 
+@pytest.mark.parametrize("hidden", [None, {"id": 1}, "x"], ids=["null", "object", "string"])
+async def test_neighbor_hidden_in_app_stays_hidden_when_its_section_drifts(
+    hass: HomeAssistant, neighbor_api, hidden: Any
+) -> None:
+    """`hidden` раздела соседей не список — дрейф, а не «ничего не скрыто» (A-116).
+
+    Иначе на следующем setup `_sync_visibility` снял бы скрытие, выставленное
+    интеграцией по приложению, и стёр бы маркеры пользовательского выбора.
+    """
+    neighbor_api.query_screens_settings.return_value = {"screens": [{
+        "type": "NEIGHBOR_CAMERAS",
+        "entities": [],
+        "hidden": [{"id": _NEIGHBOR_AC, "type": "NEIGHBORING_ENTRANCE"}],
+    }]}
+    entry = _make_config_entry()
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    ent_reg = er.async_get(hass)
+    entity_id = ent_reg.async_get_entity_id(
+        "camera", DOMAIN, f"{DOMAIN}_camera_{_NEIGHBOR_CAM}"
+    )
+    assert ent_reg.async_get(entity_id).hidden_by is er.RegistryEntryHider.INTEGRATION
+
+    neighbor_api.query_screens_settings.return_value = {"screens": [{
+        "type": "NEIGHBOR_CAMERAS", "entities": [], "hidden": hidden,
+    }]}
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert ent_reg.async_get(entity_id).hidden_by is er.RegistryEntryHider.INTEGRATION
+
+
 async def test_public_camera_listed_as_neighbor_keeps_history_and_archive(
     hass: HomeAssistant, neighbor_api
 ) -> None:
