@@ -11,9 +11,14 @@
 #      эмулятором в snapshots/<snapshot>/snapshot.pb;
 #   2. запускает эмулятор в этом режиме, а запущенный в другом — перезапускает;
 #   3. после `snapshot load` требует OK от консоли эмулятора и uptime гостя,
-#      совпадающий с VM clock snapshot-а; иначе падает.
+#      совпадающий с VM clock snapshot-а; иначе падает и печатает параметры
+#      запуска, с которыми baseline снят.
 #
-# Дополнительные флаги эмулятора (например -no-window): EMULATOR_EXTRA_ARGS.
+# Автоматически сравнивается только -writable-system. Остальные флаги,
+# влияющие на образ и «железо» (-gpu, -memory, -cores, -selinux, -feature
+# и т.п.), должны совпадать с параметрами запуска baseline — их задают в
+# EMULATOR_EXTRA_ARGS; флаги окна (-no-window) на загрузку не влияют.
+# EMULATOR_EXTRA_ARGS применяется только при старте эмулятора этим скриптом.
 
 set -euo pipefail
 
@@ -62,6 +67,60 @@ baseline_writable_system() {
         yes|no) printf '%s\n' "$value" ;;
         *) die "writable_system: ожидается yes|no, получено '$value'" ;;
     esac
+}
+
+# Параметры запуска эмулятора, сохранённые в snapshot.pb: repeated string
+# верхнего уровня, содержащий "-avd". Секретов в них нет — путь к emulator,
+# имя AVD и флаги.
+snapshot_launch_params() {
+    command -v python3 >/dev/null 2>&1 || { echo "(нет python3 — не прочитаны)"; return 0; }
+    python3 -I - "$SNAPSHOT_PB" 2>/dev/null <<'PY' || echo "(не прочитаны)"
+import sys
+
+data = open(sys.argv[1], "rb").read()
+pos, fields = 0, {}
+
+
+def varint():
+    global pos
+    shift = value = 0
+    while True:
+        byte = data[pos]
+        pos += 1
+        value |= (byte & 0x7F) << shift
+        if byte < 0x80:
+            return value
+        shift += 7
+
+
+while pos < len(data):
+    key = varint()
+    number, wire = key >> 3, key & 7
+    if wire == 0:
+        varint()
+    elif wire == 1:
+        pos += 8
+    elif wire == 5:
+        pos += 4
+    elif wire == 2:
+        size = varint()
+        fields.setdefault(number, []).append(data[pos:pos + size])
+        pos += size
+    else:
+        sys.exit(1)
+
+for values in fields.values():
+    if b"-avd" in values:
+        print(" ".join(v.decode("utf-8", "replace") for v in values))
+        sys.exit(0)
+sys.exit(1)
+PY
+}
+
+load_failed() {
+    echo "  baseline снят с: $(snapshot_launch_params)" >&2
+    echo "  эмулятор запущен с: $(avd_processes | head -1)" >&2
+    die "$1"
 }
 
 echo "→ Режим baseline '$BASELINE_SNAPSHOT'..."
@@ -172,7 +231,7 @@ LOAD_OUT=$(ADB_TIMEOUT=300 adb_dev emu avd snapshot load "$BASELINE_SNAPSHOT" 2>
     | tr -d '\r') || true
 printf '%s\n' "$LOAD_OUT" | sed 's/^/  /'
 if grep -q '^KO' <<< "$LOAD_OUT" || ! grep -qx 'OK' <<< "$LOAD_OUT"; then
-    die "Snapshot '$BASELINE_SNAPSHOT' не загружен. Если ошибка про 'does not have the requested snapshot' — режим эмулятора не совпадает с baseline (задай EMULATOR_WRITABLE_SYSTEM=yes|no)"
+    load_failed "Snapshot '$BASELINE_SNAPSHOT' не загружен. Если ошибка про 'does not have the requested snapshot' — флаги эмулятора не совпадают с baseline: -writable-system (EMULATOR_WRITABLE_SYSTEM=yes|no) или флаги образа/железа (EMULATOR_EXTRA_ARGS, см. «baseline снят с» выше)"
 fi
 
 ADB_TIMEOUT=120 adb_dev wait-for-device
@@ -185,7 +244,7 @@ in_window() {
     (($1 >= SNAP_CLOCK - 120 && $1 <= SNAP_CLOCK + 300))
 }
 if ! in_window "$POST_UPTIME" || { in_window "$PRE_UPTIME" && ((POST_UPTIME >= PRE_UPTIME)); }; then
-    die "Консоль ответила OK, но uptime гостя ${POST_UPTIME} с (до load ${PRE_UPTIME} с) не соответствует VM clock snapshot-а ${SNAP_CLOCK} с — snapshot не загружен"
+    load_failed "Консоль ответила OK, но uptime гостя ${POST_UPTIME} с (до load ${PRE_UPTIME} с) не соответствует VM clock snapshot-а ${SNAP_CLOCK} с — snapshot не загружен"
 fi
 echo "✓ Snapshot loaded (uptime ${PRE_UPTIME} → ${POST_UPTIME} с, VM clock snapshot-а ${SNAP_CLOCK} с)"
 
