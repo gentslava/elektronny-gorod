@@ -110,7 +110,7 @@ website/test/                       # 73 Vitest: compat/wizard/scenario/automati
 - `test_invalid_password` → errors `invalid_password`.
 - `test_invalid_sms_code` → errors `invalid_code`.
 - `test_sms_rate_limit` — 429 → errors `limit_exceeded`.
-- `test_config_flow_operator_refusals.py` — отказы оператора через настоящий `api.py`: `invalid_code` (406/3001 и 3002), `planned_work`, `operator_refused`, `contract_problem`, `operator_message`, `cannot_connect`, `unknown_status`, `unknown_account`; ответ 307 с одним договором — сразу шаг SMS, отказ запроса SMS в форме телефона; тела запроса SMS и подтверждения по моделям приложения (порядок ключей, `profileId` только непустой, без null) и строка формы договоров без значений (A-151).
+- `test_config_flow_operator_refusals.py` — отказы оператора через настоящий `api.py`: `invalid_code` (406/3001 и 3002), `planned_work`, `operator_refused`, `contract_problem`, `operator_message`, `cannot_connect`, `unknown_status`, `unknown_account`; ответ 307 с одним договором — сразу шаг SMS, отказ запроса SMS в форме телефона; тела запроса SMS и подтверждения по моделям приложения (порядок ключей, `profileId` только непустой, без null) и строка формы договоров без значений; договор без `operatorId`/`address` или тело не того вида — `unknown_status`, номера договора null не уходят в тела и не мешают входу; повторный вход записи с одним счётом гостевым токеном сохраняет счёт (A-151).
 - `test_invalid_contract` — несуществующий subscriber_id.
 - `test_go2rtc_unreachable` → errors `go2rtc_unreachable`.
 - `test_go2rtc_streams_api_failed` → errors `go2rtc_streams_api_failed`.
@@ -163,8 +163,8 @@ External RTSP options (`test_config_flow_keep_warm.py`): both flags default fals
 - `test_verify_password_success`.
 - `test_verify_password_400_invalid`.
 - `test_request_sms_code_429_limit_exceeded`.
-- `test_verify_sms_code_406_invalid_format`.
-- `test_query_profile_401_unauthorized`.
+- `test_wrong_sms_code` (406 → `invalid_code`).
+- `test_expired_token_on_subscriber` (401 на `subscriber-places` → `unauthorized`).
 - `test_query_balance_returns_data`.
 - Без тела `content-type` не объявляется (POST, DELETE); с телом POST и DELETE объявляют JSON (как Retrofit; HAR `guests/link`, отписка push).
 - History contract: exact `/events/search` POST body/sort encoding and exact forpost camera-event query; typed DTO intentionally excludes backend message and preserves requested camera identity separately from internal `CameraID`.
