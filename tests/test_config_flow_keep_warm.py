@@ -29,9 +29,7 @@ from custom_components.elektronny_gorod.const import (
 from custom_components.elektronny_gorod.go2rtc import Go2RtcValidationResult
 
 
-_PROFILE = {
-    "subscriber": {"name": "Ivan", "accountId": "1000001", "id": 2000002}
-}
+_SUBSCRIBER = {"name": "Ivan", "accountId": "1000001", "id": 2000002}
 
 
 @pytest.fixture(autouse=True)
@@ -46,7 +44,7 @@ def _mock_boundaries():
             "custom_components.elektronny_gorod.config_flow.ElektronnyGorodAPI"
         ) as api_cls,
     ):
-        api_cls.return_value.query_profile = AsyncMock(return_value=_PROFILE)
+        api_cls.return_value.query_subscriber = AsyncMock(return_value=_SUBSCRIBER)
         yield
 
 

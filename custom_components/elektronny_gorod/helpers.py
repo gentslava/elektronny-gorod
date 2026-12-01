@@ -1,7 +1,11 @@
 import base64
 import hashlib
 import math
+import re
 from collections.abc import Callable
+
+# Ввод, который похож на телефон: цифры и то, чем их разделяют при записи.
+_PHONE_INPUT_RE = re.compile(r"[\d\s()+\-]+")
 
 
 def contains(items: list, condition: Callable) -> bool:
@@ -31,6 +35,27 @@ def dedupe_by_id(items: list[dict]) -> list[dict]:
             unique_by_id.append(item)
             seen_ids.add(item_id)
     return unique_by_id
+
+
+def normalize_login(typed: str) -> str:
+    """Логин для оператора: телефон — десятью цифрами, договор — как введён.
+
+    Так делает приложение (static 9.12.0): из телефона вырезается всё, кроме
+    цифр; 10 цифр без ведущих 7/8 и 11 цифр с ведущей 7 или 8 — российский
+    номер, в путь и тело уходят его последние 10 цифр (HAR:
+    `/auth/v2/login/{10 цифр}`). Поле формы одно на телефон и номер договора,
+    а договор входит паролем по своему номеру (HAR password-flow), поэтому
+    всё, что телефоном не выглядит, уходит без изменений.
+    """
+    login = typed.strip()
+    if not _PHONE_INPUT_RE.fullmatch(login):
+        return login
+    digits = re.sub(r"\D", "", login)
+    if len(digits) == 10 and digits[0] not in "78":
+        return digits
+    if len(digits) == 11 and digits[0] in "78":
+        return digits[1:]
+    return login
 
 
 def hash_password(password: str) -> str:

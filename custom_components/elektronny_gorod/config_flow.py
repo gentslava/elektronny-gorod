@@ -44,8 +44,8 @@ from .const import (
     DEFAULT_GO2RTC_KEEP_WARM,
     DEFAULT_GO2RTC_KEEP_WARM_HIDDEN,
 )
-from .api import ElektronnyGorodAPI
-from .helpers import find, hash_password, hash_password_timestamp
+from .api import ElektronnyGorodAPI, OperatorMessageError
+from .helpers import find, hash_password, hash_password_timestamp, normalize_login
 from .user_agent import UserAgent
 from .time import Time
 from .go2rtc import entry_option_or_data, normalize_base_url, validate_go2rtc
@@ -67,6 +67,13 @@ def _is_same_account(stored: Mapping[str, Any], fresh: Mapping[str, Any]) -> boo
         for key in (CONF_ACCOUNT_ID, CONF_SUBSCRIBER_ID)
         if stored.get(key) is not None
     )
+
+
+def _form_error(err: ValueError, placeholders: dict[str, str]) -> str:
+    """Ключ ошибки формы; текст оператора, если он есть, — в подстановку."""
+    if isinstance(err, OperatorMessageError):
+        placeholders["message"] = err.message
+    return str(err)
 
 
 class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -108,11 +115,12 @@ class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Collect phone or access token and start the authentication flow."""
         errors: dict[str, str] = {}
+        placeholders: dict[str, str] = {}
 
         if user_input:
             advanced = user_input.get(CONF_ADVANCED) or {}
             token = str(advanced.get(CONF_ACCESS_TOKEN) or "").strip()
-            phone = str(user_input.get(CONF_PHONE) or "").strip()
+            phone = normalize_login(str(user_input.get(CONF_PHONE) or ""))
 
             # Токен вперёд: если человек его вставил, он знает, что делает, и
             # проходить SMS ему незачем.
@@ -122,7 +130,7 @@ class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
                 try:
                     return await self.get_account()
                 except ValueError as e:
-                    errors[CONF_PHONE] = str(e)
+                    errors[CONF_PHONE] = _form_error(e, placeholders)
             elif not phone:
                 errors[CONF_PHONE] = "invalid_phone"
             else:
@@ -145,12 +153,13 @@ class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
                         self.contracts = contracts
                         return await self.async_step_contract()
                 except ValueError as e:
-                    errors[CONF_PHONE] = str(e)
+                    errors[CONF_PHONE] = _form_error(e, placeholders)
 
         return self.async_show_form(
             step_id="user",
             data_schema=self._credentials_schema(),
             errors=errors,
+            description_placeholders=placeholders,
         )
 
     @callback
@@ -216,6 +225,7 @@ class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_password(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Ask for password and complete password-based authentication."""
         errors: dict[str, str] = {}
+        placeholders: dict[str, str] = {}
 
         # Password authentication
         if user_input:
@@ -244,17 +254,19 @@ class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
                 # Authentication failed
                 errors[CONF_PASSWORD] = "invalid_password"
             except ValueError as e:
-                errors[CONF_PASSWORD] = str(e)
+                errors[CONF_PASSWORD] = _form_error(e, placeholders)
 
         return self.async_show_form(
             step_id="password",
             data_schema=vol.Schema({vol.Required(CONF_PASSWORD): str}),
             errors=errors,
+            description_placeholders=placeholders,
         )
 
     async def async_step_contract(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Ask the user to select a contract and request an SMS code."""
         errors: dict[str, str] = {}
+        placeholders: dict[str, str] = {}
 
         contracts = self.contracts
         if not contracts:
@@ -288,17 +300,19 @@ class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
                         await self.api.request_sms_code(contract)
                         return await self.async_step_sms()
                     except ValueError as e:
-                        errors[CONF_CONTRACT] = str(e)
+                        errors[CONF_CONTRACT] = _form_error(e, placeholders)
 
         return self.async_show_form(
             step_id="contract",
             data_schema=vol.Schema({vol.Required(CONF_CONTRACT): vol.In(contract_choices)}),
             errors=errors,
+            description_placeholders=placeholders,
         )
 
     async def async_step_sms(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Ask for an SMS code and complete SMS-based authentication."""
         errors: dict[str, str] = {}
+        placeholders: dict[str, str] = {}
 
         contract = self.contract
         if contract is None:
@@ -323,23 +337,27 @@ class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
                 # Authentication failed
                 errors[CONF_SMS] = "invalid_code"
             except ValueError as e:
-                errors[CONF_SMS] = str(e)
+                errors[CONF_SMS] = _form_error(e, placeholders)
 
         return self.async_show_form(
             step_id="sms",
             data_schema=vol.Schema({vol.Required(CONF_SMS): str}),
             errors=errors,
+            description_placeholders=placeholders,
         )
 
     async def get_account(self) -> ConfigFlowResult:
-        """Fetch the user profile and finalize entry data (entry is created after go2rtc choice)."""
+        """Fetch the subscriber and finalize entry data (entry is created after go2rtc choice)."""
         token = self.access_token
         if not token:
             return self.async_abort(reason="missing_access_token")
 
         self.api.http.access_token = token
-        profile = await self.api.query_profile()
-        subscriber = profile["subscriber"]
+        # Вход по SMS уже знает абонента выбранного договора; вход паролем и
+        # токеном — нет, у них абонент тот, под которым выдан токен.
+        subscriber = await self.api.query_subscriber(
+            self.contract["subscriberId"] if self.contract else None
+        )
         self.user_agent.account_id = subscriber["accountId"]
 
         data: dict[str, Any] = {

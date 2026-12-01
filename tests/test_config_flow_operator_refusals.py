@@ -1,0 +1,481 @@
+"""Вход через штатный config flow с подменой HTTP на границе aiohttp (#116).
+
+Остальные тесты config flow подменяют `ElektronnyGorodAPI` целиком и поэтому
+не видят, во что превращается настоящий ответ оператора. Здесь подменена
+только сессия HA: запросы проходят `api.py` и `http.py` так же, как у
+пользователя, а тест видит адреса, тела запросов, ошибку в форме и журнал.
+
+Форма ответов — HAR «Мой Дом» 2026-07-15 (`login-sms-flow`,
+`login-password-flow`) и 2026-12-01 (`sms-wrong-code`); разбор ошибок —
+статика приложения 9.12.0 (`docs/architecture/api-reference.md`, «Ошибки
+подтверждения кода»). Номера и имена синтетические.
+"""
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import Generator
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+from aiohttp import ClientResponse
+
+from homeassistant.config_entries import SOURCE_USER
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+
+from custom_components.elektronny_gorod.const import (
+    CONF_ACCESS_TOKEN,
+    CONF_ACCOUNT_ID,
+    CONF_ADVANCED,
+    CONF_CONTRACT,
+    CONF_PASSWORD,
+    CONF_PHONE,
+    CONF_SMS,
+    CONF_SUBSCRIBER_ID,
+    DOMAIN,
+)
+
+_PHONE_DIGITS = "9990000001"
+_CODE = "4321"
+_CONTRACT = {
+    "operatorId": 1,
+    "subscriberId": 2000002,
+    "accountId": "1000001",
+    "placeId": 3000003,
+    "address": "Test St 1",
+    "profileId": None,
+}
+_PLACES = {
+    "data": [
+        {
+            "id": 1,
+            "place": {"id": 3000003},
+            "subscriber": {
+                "id": 2000002,
+                "name": "Ivan",
+                "accountId": "1000001",
+                "nickName": None,
+            },
+        }
+    ]
+}
+_TOKENS = {"operatorId": 1, "accessToken": "MHAT-test", "refreshToken": "MHAT-test"}
+
+_LOGIN = f"/auth/v2/login/{_PHONE_DIGITS}"
+_SMS_REQUEST = f"/auth/v2/confirmation/{_PHONE_DIGITS}"
+_SMS_CONFIRM = f"/auth/v3/auth/{_PHONE_DIGITS}/confirmation"
+_PASSWORD = f"/auth/v2/auth/{_PHONE_DIGITS}/password"
+_PLACES_PATH = "/rest/v3/subscriber-places"
+_PROFILE_PATH = "/rest/v1/subscribers/profiles"
+
+
+def _response(method: str, url: str, status: int, payload: Any) -> MagicMock:
+    response = MagicMock(spec=ClientResponse)
+    response.status = status
+    response.ok = 200 <= status < 400
+    response.reason = "R"
+    response.method = method
+    response.url = url
+    response.headers = {"Content-Type": "application/json"}
+    response.json = AsyncMock(return_value=payload)
+    return response
+
+
+class _Operator:
+    """Сессия-двойник: ответ по методу и пути, журнал запросов."""
+
+    def __init__(self) -> None:
+        self.routes: dict[tuple[str, str], list[Any]] = {}
+        self.requests: list[tuple[str, str, Any]] = []
+
+    def reply(self, method: str, path: str, status: int, payload: Any = None) -> None:
+        self.routes.setdefault((method, path), []).append((status, payload))
+
+    def fail(self, method: str, path: str, error: BaseException) -> None:
+        self.routes.setdefault((method, path), []).append(error)
+
+    async def _call(self, method: str, url: str, data: Any = None, **_: Any) -> Any:
+        path = url.split("myhome.proptech.ru", 1)[-1]
+        self.requests.append((method, path, data))
+        queue = self.routes.get((method, path))
+        assert queue, f"неожиданный запрос {method} {path}"
+        answer = queue.pop(0) if len(queue) > 1 else queue[0]
+        if isinstance(answer, BaseException):
+            raise answer
+        status, payload = answer
+        return _response(method, url, status, payload)
+
+    async def get(self, url: str, **kwargs: Any) -> Any:
+        return await self._call("GET", url, **kwargs)
+
+    async def post(self, url: str, **kwargs: Any) -> Any:
+        return await self._call("POST", url, **kwargs)
+
+    def paths(self) -> list[str]:
+        return [path for _method, path, _data in self.requests]
+
+    def body(self, path: str) -> dict[str, Any]:
+        return next(json.loads(data) for _m, p, data in self.requests if p == path)
+
+
+@pytest.fixture
+def operator() -> Generator[_Operator, None, None]:
+    fake = _Operator()
+    with patch(
+        "custom_components.elektronny_gorod.http.async_get_clientsession",
+        return_value=fake,
+    ):
+        yield fake
+
+
+async def _submit_phone(hass: HomeAssistant, phone: str) -> dict[str, Any]:
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    return await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PHONE: phone}
+    )
+
+
+async def _to_sms_step(hass: HomeAssistant, operator: _Operator) -> dict[str, Any]:
+    operator.reply("GET", _LOGIN, 300, [_CONTRACT])
+    operator.reply("POST", _SMS_REQUEST, 200)
+    result = await _submit_phone(hass, _PHONE_DIGITS)
+    assert result["step_id"] == "contract"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_CONTRACT: str(_CONTRACT["subscriberId"])}
+    )
+    assert result["step_id"] == "sms"
+    return result
+
+
+def _assert_refusal_logged(
+    caplog: pytest.LogCaptureFixture, status: int, error_code: str
+) -> None:
+    """Отказ виден в журнале без debug: статус и код, но не номер и не код из SMS."""
+    warnings = [
+        r.getMessage() for r in caplog.records if r.levelno == logging.WARNING
+    ]
+    assert any(
+        str(status) in line and error_code in line for line in warnings
+    ), warnings
+    assert _PHONE_DIGITS not in caplog.text
+    assert _CODE not in caplog.text
+
+
+# ─── Подтверждение кода из SMS ─────────────────────────────────────────────
+
+
+async def test_wrong_sms_code_is_reported_as_wrong_code(
+    hass: HomeAssistant, operator: _Operator, caplog: pytest.LogCaptureFixture
+) -> None:
+    """HAR 2026-12-01: неверный код — 406 и `errorCode` 3001.
+
+    Раньше форма говорила «Некорректный формат данных», хотя приложение на
+    тот же ответ пишет «Неправильный код».
+    """
+    result = await _to_sms_step(hass, operator)
+    operator.reply(
+        "POST", _SMS_CONFIRM, 406, {"errorCode": "3001", "errorMessage": None}
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_SMS: _CODE}
+    )
+
+    assert result["type"] == FlowResultType.FORM
+    assert result["step_id"] == "sms"
+    assert result["errors"] == {CONF_SMS: "invalid_code"}
+    _assert_refusal_logged(caplog, 406, "3001")
+
+
+async def test_error_code_3002_is_a_wrong_code_whatever_the_status(
+    hass: HomeAssistant, operator: _Operator
+) -> None:
+    """Приложение проверяет `3002` до статуса (static 9.12.0)."""
+    result = await _to_sms_step(hass, operator)
+    operator.reply("POST", _SMS_CONFIRM, 400, {"errorCode": "3002"})
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_SMS: _CODE}
+    )
+
+    assert result["errors"] == {CONF_SMS: "invalid_code"}
+
+
+@pytest.mark.parametrize(
+    ("status", "payload", "expected"),
+    [
+        (400, {"errorCode": "1"}, "invalid_login"),
+        (401, {"errorCode": "2"}, "unauthorized"),
+        (403, {"errorCode": "3"}, "operator_refused"),
+        (409, {"errorCode": "4"}, "contract_problem"),
+        (429, {"errorCode": "5"}, "limit_exceeded"),
+        (502, None, "planned_work"),
+        (503, None, "planned_work"),
+        (504, None, "planned_work"),
+        (500, {"errorCode": "6"}, "unknown_status"),
+        (418, "не JSON", "unknown_status"),
+    ],
+)
+async def test_sms_confirmation_refusal_has_its_own_reason(
+    hass: HomeAssistant,
+    operator: _Operator,
+    caplog: pytest.LogCaptureFixture,
+    status: int,
+    payload: Any,
+    expected: str,
+) -> None:
+    """Каждый класс отказа — своя причина, как в приложении."""
+    result = await _to_sms_step(hass, operator)
+    operator.reply("POST", _SMS_CONFIRM, status, payload)
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_SMS: _CODE}
+    )
+
+    assert result["errors"] == {CONF_SMS: expected}
+    code = payload["errorCode"] if isinstance(payload, dict) else "unknown"
+    _assert_refusal_logged(caplog, status, code)
+
+
+async def test_operator_text_is_shown_when_present(
+    hass: HomeAssistant, operator: _Operator
+) -> None:
+    """Отказ, причину которого знает только оператор, показывает его текст.
+
+    Приложение показывает `errorMessage` для 403 и 409; без текста — общая
+    фраза. Текст очищается от управляющих символов и ограничен по длине.
+    """
+    result = await _to_sms_step(hass, operator)
+    operator.reply(
+        "POST",
+        _SMS_CONFIRM,
+        403,
+        {"errorCode": "3", "errorMessage": "  Вход\nзапрещён\x00 " + "я" * 500},
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_SMS: _CODE}
+    )
+
+    assert result["errors"] == {CONF_SMS: "operator_message"}
+    message = result["description_placeholders"]["message"]
+    assert message.startswith("Вход запрещён я")
+    assert "\x00" not in message and "\n" not in message
+    assert len(message) <= 200
+
+
+async def test_sms_confirmation_network_failure(
+    hass: HomeAssistant, operator: _Operator
+) -> None:
+    """Сетевой сбой — своя причина, а не «неизвестный ответ»."""
+    result = await _to_sms_step(hass, operator)
+    operator.fail("POST", _SMS_CONFIRM, TimeoutError())
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_SMS: _CODE}
+    )
+
+    assert result["errors"] == {CONF_SMS: "cannot_connect"}
+
+
+# ─── Запрос SMS и пароль ───────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        (429, "limit_exceeded"),
+        (403, "operator_refused"),
+        (409, "contract_problem"),
+        (503, "planned_work"),
+        (500, "unknown_status"),
+    ],
+)
+async def test_sms_request_refusal_has_its_own_reason(
+    hass: HomeAssistant,
+    operator: _Operator,
+    caplog: pytest.LogCaptureFixture,
+    status: int,
+    expected: str,
+) -> None:
+    operator.reply("GET", _LOGIN, 300, [_CONTRACT])
+    operator.reply("POST", _SMS_REQUEST, status, {"errorCode": "77"})
+    result = await _submit_phone(hass, _PHONE_DIGITS)
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_CONTRACT: str(_CONTRACT["subscriberId"])}
+    )
+
+    assert result["step_id"] == "contract"
+    assert result["errors"] == {CONF_CONTRACT: expected}
+    _assert_refusal_logged(caplog, status, "77")
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        (400, "invalid_password"),
+        (406, "invalid_password"),
+        (429, "limit_exceeded"),
+        (503, "planned_work"),
+    ],
+)
+async def test_password_refusal_has_its_own_reason(
+    hass: HomeAssistant,
+    operator: _Operator,
+    caplog: pytest.LogCaptureFixture,
+    status: int,
+    expected: str,
+) -> None:
+    operator.reply("GET", _LOGIN, 200)
+    operator.reply("POST", _PASSWORD, status, {"errorCode": "88"})
+    result = await _submit_phone(hass, _PHONE_DIGITS)
+    assert result["step_id"] == "password"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PASSWORD: "hunter2"}
+    )
+
+    assert result["errors"] == {CONF_PASSWORD: expected}
+    _assert_refusal_logged(caplog, status, "88")
+    assert "hunter2" not in caplog.text
+
+
+# ─── Номер в любом формате ─────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "typed",
+    [
+        "+7 (999) 000-00-01",
+        "+79990000001",
+        "79990000001",
+        "8 999 000 00 01",
+        "89990000001",
+        "9990000001",
+        " 999-000-00-01 ",
+    ],
+)
+async def test_phone_is_sent_as_ten_digits(
+    hass: HomeAssistant, operator: _Operator, mock_setup_entry, typed: str
+) -> None:
+    """Номер уходит десятью цифрами и в путь, и в тело — как у приложения.
+
+    HAR: `/auth/v2/login/{10 цифр}`, `login` в теле подтверждения совпадает с
+    путём. Приложение вырезает всё, кроме цифр, и отбрасывает ведущие 7/8.
+    """
+    result = await _to_sms_step_typed(hass, operator, typed)
+    operator.reply("POST", _SMS_CONFIRM, 200, _TOKENS)
+    operator.reply("GET", _PLACES_PATH, 200, _PLACES)
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_SMS: _CODE}
+    )
+
+    assert result["type"] == FlowResultType.MENU
+    assert operator.paths()[:3] == [_LOGIN, _SMS_REQUEST, _SMS_CONFIRM]
+    assert operator.body(_SMS_CONFIRM)["login"] == _PHONE_DIGITS
+
+
+async def _to_sms_step_typed(
+    hass: HomeAssistant, operator: _Operator, typed: str
+) -> dict[str, Any]:
+    operator.reply("GET", _LOGIN, 300, [_CONTRACT])
+    operator.reply("POST", _SMS_REQUEST, 200)
+    result = await _submit_phone(hass, typed)
+    assert result["step_id"] == "contract", result.get("errors")
+    return await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_CONTRACT: str(_CONTRACT["subscriberId"])}
+    )
+
+
+async def test_contract_login_is_sent_as_typed(
+    hass: HomeAssistant, operator: _Operator
+) -> None:
+    """Номер договора — не телефон: уходит как введён (HAR password-flow)."""
+    operator.reply("GET", "/auth/v2/login/1000001", 200)
+
+    result = await _submit_phone(hass, " 1000001 ")
+
+    assert result["step_id"] == "password"
+    assert operator.paths() == ["/auth/v2/login/1000001"]
+
+
+# ─── Данные абонента без запроса профиля ───────────────────────────────────
+
+
+async def test_sms_login_takes_subscriber_from_places(
+    hass: HomeAssistant, operator: _Operator, mock_setup_entry
+) -> None:
+    """После входа приложение запрашивает `subscriber-places`, не профиль."""
+    result = await _to_sms_step(hass, operator)
+    operator.reply("POST", _SMS_CONFIRM, 200, _TOKENS)
+    operator.reply("GET", _PLACES_PATH, 200, _PLACES)
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_SMS: _CODE}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "skip_go2rtc"}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert result["title"] == "Ivan (1000001)"
+    assert result["data"][CONF_ACCOUNT_ID] == "1000001"
+    assert result["data"][CONF_SUBSCRIBER_ID] == 2000002
+    assert _PROFILE_PATH not in operator.paths()
+    assert operator.paths()[-1] == _PLACES_PATH
+
+
+async def test_token_login_takes_subscriber_from_places(
+    hass: HomeAssistant, operator: _Operator, mock_setup_entry
+) -> None:
+    operator.reply("GET", _PLACES_PATH, 200, _PLACES)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_ADVANCED: {CONF_ACCESS_TOKEN: "MHAT-pasted"}}
+    )
+
+    assert result["type"] == FlowResultType.MENU
+    assert operator.paths() == [_PLACES_PATH]
+
+
+async def test_subscriber_refusal_is_a_form_error(
+    hass: HomeAssistant, operator: _Operator, caplog: pytest.LogCaptureFixture
+) -> None:
+    operator.reply("GET", _PLACES_PATH, 401, {"errorCode": "401"})
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_ADVANCED: {CONF_ACCESS_TOKEN: "MHAT-pasted"}}
+    )
+
+    assert result["errors"] == {CONF_PHONE: "unauthorized"}
+    _assert_refusal_logged(caplog, 401, "401")
+    assert "MHAT-pasted" not in caplog.text
+
+
+async def test_no_places_is_a_form_error(
+    hass: HomeAssistant, operator: _Operator
+) -> None:
+    """Токен принят, но мест нет — объяснение, а не трассировка."""
+    operator.reply("GET", _PLACES_PATH, 200, {"data": []})
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_ADVANCED: {CONF_ACCESS_TOKEN: "MHAT-pasted"}}
+    )
+
+    assert result["errors"] == {CONF_PHONE: "no_contracts"}
