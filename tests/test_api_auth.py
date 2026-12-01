@@ -248,43 +248,42 @@ _SUBSCRIBER_A = {"id": 1, "name": "A", "accountId": "100", "nickName": None}
 _SUBSCRIBER_B = {"id": 2, "name": "B", "accountId": "200", "nickName": None}
 
 
-async def test_subscribers_come_from_places(hass) -> None:
-    """Абоненты берутся из `subscriber-places`, как у приложения (#116).
+async def test_subscriber_of_the_token_comes_from_places(hass) -> None:
+    """Абонент токена — из `subscriber-places` без фильтра, как у приложения.
 
-    Повтор абонента на нескольких местах схлопывается: выбирать config flow
-    будет из абонентов, а не из мест.
+    Места одного абонента схлопываются в него: токен выдан на одного.
     """
     api = _api(hass)
     payload = {
         "data": [
-            {"id": 9, "subscriber": _SUBSCRIBER_A},
-            {"id": 10, "subscriber": _SUBSCRIBER_B},
-            {"id": 11, "subscriber": _SUBSCRIBER_A},
+            {"id": 9, "place": {"id": 1}, "subscriber": _SUBSCRIBER_A},
+            {"id": 10, "place": {"id": 2}, "subscriber": _SUBSCRIBER_A},
         ]
     }
     api.http.get = AsyncMock(return_value=_response(200, payload))
 
-    assert await api.query_login_subscribers() == [_SUBSCRIBER_A, _SUBSCRIBER_B]
+    assert await api.query_login_subscriber() == _SUBSCRIBER_A
     api.http.get.assert_awaited_once_with("/rest/v3/subscriber-places")
 
 
 @pytest.mark.parametrize(
     "payload", [None, {}, {"data": None}, {"data": []}, {"data": [{"id": 9}, "x"]}]
 )
-async def test_no_places_means_no_subscribers(hass, payload) -> None:
-    """Пустой или неожиданный ответ — пустой список, а не падение."""
+async def test_no_places_is_no_contracts(hass, payload) -> None:
+    """Пустой или неожиданный ответ — ключ формы, а не падение."""
     api = _api(hass)
     api.http.get = AsyncMock(return_value=_response(200, payload))
 
-    assert await api.query_login_subscribers() == []
+    with pytest.raises(ValueError, match="^no_contracts$"):
+        await api.query_login_subscriber()
 
 
-async def test_expired_token_on_subscribers(hass) -> None:
+async def test_expired_token_on_subscriber(hass) -> None:
     api = _api(hass)
     api.http.get = AsyncMock(side_effect=_refusal(401))
 
     with pytest.raises(ValueError, match="^unauthorized$"):
-        await api.query_login_subscribers()
+        await api.query_login_subscriber()
 
 
 async def test_balance_asks_for_one_place(hass) -> None:
@@ -543,7 +542,7 @@ async def test_lookalike_response_yields_the_safe_fallback(
     ("method", "args", "kwargs", "verb", "raises", "message"),
     [
         ("query_contracts", (_PHONE,), {}, "get", ValueError, "unknown_status"),
-        ("query_login_subscribers", (), {}, "get", ValueError, "unknown_status"),
+        ("query_login_subscriber", (), {}, "get", ValueError, "unknown_status"),
         ("query_balance", ("PLACE",), {}, "get", TypeError, "Unexpected response type"),
         ("query_places", (), {}, "get", TypeError, "Unexpected response type"),
         ("query_event_download", ("EV",), {}, "get", TypeError, "Unexpected response type"),
@@ -662,7 +661,7 @@ def _waf_error(status: int = 403) -> ServicePipeBlockError:
         ("verify_password", ("TS", "H1", "H2"), "post"),
         ("request_sms_code", (_CONTRACT,), "post"),
         ("verify_sms_code", (_CONTRACT, "1234"), "post"),
-        ("query_login_subscribers", (), "get"),
+        ("query_login_subscriber", (), "get"),
     ],
 )
 async def test_auth_methods_map_servicepipe_block_to_waf_blocked(

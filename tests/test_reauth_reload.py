@@ -89,7 +89,7 @@ def login() -> Generator[MagicMock, None, None]:
     with patch(
         "custom_components.elektronny_gorod.config_flow.ElektronnyGorodAPI"
     ) as api_cls:
-        api_cls.return_value.query_login_subscribers = AsyncMock(return_value=[_SUBSCRIBER])
+        api_cls.return_value.query_login_subscriber = AsyncMock(return_value=_SUBSCRIBER)
         yield api_cls
 
 
@@ -297,8 +297,8 @@ async def test_reauth_with_same_token_after_auth_failure_reloads_once(
     await hass.async_block_till_done()
     assert not entry.runtime_data.last_update_success
     api.query_places = AsyncMock(return_value=places)
-    login.return_value.query_login_subscribers = AsyncMock(
-        return_value=[{"name": "Renamed", "accountId": "A1", "id": "S1"}]
+    login.return_value.query_login_subscriber = AsyncMock(
+        return_value={"name": "Renamed", "accountId": "A1", "id": "S1"}
     )
     setups = operator.call_count
 

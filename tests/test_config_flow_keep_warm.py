@@ -44,7 +44,7 @@ def _mock_boundaries():
             "custom_components.elektronny_gorod.config_flow.ElektronnyGorodAPI"
         ) as api_cls,
     ):
-        api_cls.return_value.query_login_subscribers = AsyncMock(return_value=[_SUBSCRIBER])
+        api_cls.return_value.query_login_subscriber = AsyncMock(return_value=_SUBSCRIBER)
         yield
 
 

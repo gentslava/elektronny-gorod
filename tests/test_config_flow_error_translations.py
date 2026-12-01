@@ -114,7 +114,6 @@ def test_scan_sees_the_login_refusals() -> None:
         "operator_message",
         "cannot_connect",
         "unknown_account",
-        "ambiguous_subscriber",
         "unknown_status",
         "waf_blocked",
         "invalid_phone",

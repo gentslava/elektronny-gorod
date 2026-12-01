@@ -753,7 +753,7 @@ async def test_sms_login_with_second_contract_stores_its_subscriber(
     operator.reply("GET", _LOGIN, 300, [_CONTRACT, _FOREIGN_CONTRACT])
     operator.reply("POST", _SMS_REQUEST, 200)
     operator.reply("POST", _SMS_CONFIRM, 200, _TOKENS)
-    operator.reply("GET", _PLACES_PATH, 200, _places(_OWN, _FOREIGN))
+    operator.reply("GET", _PLACES_PATH, 200, _places(_FOREIGN))
     result = await _submit_phone(hass, _PHONE_DIGITS)
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_CONTRACT: "5000005"}
@@ -784,20 +784,6 @@ async def _reauth_with_token(
     return result
 
 
-async def test_reauth_finds_its_subscriber_behind_a_foreign_one(
-    hass: HomeAssistant, operator: _Operator, mock_setup_entry
-) -> None:
-    """Чужой абонент первым в списке мест не делает вход «чужим»."""
-    entry = _stored_entry(hass)
-    operator.reply("GET", _PLACES_PATH, 200, _places(_FOREIGN, _OWN))
-
-    result = await _reauth_with_token(hass, entry)
-
-    assert result["reason"] == "reauth_successful"
-    assert entry.data[CONF_ACCESS_TOKEN] == "MHAT-fresh"
-    assert entry.data[CONF_SUBSCRIBER_ID] == 2000002
-
-
 async def test_reauth_of_guest_keeps_stored_account(
     hass: HomeAssistant, operator: _Operator, mock_setup_entry
 ) -> None:
@@ -825,16 +811,18 @@ async def test_reauth_with_token_of_another_subscriber_is_wrong_account(
     assert dict(entry.data) == before
 
 
-async def test_new_token_with_several_subscribers_is_a_form_error(
-    hass: HomeAssistant, operator: _Operator
+async def test_several_subscribers_without_filter_is_drift(
+    hass: HomeAssistant, operator: _Operator, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Абонентов несколько и выбрать не по чему — ошибка, а не «первый».
+    """Несколько абонентов в `subscriber-places` без фильтра — дрейф формы.
 
-    Профиля, который отдал бы абонента токена, у приложения нет: GET
-    `/rest/v1/subscribers/profiles` не объявлен ни в одном разобранном
-    клиенте. Абонента однозначно задаёт договор SMS-входа.
+    Токен выдан на одного абонента (static 9.12.0: SMS-подтверждение несёт
+    `subscriberId` выбранного договора, `LoginPhoneRaw`; пароль — по одному
+    договору), и ответ без фильтра в HAR — всегда места одного абонента (25
+    из 25). Два абонента — безопасный отказ и одна строка WARNING без имён,
+    номеров и счетов.
     """
-    operator.reply("GET", _PLACES_PATH, 200, _places(_FOREIGN, _OWN))
+    operator.reply("GET", _PLACES_PATH, 200, _places(_OWN, _FOREIGN))
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
@@ -844,23 +832,24 @@ async def test_new_token_with_several_subscribers_is_a_form_error(
     )
 
     assert result["type"] == FlowResultType.FORM
-    assert result["errors"] == {CONF_PHONE: "ambiguous_subscriber"}
+    assert result["errors"] == {CONF_PHONE: "unknown_account"}
     assert operator.paths() == [_PLACES_PATH]
     assert not hass.config_entries.async_entries(DOMAIN)
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert any("2 subscribers" in line for line in warnings), warnings
+    log = _our_log(caplog)
+    for value in ("Ivan", "Petr", "1000001", "4000004", "2000002", "5000005"):
+        assert value not in log
 
 
-async def test_password_login_picks_the_subscriber_of_its_contract(
+async def test_password_login_takes_the_token_subscriber(
     hass: HomeAssistant, operator: _Operator, mock_setup_entry
 ) -> None:
-    """Вход паролем идёт по номеру договора — он и задаёт абонента.
-
-    HAR `login-password-flow`: логин входа паролем совпадает с
-    `subscriber.accountId` в `subscriber-places`.
-    """
-    operator.reply("GET", "/auth/v2/login/1000001", 200)
-    operator.reply("POST", "/auth/v2/auth/1000001/password", 200, _TOKENS)
-    operator.reply("GET", _PLACES_PATH, 200, _places(_FOREIGN, _OWN))
-    result = await _submit_phone(hass, "1000001")
+    """Вход паролем: абонент токена — единственный в `subscriber-places`."""
+    operator.reply("GET", _LOGIN, 200)
+    operator.reply("POST", _PASSWORD, 200, _TOKENS)
+    operator.reply("GET", _PLACES_PATH, 200, _places(_OWN))
+    result = await _submit_phone(hass, _PHONE_DIGITS)
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_PASSWORD: "hunter2"}
     )
@@ -871,55 +860,19 @@ async def test_password_login_picks_the_subscriber_of_its_contract(
     assert _PROFILE_PATH not in operator.paths()
 
 
-async def test_password_login_by_phone_with_several_subscribers_is_a_form_error(
-    hass: HomeAssistant, operator: _Operator
-) -> None:
-    """Пароль по телефону, абонентов несколько — договор не известен, ошибка."""
-    operator.reply("GET", _LOGIN, 200)
-    operator.reply("POST", _PASSWORD, 200, _TOKENS)
-    operator.reply("GET", _PLACES_PATH, 200, _places(_FOREIGN, _OWN))
-    result = await _submit_phone(hass, _PHONE_DIGITS)
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_PASSWORD: "hunter2"}
-    )
-
-    assert result["errors"] == {CONF_PASSWORD: "ambiguous_subscriber"}
-    assert _PROFILE_PATH not in operator.paths()
-
-
 def _strip_ids(hass: HomeAssistant, entry: MockConfigEntry, *keys: str) -> None:
     """Запись первых версий: номера счёта и абонента не сохранялись."""
     data = {k: v for k, v in entry.data.items() if k not in keys}
     hass.config_entries.async_update_entry(entry, data=data)
 
 
-async def test_reauth_of_entry_without_ids_and_several_subscribers_is_a_form_error(
-    hass: HomeAssistant, operator: _Operator, mock_setup_entry
-) -> None:
-    """Старая запись без номеров не привязывается к «первому» абоненту (S-31).
-
-    Повторный вход по SMS из той же формы задаёт абонента договором.
-    """
-    entry = _stored_entry(hass)
-    _strip_ids(hass, entry, CONF_ACCOUNT_ID, CONF_SUBSCRIBER_ID)
-    before = dict(entry.data)
-    operator.reply("GET", _PLACES_PATH, 200, _places(_FOREIGN, _OWN))
-
-    result = await _reauth_with_token(hass, entry)
-
-    assert result["type"] == FlowResultType.FORM
-    assert result["errors"] == {CONF_PHONE: "ambiguous_subscriber"}
-    assert dict(entry.data) == before
-    assert _PROFILE_PATH not in operator.paths()
-
-
 async def test_reauth_of_entry_with_account_only_matches_by_account(
     hass: HomeAssistant, operator: _Operator, mock_setup_entry
 ) -> None:
-    """Сохранён только номер счёта — абонент находится по нему."""
+    """Сохранён только номер счёта — `_is_same_account` сверяет по нему."""
     entry = _stored_entry(hass)
     _strip_ids(hass, entry, CONF_SUBSCRIBER_ID)
-    operator.reply("GET", _PLACES_PATH, 200, _places(_FOREIGN, _OWN))
+    operator.reply("GET", _PLACES_PATH, 200, _places(_OWN))
 
     result = await _reauth_with_token(hass, entry)
 
@@ -963,23 +916,6 @@ async def test_subscriber_without_id_is_a_form_error(
 
     assert result["type"] == FlowResultType.FORM
     assert result["errors"] == {CONF_PHONE: "unknown_account"}
-    assert not hass.config_entries.async_entries(DOMAIN)
-
-
-async def test_contract_subscriber_without_id_is_a_form_error(
-    hass: HomeAssistant, operator: _Operator
-) -> None:
-    """Абонент, найденный по договору входа паролем, без `id` — тоже ошибка."""
-    operator.reply("GET", "/auth/v2/login/1000001", 200)
-    operator.reply("POST", "/auth/v2/auth/1000001/password", 200, _TOKENS)
-    operator.reply("GET", _PLACES_PATH, 200, _places(_FOREIGN, _NO_ID))
-    result = await _submit_phone(hass, "1000001")
-
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_PASSWORD: "hunter2"}
-    )
-
-    assert result["errors"] == {CONF_PASSWORD: "unknown_account"}
     assert not hass.config_entries.async_entries(DOMAIN)
 
 

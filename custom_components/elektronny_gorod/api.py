@@ -412,17 +412,19 @@ class ElektronnyGorodAPI:
                 error_codes={"3002": "invalid_code"},
             )
 
-    async def query_login_subscribers(self) -> list[dict[str, Any]]:
-        """Абоненты мест токена из `subscriber-places`, без повторов по `id`.
+    async def query_login_subscriber(self) -> dict[str, Any]:
+        """Абонент токена из `subscriber-places` без фильтра.
 
         Приложение профиль после входа не запрашивает: оно вызывает
-        `subscriber-places`, где у каждого места есть `subscriber{id, name,
-        accountId}` (HAR 2026-07-15). Тот же запрос делает и координатор.
-        Список не говорит, какой абонент «свой», а у гостя `accountId` там
-        `null` (HAR `session_MyHome_vanya`), поэтому выбирает config flow:
-        он знает договор и запись. Профиля, который назвал бы абонента
-        токена, у приложения нет: GET `/rest/v1/subscribers/profiles` не
-        объявлен ни в одном разобранном клиенте (A-151).
+        `subscriber-places`, где у места есть `subscriber{id, name,
+        accountId}` (HAR 2026-07-15); тот же запрос делает координатор.
+        Токен выдаётся на одного абонента: SMS-подтверждение несёт
+        `subscriberId` выбранного договора (static 9.12.0, `LoginPhoneRaw`),
+        вход паролем — по одному договору. Ответ без фильтра в HAR — всегда
+        места одного абонента (25 ответов из 25); несколько абонентов
+        приходят только на `?placeId=` — участники одного места. Поэтому
+        больше одного абонента здесь — дрейф формы ответа, а не сценарий:
+        одна строка в журнал и безопасный отказ.
         """
         try:
             places = await self.query_places()
@@ -434,7 +436,16 @@ class ElektronnyGorodAPI:
             subscriber = place.get("subscriber") if isinstance(place, dict) else None
             if isinstance(subscriber, dict):
                 subscribers.setdefault(str(subscriber.get("id")), subscriber)
-        return list(subscribers.values())
+        if not subscribers:
+            raise ValueError("no_contracts")
+        if len(subscribers) > 1:
+            LOGGER.warning(
+                "Login step subscriber: %s returned %d subscribers, expected one",
+                _SUBSCRIBER_PLACES,
+                len(subscribers),
+            )
+            raise ValueError("unknown_account")
+        return next(iter(subscribers.values()))
 
     async def query_balance(self, place_id: str) -> dict[str, Any]:
         """Query the balance/finance info for a place."""

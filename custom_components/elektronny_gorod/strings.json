@@ -43,7 +43,6 @@
       "contract_problem": "The operator reports a problem with the contract. Contact the operator's support.",
       "operator_message": "Operator response: {message}",
       "cannot_connect": "Could not reach the operator. Check the network connection and try again.",
-      "ambiguous_subscriber": "This sign-in covers several subscribers, and it is not clear which one to add. Sign in by phone number and SMS code and pick the contract.",
       "unknown_account": "The operator did not report the subscriber's details (name, subscriber or account number). Sign in by phone number and SMS code.",
       "go2rtc_required_fields": "[%key:component::elektronny_gorod::common::go2rtc_required_fields%]",
       "go2rtc_invalid_url": "[%key:component::elektronny_gorod::common::go2rtc_invalid_url%]",
