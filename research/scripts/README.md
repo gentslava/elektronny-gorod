@@ -31,8 +31,8 @@ Pipeline для сбора HAR-трафика мобильного прилож�
 ┌────────────────────────────────────────────────────────────────┐
 │  Дополнительно (для auth-сценариев класса B)                   │
 │  ────────────────────────────────────────                      │
-│  06-wipe-app-data.sh       ← очистить data приложения          │
-│                              перед запуском auth flow          │
+│  06-wipe-app-data.sh       ← разлогинить приложение (data +    │
+│                              аккаунт AccountManager)           │
 └────────────────────────────────────────────────────────────────┘
 
 ┌────────────────────────────────────────────────────────────────┐
@@ -88,6 +88,11 @@ Pipeline для сбора HAR-трафика мобильного прилож�
 | `MITM_PORT` | `8080` | если порт занят |
 | `MITM_DUMP_DIR` | `research/api` | не нужно |
 | `BASELINE_META` | `research/scripts/.baseline-meta` | не нужно |
+| `ADB_SERIAL` | autodetect: единственный `emulator-*` в `adb devices`, иначе `emulator-5554` | если эмуляторов несколько или нужен другой порт |
+| `ADB_TIMEOUT` | `60` | таймаут одного вызова adb, секунды |
+| `APP_ACCOUNT_TYPE` | type authenticator-а пакета `APP_PACKAGE` из `dumpsys account` | если тип аккаунта не совпадает с authenticator-ом пакета |
+| `EMULATOR_WRITABLE_SYSTEM` | `writable_system:` из `.baseline-meta`, иначе параметры запуска в `snapshot.pb` | принудительно задать режим `yes`/`no` для `02-snapshot-load.sh` |
+| `EMULATOR_EXTRA_ARGS` | пусто | доп. флаги эмулятора в `02-snapshot-load.sh`, например `-no-window` |
 
 Никаких секретов. Только локальные пути и выбор приложения.
 
@@ -119,6 +124,14 @@ AVD_NAME=Pixel_8_API_34 APP_PACKAGE=ru.inetra.intercom \
 
 Приоритет: env vars > `.env` > defaults в `lib.sh`.
 
+### Несколько adb-устройств
+
+К adb может быть подключено не только AVD (например, ТВ-приставка по сети), и `adb` без `-s` тогда падает с «more than one device». Поэтому скрипты зовут adb только через `adb_dev` из `lib.sh`: он подставляет `-s "$ADB_SERIAL"` и ограничивает вызов таймаутом `ADB_TIMEOUT`. `ADB_SERIAL` выбирается так: явное значение из env или `.env` → единственный `emulator-*` в `adb devices` → `emulator-5554`, если эмулятор ещё не запущен (`02-snapshot-load.sh` поднимет его на этом порту). Если эмуляторов несколько, скрипт останавливается и просит задать `ADB_SERIAL`. Python-скрипты в этом каталоге adb не вызывают.
+
+## Загрузка baseline
+
+Snapshot грузится только в эмулятор, запущенный с теми же флагами образа, что и при `snapshot save`: baseline, снятый без `-writable-system`, в эмулятор с этим флагом не грузится («Device 'vendor' does not have the requested snapshot»). `02-snapshot-load.sh` берёт режим из `EMULATOR_WRITABLE_SYSTEM`, затем из `writable_system:` в `.baseline-meta` (пишет `01-baseline-setup.sh`), затем из параметров запуска, которые эмулятор сохранил в `snapshots/<snapshot>/snapshot.pb`. Эмулятор, запущенный в другом режиме, перезапускается; `-writable-system` на Play-образе — ошибка. Автоматически сравнивается только `-writable-system`: остальные флаги, влияющие на образ и «железо» (`-gpu`, `-memory`, `-cores`, `-selinux`, `-feature` и т.п.), должны совпадать с параметрами запуска baseline, и их задают в `EMULATOR_EXTRA_ARGS`. Флаги окна (`-no-window`) на загрузку не влияют: baseline, снятый с `-no-window`, грузится в эмулятор с окном. `EMULATOR_EXTRA_ARGS` применяется, только когда эмулятор стартует сам скрипт. Успех проверяется дважды: консоль эмулятора должна ответить `OK`, а uptime гостя после загрузки — совпасть с VM clock snapshot-а из `adb emu avd snapshot list` (гость продолжает с момента save). Иначе скрипт падает и печатает параметры запуска baseline из `snapshot.pb` рядом с командной строкой текущего эмулятора. Для приложения с аккаунтом в AccountManager дополнительно печатается, на месте ли аккаунт.
+
 ## Шаблон сценария — класс A (logged-in)
 
 ```bash
@@ -138,15 +151,18 @@ AVD_NAME=Pixel_8_API_34 APP_PACKAGE=ru.inetra.intercom \
 ## Шаблон сценария — класс B (auth)
 
 ```bash
-./research/scripts/02-snapshot-load.sh     # baseline grunde — потом сбросим data
-./research/scripts/06-wipe-app-data.sh
+./research/scripts/02-snapshot-load.sh     # baseline — дальше разлогиниваем
+./research/scripts/06-wipe-app-data.sh     # -y — без подтверждения
 ./research/scripts/03-app-start.sh
 ./research/scripts/04-capture-start.sh "login-sms-flow"
 
 # ... пройти login руками (SMS приходит на физ номер) ...
 
 ./research/scripts/05-capture-stop.sh
+./research/scripts/02-snapshot-load.sh     # вернуть залогиненный baseline
 ```
+
+С 9.11 приложение хранит токен в Android AccountManager (`type=ru.inetra.intercom`), а `pm clear` его не трогает: после одной очистки data приложение остаётся залогиненным. Root на Play-образе нет, `cmd account` удалять аккаунты не умеет, поэтому `06-wipe-app-data.sh` использует штатное поведение Android: при удалении пакета-аутентификатора система удаляет его аккаунты. Скрипт снимает установленные APK (base + split) с устройства, делает `adb uninstall` и ставит те же APK обратно через `install-multiple`: версия и подпись прежние, а data, runtime-разрешения и аккаунт сброшены. Если аккаунта нет, хватает `pm clear`. В конце скрипт проверяет по `dumpsys account`, что аккаунтов этого типа не осталось (имена не печатаются), иначе падает. Логаут через само приложение не используется: неизвестно, отзывает ли он токен на сервере, а это сломало бы baseline. Аккаунт и data возвращает `02-snapshot-load.sh`: snapshot восстанавливает их вместе со всем состоянием AVD.
 
 ## Anti-checklist
 
@@ -173,4 +189,4 @@ AVD_NAME=Pixel_8_API_34 APP_PACKAGE=ru.inetra.intercom \
 
 `04-capture-start.sh` подключает `mitm-tee-stream.py`: ответы `video/*` (поток оператора `video/x-flv` с `forpost-N:18081`) идут насквозь — иначе mitmproxy копит бесконечный ответ и приложение показывает «Видео недоступно» — и параллельно пишутся в `research/api/streams/<дата>-<сценарий>/<хост>-<n>.flv`. В HAR у таких ответов остаются заголовки без тела. Каталог в `.gitignore`.
 
-Эмулятор с образом Google Play (`ro.debuggable=0`) не даёт `adb root`, поэтому системный сертификат из `01-baseline-setup.sh` не ставится; приложение после `apk-mitm` доверяет пользовательским сертификатам — CA ставится через «Настройки → Шифрование и учётные данные → Установить сертификат → Сертификат ЦС». Разделённые сборки (`.apks`/`.xapk`) ставятся `adb install-multiple` распакованных `*.apk`; нужен вариант с `config.arm64_v8a.apk` для arm64-эмулятора.
+Эмулятор с образом Google Play (`ro.debuggable=0`) не даёт `adb root` и не поддерживает `-writable-system`, поэтому `01-baseline-setup.sh` на таком образе не ставит системный сертификат, а кладёт CA в `Download/` и просит установить его как пользовательский: приложение после `apk-mitm` доверяет пользовательским сертификатам. Путь — «Настройки → Шифрование и учётные данные → Установить сертификат → Сертификат ЦС». Режим (`writable_system: yes|no`) записывается в `.baseline-meta` для `02-snapshot-load.sh`. Разделённые сборки (`.apks`/`.xapk`) ставятся `adb install-multiple` распакованных `*.apk`; нужен вариант с `config.arm64_v8a.apk` для arm64-эмулятора.
