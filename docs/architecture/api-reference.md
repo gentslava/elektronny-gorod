@@ -1,4 +1,4 @@
-Status: Active Owner: Reverse Engineer Agent + HA Expert Agent Last reviewed: 2026-11-27 (static APK diff 9.11.0 → 9.12.0; последний runtime crawl HAR + STOMP — Мой Дом 9.11.0, 2026-10-26)
+Status: Active Owner: Reverse Engineer Agent + HA Expert Agent Last reviewed: 2026-12-01 (HAR 9.11.0 `sms-wrong-code` и `screens-neighbors`; static APK diff 9.11.0 → 9.12.0 — 2026-11-27)
 
 Source files:
 - `custom_components/elektronny_gorod/api.py` (текущая реализация)
@@ -43,6 +43,8 @@ Reverse-engineered API reference для бэкенда `myhome.proptech.ru`, о�
 | 2026-10-26 | Мой Дом 9.11.0 | camera archive: live, event from list, timeline seek, ongoing event; main tabs | decrypted HAR (`event-in-progress-playback`) |
 | 2026-10-26 | Мой Дом 9.11.0 | full app crawl: cold start, главная, камера подъезда (live, событие, «Скачать», скорость, пред./след., fullscreen), 3 камеры лифтов, 1 публичная городская камера без событий, вкладка «События» (фильтры, paging, вызов → камера на момент вызова), «Люди», «Кабинет», «Добавить гостя» | decrypted HAR (`full-app-crawl`) + mitmproxy `.flow` (STOMP-кадры); тела FLV (`research/api/streams/`, не коммитятся) — только проба контейнера/кодека |
 | 2026-10-26 | Мой Дом 9.11.0 | camera archive, второй прогон: вкладки, DND, онбординг «добавить камеру» | mitmproxy `.flow` (`event-in-progress-playback-2`), включая STOMP-кадры |
+| 2026-12-01 | Мой Дом 9.11.0 | вход по SMS с неверным кодом: 3 неверных кода, повторный запрос SMS, ещё 2 неверных кода; успешного входа нет | decrypted HAR (`sms-wrong-code`) |
+| 2026-12-01 | Мой Дом 9.11.0 | cold start, pull-to-refresh главного экрана, «Настроить экран» с сохранением без изменений, вкладки «События», «Люди», «Кабинет» | decrypted HAR (`screens-neighbors`) |
 
 Static diffs for both 9.9.0 flavours are summarized in [`research/apk/9.9.0-analysis.md`](../../research/apk/9.9.0-analysis.md). Signed APK 9.12.0 was compared against 9.11.0 on 2026-11-27: no endpoint path changes; temporary-access DTO gained optional `openCount` (static-only), see [`9.12.0-analysis.md`](../../research/apk/9.12.0-analysis.md).
 
@@ -187,6 +189,8 @@ Body: {accountId, address, operatorId, subscriberId, placeId}
 
 Возможные ответы: 200 (SMS отправлен), 429 (`limit_exceeded`).
 
+HAR 9.11.0, 2026-12-01 (`sms-wrong-code`): первый запрос и повторный по кнопке «Отправить код» после таймера (около 2 минут) — оба `200` с пустым телом, тело запроса одинаковое: `{operatorId:int, accountId:str, address:str, subscriberId:str, placeId:int}`. Два запроса за 2,5 минуты лимит не вызвали; ответ 429 и его тело в HAR не наблюдались, `limit_exceeded` остаётся непроверенным. `{phone}` в пути — 10 цифр без префикса страны.
+
 ```
 POST /auth/v3/auth/{phone}/confirmation
 Body: {accountId, confirm1, confirm2 (оба = code), login, operatorId, subscriberId}
@@ -207,7 +211,42 @@ Response shape:
 
 ⚠️ **`refreshToken == accessToken`** в SMS-flow — это не баг парсинга, а реальный response. Бэкенд отдаёт один и тот же opaque token и в качестве access, и в качестве refresh — поэтому «refresh» сводится к переиспользованию того же токена. В password-flow `refreshToken = null` вообще.
 
-На 406 — `invalid_format`.
+#### Ошибки подтверждения кода
+
+**Неверный код — HTTP 406** (found in HAR 2026-12-01-sms-wrong-code). Пять неверных кодов подряд — три к первой SMS, два после повторной отправки — дали один и тот же ответ, без блокировки по числу попыток:
+
+```http
+HTTP/2.0 406
+Content-Type: application/json
+
+{"errorCode": "3001", "errorMessage": null}
+```
+
+- Ключ `errorTitle` в теле отсутствует, `errorMessage` — JSON `null`. Заголовка `Retry-After` нет.
+- Код, устаревший после повторной отправки SMS, отдельно не проверен: настоящий код из SMS агенту неизвестен, поэтому все пять попыток были просто неверными. Отличается ли ответ на старый код от ответа на неверный — **не проверено**.
+- В UI приложение показывает под полем «Неправильный код» (runtime UI, тот же прогон).
+- Тело запроса: `{operatorId:int, login:str, accountId:str, confirm1:str, confirm2:str, subscriberId:str}`; `login` совпадает с `{phone}` в пути (10 цифр), `confirm1 == confirm2`, код из SMS — 4 цифры.
+
+**Разбор ошибок в приложении** (static-only, «Мой Дом» 9.12.0, обработчик ответа `confirmation`): тело читается как `ApiResponseErrorRaw{errorCode: String (обязателен), errorTitle: String?, errorMessage: String?}`. Порядок проверок:
+
+| Условие (в порядке проверки) | Тип действия приложения | Текст сервера | В HAR |
+|---|---|---|---|
+| `200` | разбор токенов | — | 2026-07-15 `login-sms-flow` |
+| `502`–`504` | `SERVER_PLANNED_WORK` | нет | не наблюдалось |
+| `errorCode == "3002"` при любом статусе | `ERROR_WRONG_CODE` (`ErrorWrongSmsCodeAction`) | `errorMessage` | не наблюдалось |
+| `400` | `ERROR_LOGIN` | нет | не наблюдалось |
+| `401` | `UNAUTHORIZED_ACTION` | `errorMessage` | не наблюдалось |
+| `403` | `ERROR_RIAS` | `errorMessage` | не наблюдалось |
+| `406` | `ERROR_ENTER` | `errorMessage`, при `null` — текст из ресурсов клиента | **да**: `errorCode "3001"` на неверный код |
+| `409` | `ERROR_CONTRACT` | `errorMessage` | не наблюдалось |
+| `429` | `ERROR_LIMIT` (`ErrorLimitAction`) | `errorMessage` | не наблюдалось |
+| иначе | `UNKNOWN_ERROR` | нет | — |
+
+`errorTitle` разбирается в DTO, но этим обработчиком не используется. Если тело не JSON или пустое, `errorCode` становится `"unknown"`, а текст берётся из ресурсов клиента.
+
+Строка `"3001"` в dex приложения 9.12.0 не встречается: приложение распознаёт неверный код по статусу 406, а не по `errorCode`. Код `3002` проверяется до статуса; на этом аккаунте сервер его ни разу не вернул, при каких условиях он приходит — **не проверено**.
+
+🔴 **Отклонение интеграции:** `api.py:verify_sms_code` отображает 406 в `invalid_format` («Некорректный формат данных»), хотя по HAR 406 + `3001` — неверный код.
 
 ### Refresh access_token
 
@@ -399,6 +438,11 @@ Response shape:
 
 Используется в [`api.py:query_profile`](../../custom_components/elektronny_gorod/api.py#L162).
 
+🔴 **Приложение этот запрос не делает.** Ни в одном HAR в `research/api/` (9.9.0 и 9.11.0, включая вход по SMS `2026-07-15-login-sms-flow` и `2026-12-01-sms-wrong-code`, cold start и crawl) вызова `subscribers/profiles` нет. После успешного `confirmation` приложение 9.9.0 вызывает `POST /api/mh-customer-communication/mobile/v1/communications`, `GET /rest/v3/subscriber-places` и `POST /rest/v1/subscriberNotifications`, затем запросы места. Те же данные абонента приложение получает из:
+
+- `GET /auth/v2/login/{phone}` (ответ `300`, до SMS): массив договоров `[{operatorId:int, subscriberId:int, accountId:str, placeId:int, address:str, profileId:null}]` (HAR 2026-12-01-sms-wrong-code);
+- `GET /rest/v3/subscriber-places`: в каждом элементе `data[]` есть `subscriber: {id:int, name:str, accountId:str, nickName:null}` (HAR 2026-12-01-screens-neighbors).
+
 ### `GET /rest/v1/stomp/available-features`
 
 🎯 **STOMP feature probe**. Приложение вызывает **перед** открытием WebSocket и периодически во время работы.
@@ -586,6 +630,10 @@ Response shape:
 
 Если пользователь не настраивал — возвращается `{}` (пустой объект).
 
+HAR 9.11.0, 2026-12-01 (`screens-neighbors`): на аккаунте с одним местом GET вернул две секции, `ACCESS_CONTROLS` (`entities` из `{id:int, type:"ACCESS_CONTROL_ENTRANCE", order:int}`, `hidden: []`) и `PUBLIC_CAMERAS` (`entities` из `{id:int, type:"PUBLIC_CAMERA", order:int}`, `hidden` из `{id:int, type:"PUBLIC_CAMERA"}` без `order`). Секции `FAVORITES` и элементов соседних подъездов в ответе нет. Приложение запрашивает GET на cold start (вместе с остальными запросами места, примерно через 2 с после `screen-sections`) и при каждом pull-to-refresh; открытие редактора «Настроить экран» новых запросов не делает и показывает уже загруженные данные. Тип элемента `NEIGHBORING_ENTRANCE` для соседей есть только в строках APK (static-only), в HAR не наблюдался.
+
+Ответ может ссылаться на камеры, которых уже нет в `GET /rest/v2/places/{place_id}/public/cameras`, и не содержать новых камер из этого списка: в этом HAR один `id` из `hidden` отсутствовал в списке камер, а одна камера из списка не упоминалась ни в `entities`, ни в `hidden`. Приложение показывает такую камеру на главном экране как видимую.
+
 **Использование в интеграции:** `hidden` IDs прокидываются в camera/lock dicts через флаг `hidden`. Скрытие выставляет `_sync_visibility` через `hidden_by=INTEGRATION`: сущность существует и работает, скрыт только показ. Скрытие, выставленное человеком вручную (`hidden_by=USER`), не трогаем — снимаем только своё.
 
 ### `POST /api/mh-customer/mobile/v1/customers/places/{place_id}/settings/screens`
@@ -642,6 +690,8 @@ Request body shape:
 - Hidden элементы из `PUBLIC_CAMERAS` могут сохранять `id` без `order` (`order` обязателен только для `entities`).
 
 Response: пустое тело (HTTP 200).
+
+HAR 9.11.0, 2026-12-01 (`screens-neighbors`): метод — `POST`, PUT не наблюдался; `Content-Type: application/json; charset=UTF-8`; ответ `200` с пустым телом; после сохранения приложение GET не повторяет. Сохранение без изменений (видимость переключена и сразу возвращена) отправило обе секции — `ACCESS_CONTROLS` и `PUBLIC_CAMERAS` — не повторяя GET дословно: приложение **нормализует** конфигурацию под текущий `public/cameras`. `id`, которого нет в списке камер, выброшен из `hidden`; камера, не упомянутая в GET, добавлена в `entities` первой; `order` видимых камер перенумерован подряд при сохранении относительного порядка. Набор `id` в POST совпал со списком `public/cameras`. Видимость на главном экране после сохранения не изменилась.
 
 🔵 **Применение для нашей integration:** **не используем для записи** (HA имеет свой entity registry — дублировать UI оператора анти-паттерн). GET-вариант (см. выше) используется для **чтения `hidden` IDs** → `hidden_by=INTEGRATION`. Также: FAVORITES-секция из GET (если присутствует) могла бы быть мапнута на HA labels/areas как hint от пользователя — но это далеко не приоритет.
 
@@ -881,6 +931,40 @@ POST /rest/v1/places/<place_id>/accesscontrols/activations
 ### `GET /rest/v1/places/{place_id}/screen-sections`
 
 Структура экрана с группами камер. Response: `{"sections": [...]}`. Используется в [`api.py:query_sections`](../../custom_components/elektronny_gorod/api.py#L261), но результат **игнорируется**. См. [audit A-18](../audit/project-audit.md).
+
+**Секция «Соседние подъезды»** (found in HAR 2026-12-01-screens-neighbors). Запрос без query; на аккаунте с одним подъездом все четыре ответа сессии одинаковые, секция есть, но пустая:
+
+```json
+{
+  "sections": [
+    {"order": 1, "title": "Соседние подъезды", "type": "ACCESS_CONTROL_CAMERA", "entities": []}
+  ]
+}
+```
+
+На главном экране и в редакторе «Настроить экран» пустая секция не показывается.
+
+Форма непустого `entities[]` — **static-only** («Мой Дом» 9.12.0, `shared.sync.data.api.camera.neighbor.entity`): секция — `SectionRaw{title:String, type:String, entities:List<NeighborCameraRaw>}` (`order` в DTO не читается), элемент — `NeighborCameraRaw`:
+
+| Поле | Тип в DTO |
+|---|---|
+| `accessControlId` | long |
+| `name` | String |
+| `previewAvailable` | boolean |
+| `videoDownloadAvailable` | boolean |
+| `allowSlideshow` | boolean |
+| `allowVideo` | boolean |
+| `quota` | Integer, nullable |
+| `timeZone` | long |
+| `externalCameraId` | String, nullable |
+| `serviceActivated` | boolean |
+| `recordType` | enum, nullable |
+
+Живой непустой ответ (адрес с несколькими подъездами) не снят — подтверждается HAR такого аккаунта.
+
+**Порядок запросов места** (HAR 2026-12-01-screens-neighbors). Cold start залогиненного приложения: `POST device-installations` → `GET /rest/v3/subscriber-places` → `POST communications` → `GET places/{place_id}/cameras` → `GET places/{place_id}/screen-sections` → `GET places/{place_id}/accesscontrols` → `GET /rest/v2/places/{place_id}/public/cameras` → `GET stomp/available-features` → `POST subscriberNotifications` и `GET settings/screens` (примерно через 2 с после `screen-sections`), затем снимки. Pull-to-refresh: `GET subscriber-places`, потом пять запросов места (`cameras`, `accesscontrols`, `settings/screens`, `screen-sections`, `public/cameras`) параллельно в пределах ~25 мс, после них `POST communications`.
+
+**Список `GET /rest/v1/forpost/cameras`** (без `{id}`) приложение не вызывает: его нет ни в одном HAR в `research/api/`, включая обход главного экрана, редактора экрана и вкладок «События», «Люди», «Кабинет» 2026-12-01. Из `forpost/cameras` наблюдаются только запросы конкретной камеры: `{id}/snapshots`, `{id}/video`, события.
 
 ### `GET /rest/v1/forpost/cameras/{id}/snapshots?width=&height=`
 
