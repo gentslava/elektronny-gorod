@@ -91,7 +91,7 @@
         <p class="kicker">путь одного звонка</p>
         <h2>Что происходит, когда гость нажимает кнопку</h2>
         <p class="lead">Каждый шаг ниже — настоящий этап работы интеграции.
-          Интерфейс справа — живой: он проходит те же состояния, что и при реальном звонке.</p>
+          Интерфейс рядом — живой: он проходит те же состояния, что и при реальном звонке.</p>
 
         <div class="scenario-grid">
           <div class="sc-steps" id="sc-steps">
@@ -101,6 +101,7 @@
               <p>Обычный подъездный домофон «Электронного города» или Дом.ру.
                 Ничего перепрошивать и подключать проводами не нужно.</p>
               <p class="sc-log">камера у подъезда уже смотрит на гостя</p>
+              <div class="sc-shell sc-inline" aria-hidden="true" inert><div class="stage stage-theme-dark"></div></div>
             </article>
             <article class="sc-step" data-phase="idle" data-push="true" data-log="FCM push → event.doorbell_call = ring">
               <p class="sc-num">02</p>
@@ -108,6 +109,7 @@
               <p>Событие приходит push-сообщением — тем же каналом, что и в
                 мобильное приложение. Без постоянного опроса сервера.</p>
               <p class="sc-log">FCM push → event: ring</p>
+              <div class="sc-shell sc-inline" aria-hidden="true" inert><div class="stage stage-theme-dark"></div></div>
             </article>
             <article class="sc-step" data-phase="ringing" data-log="видео гостя на телефоне и панели">
               <p class="sc-num">03</p>
@@ -115,6 +117,7 @@
               <p>Появляется экран вызова: видео с домофона, адрес, окно ответа.
                 Работает и дома, и удалённо через мобильный интернет.</p>
               <p class="sc-log">карточка вызова: входящий</p>
+              <div class="sc-shell sc-inline" aria-hidden="true" inert><div class="stage stage-theme-dark"></div></div>
             </article>
             <article class="sc-step" data-phase="active" data-log="elektronny_gorod.answer → SIP-разговор">
               <p class="sc-num">04</p>
@@ -122,6 +125,7 @@
               <p>«Принять» включает разговор: вы слышите гостя и говорите через
                 микрофон. А можно просто открыть дверь одним движением.</p>
               <p class="sc-log">разговор: видео + звук гостя</p>
+              <div class="sc-shell sc-inline" aria-hidden="true" inert><div class="stage stage-theme-dark"></div></div>
             </article>
             <article class="sc-step" data-phase="active" data-open="true" data-log="lock.unlock → дверь открыта">
               <p class="sc-num">05</p>
@@ -129,6 +133,7 @@
               <p>Замок домофона — обычная сущность lock: открывайте из карточки,
                 пуша или автоматизации.</p>
               <p class="sc-log">lock.unlock → дверь открыта</p>
+              <div class="sc-shell sc-inline" aria-hidden="true" inert><div class="stage stage-theme-dark"></div></div>
             </article>
             <article class="sc-step" data-phase="ended" data-log="event: ended → история вызовов">
               <p class="sc-num">06</p>
@@ -137,6 +142,7 @@
                 в истории вызовов, а автоматизации уже сделали своё: свет в прихожей,
                 пуш всей семье, тишина в колонках.</p>
               <p class="sc-log">event: ended → история вызовов</p>
+              <div class="sc-shell sc-inline" aria-hidden="true" inert><div class="stage stage-theme-dark"></div></div>
             </article>
           </div>
           <div class="sc-stage-col">

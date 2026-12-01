@@ -625,7 +625,8 @@ a.chip:hover {
   top: clamp(76px, calc(50svh - 330px), 40vh);
 }
 
-.sc-stage-col .stage {
+.sc-stage-col .stage,
+.sc-inline .stage {
   box-shadow: 0 18px 50px rgba(14, 16, 20, 0.24);
 }
 
@@ -657,20 +658,52 @@ a.chip:hover {
   color: var(--deep-ink);
 }
 
+/* Карточка под текстом шага — только для узкой раскладки (≤ 920px).
+   Высота зарезервирована по фазе до монтирования: в Safari нет scroll
+   anchoring, и выросшие карточки сдвинули бы страницу под читателем
+   (например, при переходе по якорю ниже секции). Значения сняты с
+   production-карточки: видео 16:9 (56.25cqw) + фиксированная часть, с запасом
+   2px. На контейнере уже 294px карточка переносит адрес и кнопки: idle выше
+   на ~35px, разговор — ещё на ряд кнопок. */
+.sc-inline {
+  display: none;
+  container-type: inline-size;
+}
+.sc-step[data-phase="ringing"] .sc-inline .stage {
+  min-height: calc(56.25cqw + 423px);
+}
+.sc-step[data-phase="active"] .sc-inline .stage,
+.sc-step[data-phase="ended"] .sc-inline .stage {
+  min-height: calc(56.25cqw + 411px);
+}
+@container (max-width: 293px) {
+  .sc-inline .stage {
+    min-height: 333px;
+  }
+  .sc-step[data-phase="active"] .sc-inline .stage {
+    min-height: calc(56.25cqw + 533px);
+  }
+}
+
 @media (max-width: 920px) {
   .scenario-grid {
     grid-template-columns: 1fr;
   }
+  /* Липкая сцена в потоке над шагами перекрывала текст, а её рост при смене
+     фазы сдвигал шаги и зацикливал выбор шага. Здесь у каждого шага своя
+     карточка, выбора по скроллу нет — все шаги читаемы сразу. */
   .sc-stage-col {
-    order: -1;
-    top: 68px;
-    z-index: 5;
-    max-width: 390px;
-    margin-inline: auto;
-    width: 100%;
+    display: none;
   }
   .sc-step {
-    min-height: 52vh;
+    min-height: 0;
+    opacity: 1;
+  }
+  .sc-inline {
+    display: block;
+    width: 100%;
+    max-width: 390px;
+    margin-top: 20px;
   }
 }
 
