@@ -800,6 +800,41 @@ async def test_new_token_for_guest_without_account_is_a_form_error(
     assert not hass.config_entries.async_entries(DOMAIN)
 
 
+_NO_ID = {"name": "Ivan", "accountId": "1000001", "nickName": None}
+
+
+@pytest.mark.parametrize(
+    ("places", "profile"),
+    [
+        pytest.param(_places(_NO_ID), None, id="place"),
+        pytest.param(
+            _places(_FOREIGN, _OWN), {"data": {"subscriber": _NO_ID}}, id="profile"
+        ),
+    ],
+)
+async def test_subscriber_without_id_is_a_form_error(
+    hass: HomeAssistant,
+    operator: _Operator,
+    places: dict[str, Any],
+    profile: dict[str, Any] | None,
+) -> None:
+    """Абонент без `id` — `unknown_account`, а не `KeyError` и «Unknown error»."""
+    operator.reply("GET", _PLACES_PATH, 200, places)
+    if profile is not None:
+        operator.reply("GET", _PROFILE_PATH, 200, profile)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_ADVANCED: {CONF_ACCESS_TOKEN: "MHAT-pasted"}}
+    )
+
+    assert result["type"] == FlowResultType.FORM
+    assert result["errors"] == {CONF_PHONE: "unknown_account"}
+    assert not hass.config_entries.async_entries(DOMAIN)
+
+
 async def test_adding_the_same_account_again_updates_it_despite_new_name(
     hass: HomeAssistant, operator: _Operator, mock_setup_entry
 ) -> None:

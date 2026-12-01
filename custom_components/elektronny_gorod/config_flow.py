@@ -404,17 +404,24 @@ class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
                 return self._abort_wrong_account()
             raise ValueError("no_contracts")
         name, account_id = subscriber.get("name"), subscriber.get("accountId")
-        # Имя и номер счёта уходят в заголовок, данные записи и User-Agent:
-        # `None` там становится строкой "None" и ломает историю и проверку
-        # повторного входа. Лучше понятная ошибка, чем тихая запись.
-        if not isinstance(name, str) or not name or account_id in (None, ""):
+        subscriber_id = subscriber.get("id")
+        # Имя, номер счёта и абонент уходят в заголовок, данные записи и
+        # User-Agent: `None` там становится строкой "None" и ломает историю и
+        # проверку повторного входа, а без `id` запись не собрать вовсе.
+        # Лучше понятная ошибка, чем тихая запись или «Unknown error».
+        if (
+            not isinstance(name, str)
+            or not name
+            or account_id in (None, "")
+            or subscriber_id in (None, "")
+        ):
             raise ValueError("unknown_account")
         self.user_agent.account_id = account_id
 
         data: dict[str, Any] = {
             CONF_NAME: f"{name} ({account_id})",
             CONF_ACCOUNT_ID: account_id,
-            CONF_SUBSCRIBER_ID: subscriber["id"],
+            CONF_SUBSCRIBER_ID: subscriber_id,
             CONF_ACCESS_TOKEN: self.access_token,
             CONF_REFRESH_TOKEN: self.refresh_token,
             CONF_OPERATOR_ID: self.operator_id,
