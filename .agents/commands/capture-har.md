@@ -59,10 +59,16 @@ kind: canonical-agent-command
 Дополнительный шаг **между** 2 и 3:
 
 ```bash
-./research/scripts/06-wipe-app-data.sh
+./research/scripts/06-wipe-app-data.sh -y
 ```
 
-Дальше — то же.
+`-y` обязателен: у агента нет tty, и без него `read` подтверждения получает EOF, а скрипт завершается. Скрипт разлогинивает приложение (с 9.11 — удаляет и аккаунт AccountManager) и падает, если аккаунт остался.
+
+Дальше — то же, а после шага 6 (stop capture) верни залогиненный baseline:
+
+```bash
+./research/scripts/02-snapshot-load.sh
+```
 
 ## Output
 
