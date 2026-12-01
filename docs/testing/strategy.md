@@ -110,7 +110,7 @@ website/test/                       # 73 Vitest: compat/wizard/scenario/automati
 - `test_invalid_password` → errors `invalid_password`.
 - `test_invalid_sms_code` → errors `invalid_code`.
 - `test_sms_rate_limit` — 429 → errors `limit_exceeded`.
-- `test_config_flow_operator_refusals.py` — отказы оператора через настоящий `api.py`: `invalid_code` (406/3001 и 3002), `planned_work`, `operator_refused`, `contract_problem`, `operator_message`, `cannot_connect`, `unknown_status`, `unknown_account`, `ambiguous_subscriber` (A-151).
+- `test_config_flow_operator_refusals.py` — отказы оператора через настоящий `api.py`: `invalid_code` (406/3001 и 3002), `planned_work`, `operator_refused`, `contract_problem`, `operator_message`, `cannot_connect`, `unknown_status`, `unknown_account`, `ambiguous_subscriber`; ответ 307 с одним договором — сразу шаг SMS, отказ запроса SMS в форме телефона (A-151).
 - `test_invalid_contract` — несуществующий subscriber_id.
 - `test_go2rtc_unreachable` → errors `go2rtc_unreachable`.
 - `test_go2rtc_streams_api_failed` → errors `go2rtc_streams_api_failed`.

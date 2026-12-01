@@ -153,6 +153,7 @@ GET /auth/v2/login/{phone}
 Возможные ответы:
 - **200** — password-flow требуется.
 - **300** — список контрактов в теле: `[{accountId, subscriberId, operatorId, placeId, address}, ...]`.
+- **307** — один договор в теле: `{accountId, subscriberId, operatorId, placeId, address}` (static-only, «Мой Дом» 9.12.0, разбор ответа `yv6`: тело — один `ContractAddressRaw`, действие `InsertSMSCodeAction` без экрана выбора адреса; SMS запрашивается тем же `POST /auth/v2/confirmation/{phone}`, что после выбора). Как редирект не следуется: interceptor приложения (`lid`) — application interceptor OkHttp без `followRedirects(false)`, а OkHttp идёт по 307 только при `Location`, значит, приложение видит 307 без `Location`; aiohttp без `Location` тоже отдаёт ответ как есть. Заголовок `login` ответа приложение сохраняет, но не использует. В HAR не наблюдался (8 ответов `login`, 3 логина).
 - **204** — `unregistered`.
 - **400** — `invalid_login`.
 
