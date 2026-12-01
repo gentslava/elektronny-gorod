@@ -168,5 +168,28 @@ app_account_count() {
         END {print n + 0}' <<< "$dump"
 }
 
+# ---------- AVD ----------
+
+# Каталог AVD: path= из <AVD_HOME>/<name>.ini, иначе <AVD_HOME>/<name>.avd.
+avd_dir() {
+    local name="$1" home ini dir=""
+    home="${ANDROID_AVD_HOME:-$HOME/.android/avd}"
+    ini="$home/$name.ini"
+    if [[ -f "$ini" ]]; then
+        dir=$(sed -n 's/^path=//p' "$ini" | head -1)
+    fi
+    [[ -n "$dir" && -d "$dir" ]] || dir="$home/$name.avd"
+    [[ -d "$dir" ]] || die "Каталог AVD '$name' не найден ($dir)"
+    printf '%s\n' "$dir"
+}
+
+# 0 — образ AVD с Google Play: user-сборка, без `adb root` и без
+# поддержки `-writable-system`.
+avd_is_play_image() {
+    local config
+    config="$(avd_dir "$1")/config.ini"
+    grep -qE '^(tag\.id|tag\.ids|image\.sysdir\.1)=.*playstore' "$config" 2>/dev/null
+}
+
 # Доступно вызывающему скрипту
 export REPO_ROOT
