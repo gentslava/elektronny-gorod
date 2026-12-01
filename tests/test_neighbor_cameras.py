@@ -260,18 +260,21 @@ async def test_own_entrance_stays_an_intercom_camera(hass: HomeAssistant) -> Non
 
 @pytest.mark.parametrize("source_method", ["query_cameras", "query_public_cameras"])
 @pytest.mark.parametrize("neighbor_first", [True, False])
-async def test_neighbor_wins_over_place_and_public_in_any_place_order(
+async def test_place_and_public_win_over_neighbor_in_any_place_order(
     hass: HomeAssistant, source_method: str, neighbor_first: bool
 ) -> None:
-    """Приоритет источников не зависит от того, в каком адресе камера пришла раньше.
+    """Секция соседей только добавляет камеры, которых нет в других источниках.
 
-    Прежнее «первый побеждает» отдавало камеру источнику первого по списку
-    адреса: общедомовая камера одного адреса перебивала соседа другого.
+    Общедомовой список содержит и камеры подъездов аккаунта (HAR). Победи
+    сосед — у уже существующей камеры пропали бы история движения, архив
+    стал бы зависеть от `videoDownloadAvailable`, а скрытие перешло бы на
+    другой элемент `settings/screens`. Исход не зависит от порядка адресов.
     """
     entry = _make_config_entry()
     entry.add_to_hass(hass)
     first, second = ("2000001", "2000002")
     neighbor_place = first if neighbor_first else second
+    other_place = second if neighbor_first else first
     api = _api()
     api.query_places = AsyncMock(return_value=[
         {"place": {"id": first, "address": "a"}},
@@ -292,8 +295,74 @@ async def test_neighbor_wins_over_place_and_public_in_any_place_order(
     data = await _coordinator(hass, entry, api)._async_update_data()
 
     assert len(data["cameras"]) == 1
-    assert data["cameras"][0]["source"] == "neighbor"
-    assert data["cameras"][0]["place_id"] == neighbor_place
+    camera = data["cameras"][0]
+    assert camera["source"] == ("place" if source_method == "query_cameras" else "public")
+    assert camera["place_id"] == other_place
+    assert "neighbor_access_control_id" not in camera
+
+
+async def test_public_camera_listed_as_neighbor_keeps_public_visibility(
+    hass: HomeAssistant,
+) -> None:
+    """Скрытие общедомовой камеры читается из `PUBLIC_CAMERAS`, а не из соседей.
+
+    Иначе скрытая в приложении камера раскрылась бы, как только оператор
+    перечислит её и в секции соседних подъездов.
+    """
+    entry = _make_config_entry()
+    entry.add_to_hass(hass)
+    api = _api(
+        query_public_cameras=[{"id": "x", "externalCameraId": _NEIGHBOR_CAM, "name": "Двор"}],
+        query_sections=_sections(_neighbor(videoDownloadAvailable=False)),
+        query_screens_settings={"screens": [
+            {"type": "PUBLIC_CAMERAS", "entities": [],
+             "hidden": [{"id": _NEIGHBOR_CAM, "type": "PUBLIC_CAMERA"}]},
+        ]},
+    )
+
+    data = await _coordinator(hass, entry, api)._async_update_data()
+
+    assert data["cameras"] == [{
+        "id": _NEIGHBOR_CAM,
+        "name": "Двор",
+        "place_id": _PLACE,
+        "source": "public",
+        "hidden": True,
+    }]
+
+
+async def test_intercom_wins_over_public_duplicate_of_another_place(
+    hass: HomeAssistant,
+) -> None:
+    """Камера домофона одного адреса перебивает общедомовой дубль другого.
+
+    До ранга побеждал первый по списку адрес, и камера подъезда могла
+    оказаться общедомовой камерой чужого адреса — без устройства подъезда
+    и с коротким архивом.
+    """
+    entry = _make_config_entry()
+    entry.add_to_hass(hass)
+    api = _api()
+    api.query_places = AsyncMock(return_value=[
+        {"place": {"id": "2000001", "address": "a"}},
+        {"place": {"id": "2000002", "address": "b"}},
+    ])
+    api.query_public_cameras = AsyncMock(
+        side_effect=lambda place_id: (
+            [{"id": "p", "externalCameraId": 9001}] if place_id == "2000001" else []
+        )
+    )
+    api.query_access_controls = AsyncMock(
+        side_effect=lambda place_id: (
+            [{"id": "2000", "externalCameraId": 9001}] if place_id == "2000002" else []
+        )
+    )
+
+    data = await _coordinator(hass, entry, api)._async_update_data()
+
+    assert [(c["source"], c["place_id"]) for c in data["cameras"]] == [
+        ("intercom", "2000002"),
+    ]
 
 
 # ─── Видимость ───────────────────────────────────────────────────────────────

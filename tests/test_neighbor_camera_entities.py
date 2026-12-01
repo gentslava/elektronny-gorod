@@ -150,6 +150,44 @@ async def test_neighbor_hidden_in_app_is_hidden_by_the_integration(
     assert ent_reg.async_get(entity_id).hidden_by is er.RegistryEntryHider.INTEGRATION
 
 
+async def test_public_camera_listed_as_neighbor_keeps_history_and_archive(
+    hass: HomeAssistant, neighbor_api
+) -> None:
+    """Общедомовая камера, попавшая и в секцию соседей, остаётся общедомовой.
+
+    Сущность истории движения и архив — как у общедомовой, даже если
+    сосед без `videoDownloadAvailable`.
+    """
+    from custom_components.elektronny_gorod.history import camera_history_unique_id
+
+    from test_media_source import _item, _source
+
+    neighbor_api.query_public_cameras.return_value = [
+        {"id": "x", "externalCameraId": _NEIGHBOR_CAM, "name": "Двор"},
+    ]
+    neighbor_api.query_sections.return_value = _sections(
+        _neighbor(videoDownloadAvailable=False)
+    )
+    entry = _make_config_entry()
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    ent_reg = er.async_get(hass)
+    camera_id = ent_reg.async_get_entity_id(
+        "camera", DOMAIN, f"{DOMAIN}_camera_{_NEIGHBOR_CAM}"
+    )
+    device = dr.async_get(hass).async_get(ent_reg.async_get(camera_id).device_id)
+    assert device.model == "Public Camera"
+    assert ent_reg.async_get_entity_id(
+        "event", DOMAIN, camera_history_unique_id(_NEIGHBOR_CAM)
+    ) is not None
+    place = await _source(hass).async_browse_media(
+        _item(hass, f"{entry.entry_id}/{_PLACE}")
+    )
+    assert "Двор" in [child.title for child in place.children]
+
+
 # ─── Архив ───────────────────────────────────────────────────────────────────
 
 
