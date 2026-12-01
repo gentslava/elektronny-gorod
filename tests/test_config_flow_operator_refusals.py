@@ -630,7 +630,7 @@ def _places(*subscribers: dict[str, Any]) -> dict[str, Any]:
 
 
 def _stored_entry(
-    hass: HomeAssistant, name: str = "Ivan (1000001)"
+    hass: HomeAssistant, name: str = "Ivan (1000001)", **overrides: Any
 ) -> MockConfigEntry:
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -644,6 +644,7 @@ def _stored_entry(
             CONF_REFRESH_TOKEN: None,
             CONF_OPERATOR_ID: "1",
             CONF_USER_AGENT: json.dumps(_STORED_UA),
+            **overrides,
         },
     )
     entry.add_to_hass(hass)
@@ -856,3 +857,91 @@ async def test_adding_the_same_account_again_updates_it_despite_new_name(
     assert result["type"] == FlowResultType.ABORT
     assert len(hass.config_entries.async_entries(DOMAIN)) == 1
     assert entry.data[CONF_ACCESS_TOKEN] == "MHAT-pasted"
+
+
+async def test_adding_again_matches_ids_stored_as_other_types(
+    hass: HomeAssistant, operator: _Operator, mock_setup_entry
+) -> None:
+    """Запись узнаётся, даже если номера сохранены другим типом (F-17).
+
+    Первые версии могли сохранить `accountId` числом, а `id` строкой. Запись
+    другого аккаунта рядом не узнаётся и не меняется.
+    """
+    other = _stored_entry(
+        hass,
+        name="Petr (4000004)",
+        **{CONF_ACCOUNT_ID: "4000004", CONF_SUBSCRIBER_ID: 5000005},
+    )
+    entry = _stored_entry(
+        hass, **{CONF_ACCOUNT_ID: 1000001, CONF_SUBSCRIBER_ID: "2000002"}
+    )
+    other_before = dict(other.data)
+    operator.reply("GET", _PLACES_PATH, 200, _places(_OWN))
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    with patch.object(
+        hass.config_entries, "async_reload", new=AsyncMock(return_value=True)
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_ADVANCED: {CONF_ACCESS_TOKEN: "MHAT-pasted"}}
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] == FlowResultType.ABORT
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 2
+    assert entry.data[CONF_ACCESS_TOKEN] == "MHAT-pasted"
+    assert dict(other.data) == other_before
+
+
+async def test_sms_contract_missing_from_places_is_a_form_error(
+    hass: HomeAssistant, operator: _Operator
+) -> None:
+    """Абонента договора нет среди мест токена — ошибка, а не чужой абонент (F-15)."""
+    result = await _to_sms_step(hass, operator)
+    operator.reply("POST", _SMS_CONFIRM, 200, _TOKENS)
+    operator.reply("GET", _PLACES_PATH, 200, _places(_FOREIGN))
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_SMS: _CODE}
+    )
+
+    assert result["type"] == FlowResultType.FORM
+    assert result["errors"] == {CONF_SMS: "no_contracts"}
+    assert not hass.config_entries.async_entries(DOMAIN)
+
+
+async def test_sms_login_keeps_contract_account_over_places(
+    hass: HomeAssistant, operator: _Operator, mock_setup_entry
+) -> None:
+    """При SMS номер счёта — из договора, даже если места отдают другой (F-16)."""
+    result = await _to_sms_step(hass, operator)
+    operator.reply("POST", _SMS_CONFIRM, 200, _TOKENS)
+    operator.reply("GET", _PLACES_PATH, 200, _places({**_OWN, "accountId": "7777777"}))
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_SMS: _CODE}
+    )
+    result = await _finish(hass, result)
+
+    assert result["title"] == "Ivan (1000001)"
+    assert result["data"][CONF_ACCOUNT_ID] == "1000001"
+
+
+async def test_one_subscriber_on_several_places_needs_no_profile(
+    hass: HomeAssistant, operator: _Operator, mock_setup_entry
+) -> None:
+    """Абонент на двух местах — это один абонент: профиль не запрашивается (M10)."""
+    operator.reply("GET", _PLACES_PATH, 200, _places(_OWN, _OWN))
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_ADVANCED: {CONF_ACCESS_TOKEN: "MHAT-pasted"}}
+    )
+    result = await _finish(hass, result)
+
+    assert result["title"] == "Ivan (1000001)"
+    assert operator.paths() == [_PLACES_PATH]
