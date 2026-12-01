@@ -26,7 +26,7 @@
 | Класс | Когда | Старт |
 |---|---|---|
 | **A — logged-in** | 95% сбора | загрузить baseline snapshot → app start |
-| **B — auth** | работа над auth flow | wipe app data → app start → manual SMS login |
+| **B — auth** | работа над auth flow | разлогинить приложение (`06-wipe-app-data.sh`) → app start → manual SMS login |
 
 Cм. [ADR-0007](../../decisions/0007-stateful-emulator-baseline.md).
 
@@ -63,16 +63,20 @@ Cм. [ADR-0007](../../decisions/0007-stateful-emulator-baseline.md).
 ```
 
 Скрипт — полу-автомат:
-- стартует AVD с writable system;
-- ставит mitmproxy CA как system cert;
+- печатает команду старта AVD: с `-writable-system` для образа `google_apis`, без него для Play-образа (`google_apis_playstore` этот флаг не поддерживает и не даёт `adb root`);
+- ставит mitmproxy CA: на `google_apis` — как system cert, на Play-образе кладёт CA в `Download/` и просит установить его как пользовательский;
 - ставит пропатченный APK;
 - настраивает proxy;
 - **🛑 пауза:** ты вручную проходишь SMS-login в эмуляторе, доходишь до главного экрана;
-- сохраняет AVD snapshot `logged-in-baseline`.
+- сохраняет AVD snapshot `logged-in-baseline` и пишет режим (`writable_system: yes|no`) в `.baseline-meta`.
 
 После этого момента — большинство сценариев не требует human action.
 
 ### Часть 2: Per-capture (любой сценарий)
+
+Все скрипты зовут adb через `adb_dev` из `lib.sh` с `-s "$ADB_SERIAL"` и таймаутом `ADB_TIMEOUT`: при нескольких устройствах в `adb devices` (например, эмулятор и ТВ-приставка) `adb` без `-s` падает. `ADB_SERIAL` по умолчанию — единственный `emulator-*` в `adb devices` или `emulator-5554`; при нескольких эмуляторах его нужно задать явно (подробнее — [`research/scripts/README.md`](../../../research/scripts/README.md#несколько-adb-устройств)).
+
+`02-snapshot-load.sh` запускает эмулятор с теми же флагами, с которыми снят baseline (`writable_system:` в `.baseline-meta`, иначе параметры запуска в `snapshot.pb`), перезапускает эмулятор, запущенный в другом режиме, и падает, если консоль не ответила `OK` или uptime гостя после загрузки не совпал с VM clock snapshot-а. Snapshot, снятый без `-writable-system`, в эмулятор с этим флагом не грузится.
 
 Постоянные auth-данные для автоматического ввода можно хранить отдельно в gitignored `research/scripts/auth.env` (`AUTH_LOGIN`, `AUTH_PASSWORD`, `AUTH_PHONE`). `.env` остаётся только конфигурацией AVD/APK/proxy и может быть перегенерирован `00a-detect.sh`. Одноразовый SMS-код в файлы не записывается.
 
@@ -111,12 +115,14 @@ Cм. [ADR-0007](../../decisions/0007-stateful-emulator-baseline.md).
 Между шагом 2.2 и 2.3 добавь:
 
 ```bash
-./research/scripts/06-wipe-app-data.sh
+./research/scripts/06-wipe-app-data.sh   # -y — без подтверждения
 ```
 
 Дальше — `03-app-start.sh` → `04-capture-start.sh login-sms-flow` → **manual SMS login** → `05-capture-stop.sh`.
 
-После этого baseline (snapshot) **не повреждён** — он восстановит залогиненное состояние при следующем `02-snapshot-load.sh`.
+С 9.11 токен лежит в Android AccountManager (`type=ru.inetra.intercom`), и `pm clear` его не удаляет. Поэтому, если аккаунт есть, `06-wipe-app-data.sh` снимает установленные APK с устройства, удаляет пакет (Android при этом удаляет аккаунты его authenticator-а) и ставит те же APK обратно; без аккаунта достаточно `pm clear`. В конце скрипт проверяет по `dumpsys account`, что аккаунтов этого типа не осталось, иначе падает. Логаут через само приложение не используется: неизвестно, отзывает ли он токен на сервере.
+
+После этого baseline (snapshot) **не повреждён** — `02-snapshot-load.sh` вернёт и data, и аккаунт приложения.
 
 ## Naming convention для HAR
 

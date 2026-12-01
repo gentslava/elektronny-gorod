@@ -3,6 +3,7 @@
 - **Status:** accepted
 - **Date:** 2026-05-23
 - **Owner:** @gentslava + reverse-engineer agent
+- **Revised:** 2026-12-01 — класс B: `pm clear` не разлогинивает приложение 9.11+ (токен в AccountManager), сброс — через `06-wipe-app-data.sh`.
 
 ## Context
 
@@ -32,7 +33,7 @@ Stateful (с baseline snapshot) даёт:
 | Класс | Когда | Старт |
 |---|---|---|
 | **A — logged-in** | 95% сбора. Любые user-flows внутри приложения: открыть домофон, посмотреть камеру, баланс, история, background polling. | `snapshot load logged-in-baseline` → app start |
-| **B — auth** | 5% сбора. Только когда работаем над auth-логикой: login flow, reauth, token refresh, logout. | `pm clear <package>` → app start → manual login |
+| **B — auth** | 5% сбора. Только когда работаем над auth-логикой: login flow, reauth, token refresh, logout. | `06-wipe-app-data.sh` (`pm clear`; с 9.11 ещё и удаление аккаунта AccountManager переустановкой пакета) → app start → manual login |
 
 ### Baseline lifecycle
 
