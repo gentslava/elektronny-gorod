@@ -1,4 +1,4 @@
-Status: Active Owner: Reverse Engineer Agent + HA Expert Agent Last reviewed: 2026-12-01 (HAR 9.11.0 `sms-wrong-code` и `screens-neighbors`; static APK diff 9.11.0 → 9.12.0 — 2026-11-27)
+Status: Active Owner: Reverse Engineer Agent + HA Expert Agent Last reviewed: 2026-12-01 (HAR 9.11.0 `sms-wrong-code` и `screens-neighbors`; static APK diff 9.11.0 → 9.12.0 — 2026-11-27; static «Умный Дом.ру» 9.9.0 → 9.12.0 — 2026-12-01)
 
 Source files:
 - `custom_components/elektronny_gorod/api.py` (текущая реализация)
@@ -46,7 +46,7 @@ Reverse-engineered API reference для бэкенда `myhome.proptech.ru`, о�
 | 2026-12-01 | Мой Дом 9.11.0 | вход по SMS с неверным кодом: 3 неверных кода, повторный запрос SMS, ещё 2 неверных кода; успешного входа нет | decrypted HAR (`sms-wrong-code`) |
 | 2026-12-01 | Мой Дом 9.11.0 | cold start, pull-to-refresh главного экрана, «Настроить экран» с сохранением без изменений, вкладки «События», «Люди», «Кабинет» | decrypted HAR (`screens-neighbors`) |
 
-Static diffs for both 9.9.0 flavours are summarized in [`research/apk/9.9.0-analysis.md`](../../research/apk/9.9.0-analysis.md). Signed APK 9.12.0 was compared against 9.11.0 on 2026-11-27: no endpoint path changes; temporary-access DTO gained optional `openCount` (static-only), see [`9.12.0-analysis.md`](../../research/apk/9.12.0-analysis.md).
+Static diffs for both 9.9.0 flavours are summarized in [`research/apk/9.9.0-analysis.md`](../../research/apk/9.9.0-analysis.md). Signed APK 9.12.0 was compared against 9.11.0 on 2026-11-27: no endpoint path changes; temporary-access DTO gained optional `openCount` (static-only), see [`9.12.0-analysis.md`](../../research/apk/9.12.0-analysis.md). Signed «Умный Дом.ру» 9.12.0 (`91200000`) was compared on 2026-12-01 against its 9.9.0 and against «Мой Дом» 9.12.0: the same build of the shared code, identical endpoint paths and Moshi DTO tables; behaviour differs only where the code branches on the brand (UA brand, `appId`, start-screen auth choice). Every «Мой Дом» 9.12.0 static-only contract below therefore holds statically for «Умный Дом.ру» 9.12.0 too, see [`umnydom-9.12.0-analysis.md`](../../research/apk/umnydom-9.12.0-analysis.md).
 
 Evidence labels in this reference:
 
@@ -136,7 +136,7 @@ Nothing A065 | Android 16 | erth | 9.9.0 (90900020)  | <account_id> | 1 | <uuid>
 - Для **WebSocket handshake** user-agent содержит `null` в полях account_id и place_id (поля пустые до выбора place).
 - Для **pre-auth** запросов (`device-installations`, `subscriberNotifications`-DELETE, public endpoints) — account_id пустой, place_id может быть пустым или текущим, operator_id может быть `null`.
 - UUID стабилен per-install (один на одно устройство).
-- Runtime `APP_VERSION`: **9.12.0 (91200000)** — подтверждено манифестом подписанного APK ([static-only разбор](../../research/apk/9.12.0-analysis.md), 2026-11-27). Последний HAR — **9.11.0**, 2026-10-26: UA `... | ntk | 9.11.0 (91100000) | ...`, `appVersion: "9.11.0"`, `appVersionCode: 91100000`; формат UA и набор стандартных headers в нём не изменились. HAR 9.12.0 не снимался. «Умный Дом.ру» (`erth`) после 9.9.0 (90900020) не снимался.
+- Runtime `APP_VERSION`: **9.12.0 (91200000)** — подтверждено манифестом подписанного APK ([static-only разбор](../../research/apk/9.12.0-analysis.md), 2026-11-27). Последний HAR — **9.11.0**, 2026-10-26: UA `... | ntk | 9.11.0 (91100000) | ...`, `appVersion: "9.11.0"`, `appVersionCode: 91100000`; формат UA и набор стандартных headers в нём не изменились. HAR 9.12.0 не снимался. «Умный Дом.ру» (`erth`) после 9.9.0 (90900020) не снимался. **Static-only, «Умный Дом.ру» 9.12.0:** формат UA тот же класс, что у «Мой Дом» 9.12.0 — `… | erth | 9.12.0 (91200000) | …`; бренд — константа сборки (`ntk` / `erth`), от оператора не зависит. Тот же бренд задаёт `appId` (`2` / `4`) в `device-installations`, `subscriberNotifications`, `communications` и `guests/link?app=` ([`umnydom-9.12.0-analysis.md`](../../research/apk/umnydom-9.12.0-analysis.md)).
 
 ### `traceparent` header
 
@@ -244,7 +244,7 @@ Content-Type: application/json
 
 `errorTitle` разбирается в DTO, но этим обработчиком не используется. Если тело не JSON или пустое, `errorCode` становится `"unknown"`, а текст берётся из ресурсов клиента.
 
-Строка `"3001"` в dex приложения 9.12.0 не встречается: приложение распознаёт неверный код по статусу 406, а не по `errorCode`. Код `3002` проверяется до статуса; на этом аккаунте сервер его ни разу не вернул, при каких условиях он приходит — **не проверено**.
+Строка `"3001"` в dex приложения 9.12.0 не встречается: приложение распознаёт неверный код по статусу 406, а не по `errorCode`. Код `3002` проверяется до статуса; на этом аккаунте сервер его ни разу не вернул, при каких условиях он приходит — **не проверено**. У «Умный Дом.ру» 9.12.0 этот обработчик и нормализация номера (`[^0-9]`) те же самые, static-only ([`umnydom-9.12.0-analysis.md`](../../research/apk/umnydom-9.12.0-analysis.md)).
 
 🔴 **Отклонение интеграции:** `api.py:verify_sms_code` отображает 406 в `invalid_format` («Некорректный формат данных»), хотя по HAR 406 + `3001` — неверный код.
 
@@ -272,6 +272,8 @@ Token response: standard OIDC `{access_token: <JWT RS256>, ...}`. JWT содер
 2. **`GET /api/mh-auth/mobile/v1/address`** — получить список адресов/контрактов, привязанных к Keycloak-юзеру (см. ниже).
 3. **`POST /api/mh-auth/mobile/v1/customers/{customer_id}`** — select customer (см. ниже).
 4. После этого — обычные `/rest/v3/subscriber-places`, `/rest/v1/places/...` запросы.
+
+**Static-only, обе сборки 9.12.0:** URL Keycloak в клиенте не зашит — его дают `AUTH_PROVIDER.erid{url, clientId, showInWebView}` из ответа `device-installations`. Discovery — `<url>/.well-known/openid-configuration`, PKCE через AppAuth, redirect `smarthome://com.ertelecom.smarthome/success-auth`. Новое против «Умный Дом.ру» 9.9.0 — `showInWebView`: при `true` вход и выход идут во встроенном WebView (`ErIdWebAuthActivity`), иначе в браузере. «Мой Дом» (`ntk`) этот выбор игнорирует и всегда ведёт во вход по телефону. «Умный Дом.ру» (`erth`) выбирает стартовый экран по `AUTH_PROVIDER`: `myhome` и полный `erid` → выбор способа, только `erid` → Keycloak, только `myhome` → вход «Мой Дом»; без ответа — экран ошибки. Ветвление восстановлено JADX с ошибками. Что сервер отдаёт для `appId: 4` — **не проверено** ([`umnydom-9.12.0-analysis.md`](../../research/apk/umnydom-9.12.0-analysis.md)).
 
 🔵 **Для нашей integration этот путь не реализуем** — но факт того, что backend принимает JWT, оставляет дверь открытой на случай, если Электронный город когда-нибудь перейдёт на тот же Keycloak.
 
@@ -406,7 +408,8 @@ Response shape (с реальными значениями оператора Д
 - `stomp == backend` — STOMP server и REST backend на одном хосте; динамический discovery не даст другого URL.
 - `AUTH_PROVIDER.erid` указывает **на Keycloak Дом.ру** даже для приложения «Мой Дом» — это hint, что backend готов к миграции на единый Keycloak (но пока «Мой Дом» использует свой MHAT-flow).
 - Имя поля `erid` — вероятно, отсылка к российскому требованию рекламной маркировки (ERID), но используется здесь как identifier provider config.
-- `appId: 2` для «Мой Дом» (для других приложений значение может отличаться).
+- `appId: 2` для «Мой Дом»; у «Умный Дом.ру» — `4` (static-only, константа бренда `ERTH(4)` в 9.12.0).
+- `AUTH_PROVIDER.erid` в клиенте 9.12.0 — `{url, clientId, showInWebView}`; `showInWebView` появился после «Умный Дом.ру» 9.9.0 (static-only).
 
 **Частично используется:** интеграция шлёт этот POST в рамках привязки push-токена (см. [Push-регистрация (FCM)](#push-регистрация-fcm), ADR-0011), но **не** для динамического discovery URLs из ответа — `BASE_API_URL` пока hardcoded. Динамический discovery поможет при миграции бэкенда. См. [audit A-51](../audit/project-audit.md).
 
@@ -442,6 +445,8 @@ Response shape:
 
 - `GET /auth/v2/login/{phone}` (ответ `300`, до SMS): массив договоров `[{operatorId:int, subscriberId:int, accountId:str, placeId:int, address:str, profileId:null}]` (HAR 2026-12-01-sms-wrong-code);
 - `GET /rest/v3/subscriber-places`: в каждом элементе `data[]` есть `subscriber: {id:int, name:str, accountId:str, nickName:null}` (HAR 2026-12-01-screens-neighbors).
+
+Static-only: в Retrofit-интерфейсах «Умный Дом.ру» 9.9.0 и 9.12.0 и «Мой Дом» 9.12.0 `GET rest/v1/subscribers/profiles` **не объявлен вовсе** — есть только `PUT rest/v1/subscribers/profiles/places/{subscriberPlaceId}/nickname`. Клиент этот GET сделать не может, а не просто не сделал его в снятых сценариях ([`umnydom-9.12.0-analysis.md`](../../research/apk/umnydom-9.12.0-analysis.md)).
 
 ### `GET /rest/v1/stomp/available-features`
 
@@ -537,6 +542,8 @@ Body отсутствует, и `Content-Type` не объявляется: в H
 |---|---:|
 | Мой Дом / NTK | `2` |
 | Умный Дом.ру / ERTH | `4` |
+
+Static-only, 9.12.0: `app` берётся из константы бренда сборки, а не из оператора договора — «Мой Дом» шлёт `2` для любого оператора, «Умный Дом.ру» — `4`. Ответ сервера на `app=2` для договора Дом.ру не проверен.
 
 Runtime response (`Мой Дом` 9.9.0, `app=2`, HTTP 200):
 
@@ -964,6 +971,16 @@ POST /rest/v1/places/<place_id>/accesscontrols/activations
 
 Живой непустой ответ (адрес с несколькими подъездами) не снят — подтверждается HAR такого аккаунта.
 
+Поведение клиента — static-only, одинаково у «Мой Дом» и «Умный Дом.ру» 9.12.0 ([`umnydom-9.12.0-analysis.md`](../../research/apk/umnydom-9.12.0-analysis.md)):
+
+- обязательные поля — все, кроме `quota`, `externalCameraId`, `recordType`; без обязательного поля парсер отклоняет ответ; в «Умный Дом.ру» 9.9.0 `recordType` не было;
+- берутся только секции `type == "ACCESS_CONTROL_CAMERA"`, заголовок раздела — `title` первой из них;
+- снимок соседа — `GET /rest/v1/forpost/cameras/{externalCameraId}/snapshots?width=320&height=180`, `quota: null` → 0, `recordType: null` → `CONTINUOUS`;
+- плитка соседа на главном экране есть всегда: при `serviceActivated == false` она помечена как требующая тариф, при `externalCameraId == null` — как недоступная камера;
+- видимость — элемент `settings/screens` с `type: NEIGHBORING_ENTRANCE` и `id == accessControlId`; без элемента сосед видим. Редактор экрана собирает раздел `NEIGHBOR_CAMERAS`.
+
+Значения enum `recordType` в клиенте: `CONTINUOUS`, `CONTINUOUS_WITH_SERVER_DETECTION`, `MOTION_ONLY`, `MOTION_WITH_BUFFERING`, `MOTION_WITH_SERVER_DETECTION`, `OFF`.
+
 **Использование в интеграции** (#117, [A-152](../audit/project-audit.md)). Координатор запрашивает `screen-sections` в тике места отдельным шагом «Соседние подъезды»: отказ или ответ не-список — одна жалоба в журнале и одна строка о возврате, остальные камеры места не теряются. Из ответа берутся только секции `type == "ACCESS_CONTROL_CAMERA"`. Элемент без `externalCameraId` пропускается («камера недоступна» в приложении), элемент без `allowVideo: true` или `serviceActivated: true` тоже не становится камерой (экран тарифа в приложении). Камера соседа — `id = str(externalCameraId)`, `source = "neighbor"`, `accessControlId` под отдельным ключом `neighbor_access_control_id`: это чужой домофон, без замка и вызова, и с нашим `access_control_id` его смешивать нельзя. При совпадении `id` с камерой из другого источника побеждает ранг intercom > place > public > neighbor: свой подъезд, попавший в секцию, остаётся камерой домофона, а общедомовая — общедомовой (public-список содержит и камеры подъездов аккаунта), так что секция только добавляет камеры, которых нет в других источниках. Устройство — своё, под устройством адреса (`Neighbor Entrance Camera`). Скрытие — элемент `NEIGHBORING_ENTRANCE` в `settings/screens` (см. ниже), архив media source — только при `videoDownloadAvailable: true`, фоновый опрос истории движения соседей не включает. Конверт `{"sections": [...]}` снимает координатор, а не `api.query_sections`: в выгрузке диагностики — счётчики секций и обезличенная схема всего ответа вместе с конвертом и его ключами верхнего уровня по каждому месту (ключи вида имени поля, типы, длины и признак совпадения со своими id, без значений; открыты только перечисления `type` и подпись секции соседей), чтобы владелец многоподъездного адреса мог подтвердить форму непустой секции.
 
 **Порядок запросов места** (HAR 2026-12-01-screens-neighbors). Cold start залогиненного приложения: `POST device-installations` → `GET /rest/v3/subscriber-places` → `POST communications` → `GET places/{place_id}/cameras` → `GET places/{place_id}/screen-sections` → `GET places/{place_id}/accesscontrols` → `GET /rest/v2/places/{place_id}/public/cameras` → `GET stomp/available-features` → `POST subscriberNotifications` и `GET settings/screens` (примерно через 2 с после `screen-sections`), затем снимки. Pull-to-refresh: `GET subscriber-places`, потом пять запросов места (`cameras`, `accesscontrols`, `settings/screens`, `screen-sections`, `public/cameras`) параллельно в пределах ~25 мс, после них `POST communications`.
@@ -1350,6 +1367,8 @@ Runtime capture 9.9.0 подтвердил последовательность 
 | 0 (новый poll) | 20 | 21 | 2 | `false` |
 
 Между соседними страницами overlap был 0, а повторный page 0 совпал с первым по всем 20 server IDs. Наблюдавшиеся `eventTypeName` — только `accessControlCallAccepted` и `accessControlCallMissed`; остальные типы нельзя эмитить без отдельного runtime fixture. Санитизированные DTO и capture metadata: [`tests/fixtures/mobile_app_9_9_0`](../../tests/fixtures/mobile_app_9_9_0/README.md).
+
+Static-only, обе сборки 9.12.0: маппер типов событий клиента знает 37 значений `eventTypeName`; относительно «Умный Дом.ру» 9.9.0 добавились `openDoorNotification`, `belatedOpenDoorNotification`, `tempPassOpenDoorNotification`, `paymentSuccess`, `paymentError`, `autoPaymentSuccess`, `autoPaymentError`. Присылает ли их сервер и в каком канале (FCM, STOMP, `events/search`) — **не проверено**; список — повод для HAR, а не для эмиссии в HA ([`umnydom-9.12.0-analysis.md`](../../research/apk/umnydom-9.12.0-analysis.md)).
 
 #### Pagination behaviour
 

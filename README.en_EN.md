@@ -1,7 +1,11 @@
 [English](/README.en_EN.md) | [Русский](/README.md)
 
+# Dom.ru and Elektronny Gorod Intercom for Home Assistant
+
+A free, open-source integration that brings **intercoms, cameras and locks** from Dom.ru (ER-Telecom, the Umnyy Dom.ru app) and Elektronny Gorod (Novotelecom, the My Home app) into Home Assistant. When a guest rings the doorbell you instantly see the video, hear the audio, talk back and open the door with a single tap, even when you're away from home. Installs through HACS; there is no need to pick the operator.
+
 <p>
-  <a href="https://hacs.xyz"><img src="https://img.shields.io/badge/HACS-Custom-41BDF5" alt="HACS Custom"/></a>
+  <a href="https://hacs.xyz"><img src="https://img.shields.io/badge/HACS-Default-41BDF5" alt="HACS Default"/></a>
   <img src="https://img.shields.io/github/v/release/gentslava/elektronny-gorod?label=release&color=blue" alt="Release"/>
   <img src="https://img.shields.io/badge/Home%20Assistant-2026.8%2B-blue?logo=home-assistant" alt="Home Assistant"/>
   <img src="https://img.shields.io/github/license/gentslava/elektronny-gorod?color=green" alt="License"/>
@@ -13,8 +17,6 @@
   <a href="https://boosty.to/gentslava"><img src="https://img.shields.io/badge/Boosty-Support-FF6F31" alt="Support on Boosty"/></a>
   <a href="https://yoomoney.ru/to/410011558436973"><img src="https://img.shields.io/badge/YooMoney-Support-8B3FFD" alt="Support via YooMoney"/></a>
 </p>
-
-# Home Assistant Elektronny Gorod & Dom.ru Integration
 
 <table>
   <tr>
@@ -35,15 +37,7 @@
   </tr>
 </table>
 
-Your **intercoms, cameras and locks** from Elektronny Gorod (Novotelecom) and Dom.ru — right inside Home Assistant. When a guest rings the doorbell you instantly see the video, hear the audio, talk back and open the door with a single tap, even when you're away from home.
-
-The integration mirrors the APIs of the official My Home and Umnyy Dom.ru apps: watch cameras with sound, answer and end calls, browse answered and missed call history and build any Home Assistant automation on top.
-
-> 🛠️ **4.0.1 is the recommended update for 4.0.0 users:** doorbell calls reach
-> Home Assistant through FCM again, and a broken connection can no longer hang
-> Home Assistant or grow the log without bounds. Install 4.0.1 through HACS when offered, then
-> restart Home Assistant; no reauthentication is required. See the full
-> [release notes](docs/releases/4.0.1.md).
+The integration mirrors the APIs of the official My Home and Umnyy Dom.ru apps: watch cameras with sound, answer and end calls, browse answered and missed call history and build any Home Assistant automation on top. A live demo and a step-by-step install wizard are on the [project website](https://gentslava.github.io/elektronny-gorod/) (in Russian).
 
 ## Contents
 
@@ -172,7 +166,7 @@ What happens on removal:
 - the push token is unbound at the operator, so intercom calls stop reaching this Home Assistant;
 - streams named `eg_<camera id>` **stay in the go2rtc configuration** — the integration does not delete them. If go2rtc is used for this integration only, those entries can be removed from `go2rtc.yaml` by hand.
 
-To remove the integration itself rather than one account: open "Elektronny Gorod" in HACS and choose "Remove", or delete the `custom_components/elektronny_gorod` directory for a manual install. Restart Home Assistant afterwards.
+To remove the integration itself rather than one account: open "Электронный город и Дом.ру" (Elektronny Gorod & Dom.ru) in HACS and choose "Remove", or delete the `custom_components/elektronny_gorod` directory for a manual install. Restart Home Assistant afterwards.
 
 ## Features
 

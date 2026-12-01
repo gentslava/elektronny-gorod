@@ -359,6 +359,20 @@ section {
   color: var(--deep-ink-2);
 }
 
+/* Чип-ссылка — переход на страницу оператора */
+a.chip {
+  text-decoration: none;
+  transition: border-color 0.18s ease, color 0.18s ease;
+}
+a.chip:hover {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+.deep a.chip:hover {
+  border-color: var(--deep-ink-2);
+  color: var(--deep-ink);
+}
+
 /* ============ Hero ============ */
 
 .hero {
@@ -384,8 +398,10 @@ section {
   align-items: center;
 }
 
+/* Заголовок несёт поисковый ключ и поэтому длинный: кегль ниже, чем был у
+   короткого слогана, чтобы на desktop он укладывался в 3–4 строки. */
 .hero h1 {
-  font-size: clamp(30px, 4.6vw, 54px);
+  font-size: clamp(28px, 3.7vw, 44px);
   font-weight: 700;
   margin-bottom: 20px;
   color: var(--deep-ink);
@@ -394,6 +410,12 @@ section {
 .hero .lead {
   color: var(--deep-ink-2);
   margin-bottom: 28px;
+}
+
+/* Слоган над заголовком: на глубокой сцене обычный акцент светлой темы
+   слишком тёмный для мелкого текста. */
+.hero .kicker {
+  color: var(--deep-accent);
 }
 
 .hero-ctas {
@@ -1914,6 +1936,78 @@ section {
   justify-content: center;
   gap: 12px;
   margin-top: 34px;
+}
+
+/* ============ Страницы операторов ============ */
+
+/* Тот же hero, но на высоту контента: живой сцены нет, вместо неё снимок. */
+.hero-sub {
+  min-height: 0;
+}
+
+.tablet > img {
+  border-radius: 12px;
+  width: 100%;
+}
+
+.crumbs ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  list-style: none;
+  margin: 0 0 22px;
+  padding: 0;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--deep-ink-2);
+}
+.crumbs li + li::before {
+  content: "/";
+  margin-right: 8px;
+  opacity: 0.6;
+}
+.crumbs a {
+  color: var(--deep-ink-2);
+}
+.crumbs a:hover {
+  color: var(--deep-ink);
+}
+
+.steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(20px, 3vw, 36px);
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+.steps li {
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+  counter-increment: step;
+}
+.steps li::before {
+  content: "0" counter(step);
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--ink-3);
+  margin-bottom: 6px;
+}
+.steps h3 {
+  font-size: 17.5px;
+  margin-bottom: 6px;
+}
+.steps p {
+  color: var(--ink-2);
+  font-size: 15px;
+}
+
+@media (max-width: 760px) {
+  .steps {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* ============ Футер ============ */

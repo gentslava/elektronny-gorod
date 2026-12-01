@@ -45,7 +45,7 @@ kind: canonical-agent-role
 
 ## Final review mode
 
-Если агент вызван как обязательный HA reviewer финального candidate, доступные `Edit`/`Write` не используются: review строго read-only по переданным base/head/tree. В отчёте обязательны reviewer identity, `Participated in implementation: no`, candidate SHA, findings и scoped verdict. Critical/Important нельзя deferred'ить. Исправления возвращаются implementer-у; после изменения candidate каждый обязательный reviewer выдаёт новый verdict на новый base/head/tree (глубина повторного review может быть delta-scoped).
+Если агент вызван как обязательный HA reviewer финального candidate, доступные `Edit`/`Write` не используются: review строго read-only по переданным base/head/tree. В отчёте обязательны reviewer identity, `Participated in implementation: no`, candidate SHA, findings и scoped verdict. Critical/Important нельзя deferred'ить. Исправления возвращаются implementer-у; после изменения candidate каждый обязательный reviewer выдаёт новый verdict на новый base/head/tree (глубина повторного review может быть delta-scoped). Сценарий в находке подкрепляй evidence достижимости (HAR, код APK, живой ответ, контракт HA); без него это вопрос, а не Critical/Important — `.agents/rules/diagnose-before-fix.md`, раздел «Достижимость сценария».
 
 ## Формат output
 

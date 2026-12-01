@@ -9,7 +9,7 @@
 | Версия интеграции | ничего — `project.ts` читает `manifest.json`, разметку заполняет Vite при сборке | `custom_components/elektronny_gorod/manifest.json` |
 | Release notes | ничего — ссылка собирается из версии манифеста; нужно лишь написать сам `docs/releases/X.Y.Z.md` | последний файл `docs/releases/X.Y.Z.md` |
 | Мин. версия HA | ничего — `project.ts` читает `hacs.json`, тексты compat выводятся из него | `hacs.json: homeassistant` |
-| Ответы FAQ про прошлые релизы | не синхронизируются: это исторические записи о конкретном переходе, а не заявление о текущей версии | — |
+| Вопросы FAQ про конкретный релиз | на сайт не добавляются: такой вопрос устаревает со следующим релизом, а FAQ попадает в разметку `FAQPage` и в поисковую выдачу. Что нового — ссылкой на release notes | `docs/releases/X.Y.Z.md` |
 | Бандл карточки | пересборка сайта (`npm run build`) — бандл импортируется по пути | `custom_components/elektronny_gorod/www/eg-intercom-call-card.js` |
 
 ## При изменении функциональности
@@ -18,13 +18,20 @@
 |---|---|---|
 | Имена сервисов | `src/data/project.ts: services`, YAML в `src/data/automations.ts` | `services.yaml` |
 | Имена/паттерны сущностей | `src/data/project.ts: entities`, `automations.ts`, advanced-таблица в `index.html` | `event.py`, `sensor.py`, `switch.py`, `strings.json` |
-| Возможности / ограничения | `src/data/compatibility.ts` (вердикты и ноты), секция features, FAQ | `README.md`, `docs/releases/*` |
+| Возможности / ограничения | `src/data/compatibility.ts` (вердикты и ноты), секция features, FAQ главной и страниц операторов, `featureList` в `seo/config.ts`, `seo/llms.txt` | `README.md`, `docs/releases/*` |
+| Различия операторов (например, приглашение в дом пока только для Электронного города) | FAQ главной, `domru/index.html`, `elektronny-gorod/index.html` | `README.md` |
 | Шаги установки | `src/data/wizard.ts` | `README.md`, `docs/features/**/call-screen-setup.md` |
-| Deep links | `src/data/project.ts` и CTA в `index.html` | `README.md` (my.home-assistant.io) |
+| Deep links | `src/data/project.ts` и CTA во всех `index.html` (главная и страницы операторов) | `README.md` (my.home-assistant.io) |
 
 ## При смене домена публикации
 
-`index.html`: `canonical`, `og:url`, `og:image`, JSON-LD `url`. Сейчас указан `https://gentslava.github.io/elektronny-gorod/`.
+Адрес — одна константа `SITE_URL` в `seo/config.ts` (сейчас `https://gentslava.github.io/elektronny-gorod/`, со слешем на конце). В разметке он записан плейсхолдером `%SITE_URL%`, и при сборке из неё же строятся:
+
+- `canonical`, `og:url`, `og:image`, `twitter:image` всех страниц: `/`, `/domru/`, `/elektronny-gorod/`;
+- JSON-LD: `url`, `image`, `screenshot` у `SoftwareApplication` и `item` в `BreadcrumbList` страниц операторов;
+- `sitemap.xml` и ссылки на страницы в `llms.txt`.
+
+Править разметку при этом не нужно. После смены домена: заново подтвердить права в Google Search Console и Яндекс.Вебмастере для нового адреса и отправить новый `sitemap.xml` (см. [`seo.md`](seo.md)).
 
 ## Демо-контент
 
@@ -37,4 +44,4 @@
 npm run typecheck && npm test && npm run build
 ```
 
-Тест `automations.test.ts` упадёт, если YAML использует несуществующие домены сервисов; `wizard`/`compat` — если сломалась логика ветвления; `sync.test.ts` — если версию или минимальную HA снова захардкодят вместо чтения из репозитория, а также если файл release notes для текущей версии не написан.
+Тест `seo.test.ts` упадёт, если у страницы пропал или задвоился title/description/H1/canonical, JSON-LD FAQ разошёлся с видимыми вопросами, страница сборки не попала в `sitemap.xml` или в тексте появились телефон, адрес или номер договора. Тест `automations.test.ts` упадёт, если YAML использует несуществующие домены сервисов; `wizard`/`compat` — если сломалась логика ветвления; `sync.test.ts` — если версию или минимальную HA снова захардкодят вместо чтения из репозитория, а также если файл release notes для текущей версии не написан.

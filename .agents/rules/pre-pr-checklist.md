@@ -106,6 +106,7 @@ Critical/Important findings нельзя deferred'ить: implementer **разб
 Только сейчас:
 - `git push -u origin <branch>`
 - `gh pr create --base master ...` с full description (Summary, Files, Test plan, Breaking change).
+- 🔴 **Визуальные изменения — только со скриншотами в описании PR.** Если PR меняет то, что видит пользователь (сайт `website/**`, Lovelace-карточки `frontend/**` и `custom_components/elektronny_gorod/www/**`, экраны HA: config/options flow, Repairs, карточки сущностей), в описании есть раздел **Screenshots** с изображениями прямо в теле PR, а не ссылками на файлы: «до» и «после» для изменённых экранов, «после» для новых, на ширине desktop (1280) и мобильной (390). Снимки делаются с финального candidate. Изображения лежат в служебной ветке `pr-assets` репозитория (`pr-<N>/<имя>.png`) и вставляются как `![…](https://raw.githubusercontent.com/gentslava/elektronny-gorod/pr-assets/pr-<N>/<имя>.png)`; в candidate-ветку они не коммитятся, поэтому не меняют её tree. На снимках только демо-данные — никаких реальных адресов, договоров, лиц и кадров с камер.
 
 ### 6. Publish evidence + `CI_GREEN`
 
@@ -120,7 +121,7 @@ Validator/root публикует PR comment с tuple, plan/spec revision, local
 2. ✅ `CANDIDATE_FROZEN`: clean committed base/head/tree зафиксирован.
 3. ✅ Каждый обязательный независимый reviewer выдал candidate-bound verdict.
 4. ✅ `REVIEW_OK` и, где требуется, post-freeze `SECURITY_OK`; открытых Critical/Important findings нет.
-5. ✅ Черновик PR description полон (Summary + Files + Test plan); после публикации Validator добавляет durable review evidence comment.
+5. ✅ Черновик PR description полон (Summary + Files + Test plan, для визуальных изменений — Screenshots с изображениями в теле); после публикации Validator добавляет durable review evidence comment.
 
 ## Anti-patterns (не делать)
 
