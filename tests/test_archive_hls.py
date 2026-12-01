@@ -1725,8 +1725,15 @@ async def test_async_ensure_archive_pyav_paths(hass) -> None:
             bootstrap_task = hass.data.get(_ARCHIVE_PYAV_BOOTSTRAP_KEY)
             assert bootstrap_task is not None and not bootstrap_task.done()
             probes.clear()
-            second = asyncio.create_task(async_ensure_archive_pyav(hass))
-            await _until(lambda: len(probes) == 1)
+            # Та же гонка, что в шаге 4: ждём, пока `second` встанет на shield
+            # общего bootstrap, а не только записи его пробы в executor-е.
+            joined.clear()
+            with patch(
+                "custom_components.elektronny_gorod.archive_hls.asyncio",
+                _AsyncioWithJoinSpy(),
+            ):
+                second = asyncio.create_task(async_ensure_archive_pyav(hass))
+                await _until(lambda: any(j is bootstrap_task for j in joined))
             assert probes == [False]
             assert slow_req_mock.await_count == 1
             av_ready = True
