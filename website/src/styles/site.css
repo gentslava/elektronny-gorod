@@ -44,6 +44,16 @@ h2 {
   font-size: clamp(26px, 3.6vw, 40px);
 }
 
+/* На самых узких экранах одно слово заголовка («Поддерживается» в #compat)
+   шире колонки и выталкивало страницу вбок. Переносы по слогам — только
+   здесь, на десктопе вёрстка прежняя. */
+@media (max-width: 400px) {
+  h2 {
+    -webkit-hyphens: auto;
+    hyphens: auto;
+  }
+}
+
 h3 {
   font-family: var(--font-text);
   font-weight: 700;
@@ -917,7 +927,9 @@ a.chip:hover {
 
 .hood-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  /* min(…, 100%): на узком экране колонка не шире контейнера (иначе
+     фиксированный минимум 300px выталкивал строки за край страницы). */
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
   gap: 0 clamp(24px, 4vw, 56px);
   margin: 0;
 }
@@ -954,6 +966,14 @@ a.chip:hover {
   padding: 1px 6px;
   border-radius: 5px;
   white-space: nowrap;
+}
+/* Неразрывные имена (camera.*_intercom_call, elektronny_gorod.answer) шире
+   колонки описания на самых узких экранах — там им разрешено переноситься. */
+@media (max-width: 480px) {
+  .hood-row dd code {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }
 
 /* ============ Автоматизации ============ */
@@ -1128,7 +1148,11 @@ a.chip:hover {
 
 @media (max-width: 860px) {
   .auto-hero-grid {
-    grid-template-columns: 1fr;
+    /* minmax(0, …), а не 1fr: у 1fr минимум — min-content содержимого, и
+       самая длинная строка YAML в <pre> (white-space: pre) растягивала трек
+       до 472px, а с ним пуш-сцену, разбор и табы — за край страницы. Сам
+       <pre> прокручивается по горизонтали, ширину ему даёт трек. */
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -1151,7 +1175,9 @@ a.chip:hover {
 
 @media (max-width: 840px) {
   .flow-row.has-viz {
-    grid-template-columns: 1fr;
+    /* minmax(0, …): иначе раскрытый YAML (<pre>, white-space: pre) задаёт
+       минимум трека и растягивает рецепт за край страницы. */
+    grid-template-columns: minmax(0, 1fr);
   }
   .flow-viz {
     max-width: 340px;
