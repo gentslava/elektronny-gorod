@@ -409,7 +409,9 @@ class ElektronnyGorodAPI:
         accountId}` (HAR 2026-07-15). Тот же запрос делает и координатор.
         Список не говорит, какой абонент «свой», а у гостя `accountId` там
         `null` (HAR `session_MyHome_vanya`), поэтому выбирает config flow:
-        он знает договор и запись.
+        он знает договор и запись. Профиля, который назвал бы абонента
+        токена, у приложения нет: GET `/rest/v1/subscribers/profiles` не
+        объявлен ни в одном разобранном клиенте (A-151).
         """
         try:
             places = await self.query_places()
@@ -422,25 +424,6 @@ class ElektronnyGorodAPI:
             if isinstance(subscriber, dict):
                 subscribers.setdefault(str(subscriber.get("id")), subscriber)
         return list(subscribers.values())
-
-    async def query_profile(self) -> dict[str, Any]:
-        """Абонент токена из профиля — запасной путь, отклонение от ADR-0006.
-
-        Приложение этот запрос не делает. Config flow зовёт его, только когда
-        у нового токена несколько абонентов и выбрать по договору или записи
-        нельзя: подставлять «первого» значило бы сохранить чужого (A-151).
-        """
-        api_url = "/rest/v1/subscribers/profiles"
-
-        try:
-            response = _require_client_response(await self.http.get(api_url))
-            profile = await response.json()
-        except Exception as e:
-            await _raise_auth_error(e, step="profile", path=api_url)
-
-        data = profile.get("data") if isinstance(profile, dict) else None
-        subscriber = data.get("subscriber") if isinstance(data, dict) else None
-        return subscriber if isinstance(subscriber, dict) else {}
 
     async def query_balance(self, place_id: str) -> dict[str, Any]:
         """Query the balance/finance info for a place."""

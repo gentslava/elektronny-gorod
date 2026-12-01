@@ -287,32 +287,6 @@ async def test_expired_token_on_subscribers(hass) -> None:
         await api.query_login_subscribers()
 
 
-async def test_profile_fallback_unwraps_subscriber(hass) -> None:
-    """Запасной путь для нескольких абонентов нового токена (A-151)."""
-    api = _api(hass)
-    payload = {"data": {"subscriber": _SUBSCRIBER_A}}
-    api.http.get = AsyncMock(return_value=_response(200, payload))
-
-    assert await api.query_profile() == _SUBSCRIBER_A
-    api.http.get.assert_awaited_once_with("/rest/v1/subscribers/profiles")
-
-
-@pytest.mark.parametrize("payload", [None, {}, {"data": None}, {"data": {"subscriber": 1}}])
-async def test_empty_profile_is_not_a_crash(hass, payload) -> None:
-    api = _api(hass)
-    api.http.get = AsyncMock(return_value=_response(200, payload))
-
-    assert await api.query_profile() == {}
-
-
-async def test_expired_token_on_profile(hass) -> None:
-    api = _api(hass)
-    api.http.get = AsyncMock(side_effect=_refusal(401))
-
-    with pytest.raises(ValueError, match="^unauthorized$"):
-        await api.query_profile()
-
-
 async def test_balance_asks_for_one_place(hass) -> None:
     api = _api(hass)
     api.http.get = AsyncMock(return_value=_response(200, {"data": {"balance": 1.5}}))
@@ -570,7 +544,6 @@ async def test_lookalike_response_yields_the_safe_fallback(
     [
         ("query_contracts", (_PHONE,), {}, "get", ValueError, "unknown_status"),
         ("query_login_subscribers", (), {}, "get", ValueError, "unknown_status"),
-        ("query_profile", (), {}, "get", ValueError, "unknown_status"),
         ("query_balance", ("PLACE",), {}, "get", TypeError, "Unexpected response type"),
         ("query_places", (), {}, "get", TypeError, "Unexpected response type"),
         ("query_event_download", ("EV",), {}, "get", TypeError, "Unexpected response type"),
@@ -690,7 +663,6 @@ def _waf_error(status: int = 403) -> ServicePipeBlockError:
         ("request_sms_code", (_CONTRACT,), "post"),
         ("verify_sms_code", (_CONTRACT, "1234"), "post"),
         ("query_login_subscribers", (), "get"),
-        ("query_profile", (), "get"),
     ],
 )
 async def test_auth_methods_map_servicepipe_block_to_waf_blocked(

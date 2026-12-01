@@ -372,9 +372,7 @@ class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
             raise ValueError("no_contracts")
         known = self._known_subscriber()
         if known is None:
-            if len(subscribers) == 1:
-                return subscribers[0]
-            return await self.api.query_profile()
+            return self._subscriber_by_contract(subscribers)
         subscriber_id, known_account = known
         found = next((s for s in subscribers if str(s.get("id")) == subscriber_id), None)
         if found is None:
@@ -384,6 +382,32 @@ class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
         if self.contract is not None or not found.get("accountId"):
             found = {**found, "accountId": known_account}
         return found
+
+    def _subscriber_by_contract(self, subscribers: list[dict[str, Any]]) -> dict[str, Any]:
+        """Абонент входа паролем или токеном, когда его `id` не известен.
+
+        Абонент один — он. Иначе его задаёт номер договора: вход паролем
+        идёт по нему (HAR `login-password-flow`: логин равен
+        `subscriber.accountId`), а старая запись могла сохранить только его.
+        Профиль, который назвал бы абонента токена, приложение не запрашивает
+        и не умеет запросить: GET `/rest/v1/subscribers/profiles` не объявлен
+        ни в одном разобранном клиенте. Поэтому, если договор не известен
+        или не совпал, — ошибка формы: по SMS абонента задаёт выбранный
+        договор.
+        """
+        if len(subscribers) == 1:
+            return subscribers[0]
+        account = self.phone
+        if self.source == SOURCE_REAUTH:
+            account = self._get_reauth_entry().data.get(CONF_ACCOUNT_ID) or account
+        matches = [
+            s
+            for s in subscribers
+            if account is not None and str(s.get("accountId")) == str(account)
+        ]
+        if len(matches) != 1:
+            raise ValueError("ambiguous_subscriber")
+        return matches[0]
 
     def _abort_wrong_account(self) -> ConfigFlowResult:
         return self.async_abort(
