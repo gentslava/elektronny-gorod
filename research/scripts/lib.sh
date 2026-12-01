@@ -34,6 +34,8 @@ fi
 : "${MITM_PORT:=8080}"
 : "${MITM_DUMP_DIR:=research/api}"
 : "${BASELINE_META:=research/scripts/.baseline-meta}"
+: "${ADB_SERIAL:=}"                                     # пусто = autodetect, см. require_adb_serial
+: "${ADB_TIMEOUT:=60}"                                  # секунд на один вызов adb_dev
 
 # 3) Helpers
 
@@ -55,6 +57,73 @@ require_var() {
     if [[ -z "${!name:-}" ]]; then
         die "Переменная $name не задана. Запусти ./research/scripts/00a-detect.sh"
     fi
+}
+
+# run_with_timeout <seconds> <cmd...> — adb на перегруженном хосте может
+# подвиснуть; без timeout/gtimeout в PATH команда идёт без ограничения.
+run_with_timeout() {
+    local secs="$1"
+    shift
+    if command -v timeout >/dev/null 2>&1; then
+        timeout "$secs" "$@"
+    elif command -v gtimeout >/dev/null 2>&1; then
+        gtimeout "$secs" "$@"
+    else
+        "$@"
+    fi
+}
+
+# ---------- adb: одно устройство на все вызовы ----------
+#
+# К adb может быть подключено несколько устройств (эмулятор + ТВ-приставка
+# по сети), и `adb` без `-s` тогда падает с «more than one device». Все
+# скрипты зовут adb только через adb_dev, который подставляет ADB_SERIAL.
+
+# Серийники эмуляторов в `adb devices` (любое состояние).
+list_emulator_serials() {
+    run_with_timeout 15 adb devices </dev/null \
+        | awk 'NR > 1 && $1 ~ /^emulator-[0-9]+$/ {print $1}'
+}
+
+# Выбирает ADB_SERIAL: явный env/.env → единственный эмулятор в `adb devices`
+# → emulator-5554 (эмулятор ещё не запущен; 02-snapshot-load.sh поднимет его
+# на этом порту). Несколько эмуляторов без явного ADB_SERIAL — ошибка.
+require_adb_serial() {
+    require_cmd adb
+    if [[ -n "$ADB_SERIAL" ]]; then
+        export ADB_SERIAL
+        return 0
+    fi
+    local serials count
+    serials=$(list_emulator_serials) || die "adb devices не ответил за 15 с"
+    count=$(grep -c . <<< "$serials" || true)
+    case "$count" in
+        0) ADB_SERIAL="emulator-5554" ;;
+        1) ADB_SERIAL="$serials" ;;
+        *) die "Несколько эмуляторов в adb devices: $(tr '\n' ' ' <<< "$serials")— задай ADB_SERIAL=emulator-NNNN" ;;
+    esac
+    echo "→ adb serial: $ADB_SERIAL (задай ADB_SERIAL, чтобы выбрать другой)" >&2
+    export ADB_SERIAL
+}
+
+# adb_dev <adb args...> — adb -s $ADB_SERIAL с таймаутом ADB_TIMEOUT.
+# Долгие операции: `ADB_TIMEOUT=300 adb_dev install ...`. В сообщение о
+# таймауте попадает только подкоманда: аргументы могут быть секретами
+# (`shell input text <пароль>` в 07-auth-flow.sh).
+adb_dev() {
+    [[ -n "$ADB_SERIAL" ]] || require_adb_serial
+    local rc=0
+    run_with_timeout "$ADB_TIMEOUT" adb -s "$ADB_SERIAL" "$@" || rc=$?
+    if [[ "$rc" -eq 124 ]]; then
+        echo "❌ adb $1 ($ADB_SERIAL): нет ответа за ${ADB_TIMEOUT} с" >&2
+    fi
+    return "$rc"
+}
+
+# Состояние ADB_SERIAL в `adb devices` (device/offline/...), пусто — нет.
+adb_serial_state() {
+    run_with_timeout 15 adb devices </dev/null \
+        | awk -v s="$ADB_SERIAL" '$1 == s {print $2}'
 }
 
 # Доступно вызывающему скрипту

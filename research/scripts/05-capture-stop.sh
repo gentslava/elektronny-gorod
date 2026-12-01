@@ -4,6 +4,7 @@
 
 set -euo pipefail
 
+# shellcheck source=research/scripts/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 require_cmd mitmdump
@@ -42,7 +43,7 @@ echo "✓ Flow file: $FLOW_FILE ($FLOW_SIZE bytes)"
 
 if [[ "$FLOW_SIZE" -lt 100 ]]; then
     echo "⚠️  Flow file подозрительно мал. Скорее всего capture не поймал трафик."
-    echo "    Проверь, что proxy настроен (adb shell settings get global http_proxy)."
+    echo "    Проверь, что proxy настроен (adb -s <serial> shell settings get global http_proxy)."
 fi
 
 echo "→ Конвертация в HAR..."
