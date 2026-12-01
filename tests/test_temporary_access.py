@@ -171,6 +171,7 @@ async def _setup(hass, *, subscriber: str = "S1") -> tuple[MagicMock, Any]:
         api.query_balance = AsyncMock(return_value={})
         api.query_access_controls = AsyncMock(return_value=[])
         api.query_cameras = AsyncMock(return_value=[])
+        api.query_sections = AsyncMock(return_value=[])
         api.query_public_cameras = AsyncMock(return_value=[])
         api.query_screens_settings = AsyncMock(return_value={})
         api.query_dnd_settings = AsyncMock(return_value=[])

@@ -1,0 +1,666 @@
+"""Камеры соседних подъездов из `screen-sections` (#117).
+
+Приложение берёт их из `GET /rest/v1/places/{place_id}/screen-sections`,
+секция `type: ACCESS_CONTROL_CAMERA` («Соседние подъезды»). Живой непустой
+ответ не снят: форма элемента известна только из DTO APK 9.12.0
+(`NeighborCameraRaw`), поэтому все ответы здесь синтетические, а
+идентификаторы и имена — выдуманные.
+
+Видео соседа строится по `externalCameraId`, как у остальных камер, а
+`accessControlId` — чужой домофон, у которого нет ни замка, ни вызова. Отсюда
+главный риск: перепутать его с `access_control_id` своего домофона и прилепить
+камеру соседа к своему подъезду.
+"""
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import Iterator
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from aiohttp import ClientError, ClientResponse
+
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.core import HomeAssistant
+
+from test_coordinator_assembly import _api, _coordinator
+from test_operator_failures import _make_config_entry
+
+_PLACE = "1000000"
+_NEIGHBOR_CAM = "CAM-N1"
+_NEIGHBOR_AC = 4001
+_NEIGHBOR_NAME = "Соседний подъезд Тест"
+_FRONT = "Соседние подъезды"
+# Ключа в элементе нет вовсе: DTO его требует, но оператор не обязан.
+_MISSING = object()
+
+
+def _neighbor(**overrides: Any) -> dict[str, Any]:
+    """Элемент секции в форме `NeighborCameraRaw` (APK 9.12.0, static)."""
+    row: dict[str, Any] = {
+        "accessControlId": _NEIGHBOR_AC,
+        "name": _NEIGHBOR_NAME,
+        "previewAvailable": True,
+        "videoDownloadAvailable": True,
+        "allowSlideshow": True,
+        "allowVideo": True,
+        "quota": 604800,
+        "timeZone": 25200,
+        "externalCameraId": _NEIGHBOR_CAM,
+        "serviceActivated": True,
+        "recordType": "CONTINUOUS",
+    }
+    row.update(overrides)
+    return row
+
+
+def _sections(*rows: Any, section_type: str = "ACCESS_CONTROL_CAMERA") -> list:
+    return [{
+        "order": 1,
+        "title": "Соседние подъезды",
+        "type": section_type,
+        "entities": list(rows),
+    }]
+
+
+def _by_id(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {str(c["id"]): c for c in data["cameras"]}
+
+
+# ─── Сборка ──────────────────────────────────────────────────────────────────
+
+
+async def test_neighbor_section_gives_a_neighbor_camera(hass: HomeAssistant) -> None:
+    """Элемент секции становится камерой соседа, а не домофонной камерой.
+
+    `accessControlId` соседа лежит под своим ключом: под `access_control_id`
+    камера стала бы камерой нашего домофона — устройство подъезда и видео
+    вызова ищут камеру именно по этому ключу.
+    """
+    entry = _make_config_entry()
+    entry.add_to_hass(hass)
+    api = _api(query_sections=_sections(_neighbor()))
+
+    data = await _coordinator(hass, entry, api)._async_update_data()
+
+    api.query_sections.assert_awaited_once_with(_PLACE)
+    assert data["cameras"] == [{
+        "id": _NEIGHBOR_CAM,
+        "name": _NEIGHBOR_NAME,
+        "place_id": _PLACE,
+        "neighbor_access_control_id": _NEIGHBOR_AC,
+        "source": "neighbor",
+        "archive": True,
+        "hidden": False,
+    }]
+
+
+async def test_numeric_external_id_becomes_a_string(hass: HomeAssistant) -> None:
+    """В DTO `externalCameraId` — строка, но число не должно давать дубль.
+
+    Тот же id из домофонного ответа приходит числом; в устранении дублей
+    сравнение идёт по строке, и `unique_id` у камеры один.
+    """
+    entry = _make_config_entry()
+    entry.add_to_hass(hass)
+    api = _api(query_sections=_sections(_neighbor(externalCameraId=9001)))
+
+    data = await _coordinator(hass, entry, api)._async_update_data()
+
+    assert [c["id"] for c in data["cameras"]] == ["9001"]
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        pytest.param({"externalCameraId": None}, id="no-camera-id"),
+        pytest.param({"externalCameraId": ""}, id="empty-camera-id"),
+        pytest.param({"externalCameraId": True}, id="bool-camera-id"),
+        pytest.param({"allowVideo": False}, id="video-not-allowed"),
+        pytest.param({"allowVideo": _MISSING}, id="video-unknown"),
+        pytest.param({"serviceActivated": False}, id="tariff-paywall"),
+        pytest.param({"serviceActivated": "true"}, id="tariff-not-bool"),
+    ],
+)
+async def test_neighbor_without_video_is_not_created(
+    hass: HomeAssistant, overrides: dict[str, Any]
+) -> None:
+    """Без камеры, без права на видео или за тарифом — сущности нет.
+
+    Приложение показывает такой элемент заглушкой: `externalCameraId == null`
+    — «камера недоступна», `!serviceActivated` — экран «нужен тариф». В Home
+    Assistant это была бы сущность, которая никогда не покажет видео.
+    """
+    entry = _make_config_entry()
+    entry.add_to_hass(hass)
+    row = {
+        key: value
+        for key, value in _neighbor(**overrides).items()
+        if value is not _MISSING
+    }
+    api = _api(query_sections=_sections(row))
+
+    data = await _coordinator(hass, entry, api)._async_update_data()
+
+    assert data["cameras"] == []
+
+
+@pytest.mark.parametrize(
+    "sections",
+    [
+        pytest.param(_sections(_neighbor(), section_type="PUBLIC_CAMERAS"), id="other-type"),
+        pytest.param([{"type": None, "entities": [_neighbor()]}], id="no-type"),
+        pytest.param([{"type": "ACCESS_CONTROL_CAMERA", "entities": None}], id="entities-null"),
+        pytest.param([{"type": "ACCESS_CONTROL_CAMERA", "entities": {"a": 1}}], id="entities-dict"),
+        pytest.param([None, "x", 5], id="rows-not-dicts"),
+        pytest.param(_sections(None, "x", [_neighbor()]), id="entities-not-dicts"),
+    ],
+)
+async def test_odd_sections_do_not_break_the_place(
+    hass: HomeAssistant, caplog, sections: list
+) -> None:
+    """Непонятная форма секции не уносит остальные камеры адреса и не жалуется.
+
+    Другие типы секций приложение рисует по-своему, и камер соседей в них нет.
+    """
+    entry = _make_config_entry()
+    entry.add_to_hass(hass)
+    api = _api(
+        query_sections=sections,
+        query_public_cameras=[{"id": "p", "externalCameraId": "CAM-PUB"}],
+    )
+
+    with caplog.at_level(logging.INFO):
+        data = await _coordinator(hass, entry, api)._async_update_data()
+
+    assert [c["id"] for c in data["cameras"]] == ["CAM-PUB"]
+    assert not [r for r in caplog.records if r.getMessage().startswith(_FRONT)]
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        pytest.param({"side_effect": ClientError("нет ответа")}, id="refusal"),
+        pytest.param({"return_value": {"sections": []}}, id="not-a-list"),
+        pytest.param({"return_value": None}, id="null"),
+    ],
+)
+async def test_failing_sections_keep_the_other_cameras_and_say_it_once(
+    hass: HomeAssistant, caplog, failure: dict[str, Any]
+) -> None:
+    """Отказ `screen-sections` — свой фронт: одна жалоба и одна строка о возврате.
+
+    Камеры домофона и общедомовые от этого запроса не зависят.
+    """
+    entry = _make_config_entry()
+    entry.add_to_hass(hass)
+    api = _api(
+        query_access_controls=[{
+            "id": "2000",
+            "name": "Калитка",
+            "externalCameraId": "CAM-GATE",
+            "allowOpen": True,
+        }],
+        query_public_cameras=[{"id": "p", "externalCameraId": "CAM-PUB"}],
+    )
+    api.query_sections = AsyncMock(**failure)
+    coordinator = _coordinator(hass, entry, api)
+
+    with caplog.at_level(logging.INFO):
+        first = await coordinator._async_update_data()
+        await coordinator._async_update_data()
+        api.query_sections = AsyncMock(return_value=_sections(_neighbor()))
+        recovered = await coordinator._async_update_data()
+
+    assert [c["id"] for c in first["cameras"]] == ["CAM-GATE", "CAM-PUB"]
+    assert _NEIGHBOR_CAM in _by_id(recovered)
+    ours = [r.getMessage() for r in caplog.records if r.getMessage().startswith(_FRONT)]
+    assert ours == [
+        f"{_FRONT}: нет данных для place_id={_PLACE} ("
+        f"{'ClientError' if 'side_effect' in failure else 'TypeError'})",
+        f"{_FRONT}: данные снова приходят для place_id={_PLACE}",
+    ], ours
+
+
+# ─── Дубли ───────────────────────────────────────────────────────────────────
+
+
+async def test_own_entrance_stays_an_intercom_camera(hass: HomeAssistant) -> None:
+    """Свой подъезд в секции соседей остаётся камерой своего домофона.
+
+    Иначе пропали бы связь с замком и видео вызова.
+    """
+    entry = _make_config_entry()
+    entry.add_to_hass(hass)
+    api = _api(
+        query_access_controls=[{
+            "id": "2000",
+            "name": "Домофон",
+            "entrances": [{
+                "id": "3000",
+                "name": "Подъезд",
+                "externalCameraId": 9001,
+                "allowOpen": True,
+            }],
+        }],
+        query_sections=_sections(_neighbor(externalCameraId="9001")),
+    )
+
+    data = await _coordinator(hass, entry, api)._async_update_data()
+
+    assert len(data["cameras"]) == 1
+    camera = data["cameras"][0]
+    assert camera["source"] == "intercom"
+    assert camera["access_control_id"] == "2000"
+    assert "neighbor_access_control_id" not in camera
+
+
+@pytest.mark.parametrize("source_method", ["query_cameras", "query_public_cameras"])
+@pytest.mark.parametrize("neighbor_first", [True, False])
+async def test_neighbor_wins_over_place_and_public_in_any_place_order(
+    hass: HomeAssistant, source_method: str, neighbor_first: bool
+) -> None:
+    """Приоритет источников не зависит от того, в каком адресе камера пришла раньше.
+
+    Прежнее «первый побеждает» отдавало камеру источнику первого по списку
+    адреса: общедомовая камера одного адреса перебивала соседа другого.
+    """
+    entry = _make_config_entry()
+    entry.add_to_hass(hass)
+    first, second = ("2000001", "2000002")
+    neighbor_place = first if neighbor_first else second
+    api = _api()
+    api.query_places = AsyncMock(return_value=[
+        {"place": {"id": first, "address": "a"}},
+        {"place": {"id": second, "address": "b"}},
+    ])
+    api.query_sections = AsyncMock(
+        side_effect=lambda place_id: (
+            _sections(_neighbor()) if place_id == neighbor_place else []
+        )
+    )
+    setattr(api, source_method, AsyncMock(
+        side_effect=lambda place_id: (
+            [] if place_id == neighbor_place
+            else [{"id": "x", "externalCameraId": _NEIGHBOR_CAM, "name": "Двор"}]
+        )
+    ))
+
+    data = await _coordinator(hass, entry, api)._async_update_data()
+
+    assert len(data["cameras"]) == 1
+    assert data["cameras"][0]["source"] == "neighbor"
+    assert data["cameras"][0]["place_id"] == neighbor_place
+
+
+# ─── Видимость ───────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("section_type", ["NEIGHBOR_CAMERAS", "SOMETHING_NEW"])
+async def test_neighbor_hidden_in_app_is_hidden(
+    hass: HomeAssistant, section_type: str
+) -> None:
+    """Скрытый в приложении сосед скрывается тем же флагом, что и остальные.
+
+    В APK элемент видимости соседа — `{id: accessControlId, type:
+    NEIGHBORING_ENTRANCE}`; раздел `settings/screens` с ним в HAR не видели,
+    поэтому элемент ищется по своему типу в любом разделе.
+    """
+    entry = _make_config_entry()
+    entry.add_to_hass(hass)
+    api = _api(
+        query_sections=_sections(_neighbor()),
+        query_screens_settings={"screens": [{
+            "type": section_type,
+            "entities": [],
+            "hidden": [{"id": _NEIGHBOR_AC, "type": "NEIGHBORING_ENTRANCE"}],
+        }]},
+    )
+
+    data = await _coordinator(hass, entry, api)._async_update_data()
+
+    assert _by_id(data)[_NEIGHBOR_CAM]["hidden"] is True
+    assert "screens_failed_places" not in data
+
+
+@pytest.mark.parametrize(
+    "hidden_item",
+    [
+        pytest.param({"id": _NEIGHBOR_AC, "type": "PUBLIC_CAMERA"}, id="other-item-type"),
+        pytest.param({"id": _NEIGHBOR_AC}, id="untyped-item"),
+        pytest.param({"id": 1, "type": "NEIGHBORING_ENTRANCE"}, id="other-neighbor"),
+    ],
+)
+async def test_neighbor_is_visible_unless_its_own_item_says_otherwise(
+    hass: HomeAssistant, hidden_item: dict[str, Any]
+) -> None:
+    """Совпадение номера с элементом другого типа соседа не скрывает.
+
+    Номера домофонов, подъездов и камер — разные пространства: общедомовая
+    камера с тем же числом, что `accessControlId` соседа, — другой объект.
+    """
+    entry = _make_config_entry()
+    entry.add_to_hass(hass)
+    api = _api(
+        query_sections=_sections(_neighbor()),
+        query_screens_settings={"screens": [
+            {"type": "PUBLIC_CAMERAS", "entities": [], "hidden": [hidden_item]},
+        ]},
+    )
+
+    data = await _coordinator(hass, entry, api)._async_update_data()
+
+    assert _by_id(data)[_NEIGHBOR_CAM]["hidden"] is False
+
+
+# ─── Диагностика ─────────────────────────────────────────────────────────────
+#
+# Автор #117 выкладывает выгрузку диагностики в issue: по ней восстанавливается
+# схема ответа, но ни одно значение из него. Все числа здесь длиной от четырёх
+# цифр, а строки уникальны — так сторож ловит любое попавшее значение, а не
+# совпадение с длиной или счётчиком маски.
+
+_OWN_AC = 2000
+_OWN_ENTRANCE = 3000
+_OWN_CAMERA = 9001
+
+# Перечисления оператора: им выгрузку покидать можно, остальным — нет.
+_ENUMS = {
+    "ACCESS_CONTROL_CAMERA", "SOMETHING_NEW", "Соседние подъезды", "Прочее",
+    "NEIGHBOR_CAMERAS", "NEIGHBORING_ENTRANCE", "PUBLIC_CAMERAS", "PUBLIC_CAMERA",
+    "CONTINUOUS",
+}
+
+
+def _own_access_controls() -> list:
+    return [{
+        "id": _OWN_AC,
+        "name": "Домофон-Секрет-Имя",
+        "entrances": [{
+            "id": _OWN_ENTRANCE,
+            "name": "Подъезд-Секрет-Имя",
+            "externalCameraId": _OWN_CAMERA,
+            "allowOpen": True,
+        }],
+    }]
+
+
+def _diagnostic_sections() -> list:
+    return [
+        {
+            "order": 7351,
+            "title": "Соседние подъезды",
+            "type": "ACCESS_CONTROL_CAMERA",
+            "entities": [
+                _neighbor(quota=604813, timeZone=25217),
+                _neighbor(
+                    externalCameraId=None,
+                    accessControlId=4002,
+                    name="Подъезд-Б-Секрет",
+                    quota=604814,
+                    timeZone=25218,
+                ),
+                _neighbor(
+                    externalCameraId=str(_OWN_CAMERA),
+                    accessControlId=_OWN_AC,
+                    name="Свой-Подъезд-Секрет",
+                    quota=604815,
+                    timeZone=25219,
+                    serviceActivated=False,
+                    allowVideo=False,
+                ),
+            ],
+        },
+        {"order": 7352, "title": "Прочее", "type": "SOMETHING_NEW", "entities": []},
+    ]
+
+
+def _diagnostic_screens() -> dict:
+    return {"screens": [
+        {
+            "type": "NEIGHBOR_CAMERAS",
+            "entities": [{"id": 4002, "type": "NEIGHBORING_ENTRANCE", "order": 7353}],
+            "hidden": [{"id": _NEIGHBOR_AC, "type": "NEIGHBORING_ENTRANCE"}],
+        },
+        {
+            "type": "PUBLIC_CAMERAS",
+            "entities": [],
+            "hidden": [{"id": 5551234, "type": "PUBLIC_CAMERA"}],
+        },
+    ]}
+
+
+def _diagnostic_api() -> MagicMock:
+    api = _api(
+        query_access_controls=_own_access_controls(),
+        query_sections=_diagnostic_sections(),
+        query_screens_settings=_diagnostic_screens(),
+        query_public_cameras=[{"id": 6661, "externalCameraId": "CAM-PUB-SECRET", "name": "Двор-Секрет"}],
+    )
+    api.query_places = AsyncMock(return_value=[{
+        "subscriber": {"id": "S1", "accountId": "A1", "name": "Test"},
+        "place": {"id": _PLACE, "address": "ул. Секретная 1"},
+    }])
+    return api
+
+
+def _leaves(value: Any) -> Iterator[Any]:
+    if isinstance(value, dict):
+        for item in value.values():
+            yield from _leaves(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _leaves(item)
+    else:
+        yield value
+
+
+def _secret_values() -> set[str]:
+    """Every string and number of the synthetic answers except operator enums."""
+    sources = [
+        _diagnostic_sections(), _diagnostic_screens(), _own_access_controls(),
+        _PLACE, "ул. Секретная 1", "CAM-PUB-SECRET", "Двор-Секрет", 6661,
+    ]
+    return {
+        str(leaf)
+        for leaf in _leaves(sources)
+        if leaf is not None and not isinstance(leaf, bool) and str(leaf) not in _ENUMS
+    }
+
+
+def _assert_no_secret(blob: str) -> None:
+    leaked = sorted(v for v in _secret_values() if v in blob)
+    assert leaked == [], leaked
+
+
+_EXPECTED_SUMMARY = {
+    "places": 1,
+    "sections_by_type": {"ACCESS_CONTROL_CAMERA": 1, "SOMETHING_NEW": 1},
+    "neighbor_entities": 3,
+    "without_external_camera_id": 1,
+    "service_not_activated": 1,
+    "video_not_allowed": 1,
+    "skipped_by_tariff": 1,
+    "neighbor_cameras": 1,
+    "entity_keys": sorted(_neighbor()),
+}
+
+
+async def _diagnostic_tick(hass: HomeAssistant, caplog):
+    entry = _make_config_entry()
+    entry.add_to_hass(hass)
+    coordinator = _coordinator(hass, entry, _diagnostic_api())
+    with caplog.at_level(logging.DEBUG, logger="custom_components.elektronny_gorod"):
+        coordinator.data = await coordinator._async_update_data()
+    return entry, coordinator
+
+
+async def test_sections_summary_counts_the_neighbor_rows(hass: HomeAssistant, caplog) -> None:
+    """Счётчики: сколько соседей, сколько без камеры и сколько за тарифом."""
+    _, coordinator = await _diagnostic_tick(hass, caplog)
+
+    assert coordinator.screen_sections["summary"] == _EXPECTED_SUMMARY
+
+
+async def test_sections_schema_rebuilds_the_answer_without_values(
+    hass: HomeAssistant, caplog
+) -> None:
+    """Схема повторяет дерево ответа: ключи, типы, маски и совпадения со своими id.
+
+    `type` и `title` секции и `type` элементов `settings/screens` — как есть:
+    это перечисления оператора, и без них схему не прочесть.
+    """
+    _, coordinator = await _diagnostic_tick(hass, caplog)
+
+    [place] = coordinator.screen_sections["places"]
+    assert place["place"] == 1
+    sections = place["screen_sections"]
+    assert sections["type"] == "list" and sections["len"] == 2
+    section = sections["items"][0]["keys"]
+    assert list(section) == ["order", "title", "type", "entities"]
+    assert section["type"] == {"type": "str", "value": "ACCESS_CONTROL_CAMERA"}
+    assert section["title"] == {"type": "str", "value": "Соседние подъезды"}
+    assert section["order"] == {"type": "int", "digits": 4}
+    rows = section["entities"]["items"]
+    assert list(rows[0]["keys"]) == list(_neighbor())
+    assert rows[0]["keys"]["accessControlId"] == {"type": "int", "digits": 4}
+    assert rows[0]["keys"]["externalCameraId"] == {"type": "str", "len": len(_NEIGHBOR_CAM)}
+    assert rows[0]["keys"]["name"] == {"type": "str", "len": len(_NEIGHBOR_NAME)}
+    assert rows[0]["keys"]["allowVideo"] == {"type": "bool", "value": True}
+    assert rows[0]["keys"]["recordType"] == {"type": "str", "len": len("CONTINUOUS")}
+    assert rows[1]["keys"]["externalCameraId"] == {"type": "null", "value": None}
+    assert rows[2]["keys"]["accessControlId"] == {
+        "type": "int", "digits": 4, "matches": "own_access_control",
+    }
+    assert rows[2]["keys"]["externalCameraId"] == {
+        "type": "str", "len": 4, "digits": 4, "matches": "own_camera",
+    }
+    assert rows[2]["keys"]["serviceActivated"] == {"type": "bool", "value": False}
+
+    screens = place["settings_screens"]["keys"]["screens"]["items"]
+    neighbor_screen = screens[0]["keys"]
+    assert neighbor_screen["type"] == {"type": "str", "value": "NEIGHBOR_CAMERAS"}
+    assert neighbor_screen["hidden"]["items"][0]["keys"] == {
+        "id": {"type": "int", "digits": 4},
+        "type": {"type": "str", "value": "NEIGHBORING_ENTRANCE"},
+    }
+
+
+async def test_sections_diagnostics_and_log_leak_no_value(
+    hass: HomeAssistant, caplog
+) -> None:
+    """Сторож: ни строки, ни числа из ответа — ни в выгрузке, ни в debug-строке."""
+    from custom_components.elektronny_gorod.diagnostics import (
+        async_get_config_entry_diagnostics,
+    )
+
+    entry, coordinator = await _diagnostic_tick(hass, caplog)
+    entry.runtime_data = coordinator
+    entry.mock_state(hass, ConfigEntryState.LOADED)
+
+    diag = await async_get_config_entry_diagnostics(hass, entry)
+
+    assert diag["coordinator"]["screen_sections"] == coordinator.screen_sections
+    _assert_no_secret(json.dumps(diag["coordinator"], ensure_ascii=False))
+    lines = [r.getMessage() for r in caplog.records if "Секции экрана" in r.getMessage()]
+    assert len(lines) == 1, lines
+    logged = json.loads(lines[0].split(": ", 1)[1])
+    assert logged == coordinator.screen_sections
+    _assert_no_secret(lines[0])
+
+
+async def test_failed_sections_are_not_counted_as_answered(hass: HomeAssistant) -> None:
+    """Адрес без ответа не считается ответившим: иначе пустота выглядела бы формой."""
+    entry = _make_config_entry()
+    entry.add_to_hass(hass)
+    api = _api()
+    api.query_sections = AsyncMock(side_effect=ClientError("нет ответа"))
+    coordinator = _coordinator(hass, entry, api)
+
+    await coordinator._async_update_data()
+
+    assert coordinator.screen_sections["summary"]["places"] == 0
+    assert coordinator.screen_sections["places"] == [
+        {"place": 1, "screen_sections": None, "settings_screens": {"type": "object", "keys": {}}},
+    ]
+
+
+async def test_unexpected_sections_shape_is_still_described(hass: HomeAssistant) -> None:
+    """Не-список вместо секций — отказ шага, но схема ответа всё равно видна.
+
+    Именно такой ответ и нужно разглядеть, чтобы поправить разбор.
+    """
+    entry = _make_config_entry()
+    entry.add_to_hass(hass)
+    api = _api(query_sections={"entities": []})
+    coordinator = _coordinator(hass, entry, api)
+
+    await coordinator._async_update_data()
+
+    assert coordinator.screen_sections["places"][0]["screen_sections"] == {
+        "type": "object",
+        "keys": {"entities": {"type": "list", "len": 0, "items": []}},
+    }
+
+
+# ─── API ─────────────────────────────────────────────────────────────────────
+
+
+def _api_client(hass: HomeAssistant):
+    from custom_components.elektronny_gorod.api import ElektronnyGorodAPI
+    from custom_components.elektronny_gorod.user_agent import UserAgent
+
+    return ElektronnyGorodAPI(hass, UserAgent())
+
+
+async def test_sections_refusal_reaches_the_coordinator(hass: HomeAssistant) -> None:
+    """Отказ оператора не превращается в «секций нет».
+
+    Проглоченный отказ координатор считал бы успехом, и камеры соседей
+    исчезали бы без строки в журнале.
+    """
+    api = _api_client(hass)
+    response = MagicMock(spec=ClientResponse)
+    response.status = 500
+    api.http.get = AsyncMock(side_effect=ClientError(response))
+
+    with pytest.raises(ClientError):
+        await api.query_sections(_PLACE)
+
+
+# ─── История ─────────────────────────────────────────────────────────────────
+
+
+async def test_neighbor_is_not_polled_for_motion_history() -> None:
+    """Фоновый опрос истории соседей не трогает (ADR-0006).
+
+    Приложение не опрашивает в фоне события чужих подъездов, а каждый сосед
+    добавил бы по запросу в цикл истории.
+    """
+    from custom_components.elektronny_gorod.api import HistoryPage
+    from custom_components.elektronny_gorod.history import (
+        HistoryPoller,
+        HistoryWatermark,
+    )
+
+    api = SimpleNamespace(
+        query_events=AsyncMock(return_value=HistoryPage(events=(), number=0, last=True)),
+        query_camera_events=AsyncMock(return_value=()),
+    )
+    coordinator = SimpleNamespace(
+        api=api,
+        data={
+            "places": [{"place": {"id": _PLACE}}],
+            "cameras": [{"id": _NEIGHBOR_CAM, "source": "neighbor", "archive": True}],
+        },
+    )
+    poller = HistoryPoller(
+        coordinator, HistoryWatermark(), MagicMock(), camera_enabled=lambda _cid: True
+    )
+
+    await poller.async_poll()
+
+    api.query_camera_events.assert_not_awaited()

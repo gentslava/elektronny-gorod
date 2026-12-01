@@ -429,19 +429,17 @@ class ElektronnyGorodAPI:
         return data
 
     async def query_sections(self, place_id: str) -> list[dict[str, Any]]:
-        """Query the list of cameras for the current access token."""
+        """Query the screen sections of a place (neighbor entrance cameras, #117)."""
+        # Отказ наружу, как у остальных списков места: секция соседей кормит
+        # камеры, и проглоченный здесь отказ координатор считал бы успехом —
+        # камеры соседей исчезали бы без строки в журнале.
         api_url = f"/rest/v1/places/{place_id}/screen-sections"
 
-        try:
-            response = _require_client_response(await self.http.get(api_url))
+        response = _require_client_response(await self.http.get(api_url))
 
-            cameras = await response.json()
-            data = cameras.get("sections") if cameras else []
-            return data
-        except ServicePipeBlockError:
-            raise
-        except Exception:
-            return []
+        sections = await response.json()
+        data = sections.get("sections") if sections else []
+        return data
 
     async def query_screens_settings(self, place_id: str) -> Any:
         """Пользовательские настройки видимости из приложения оператора.
