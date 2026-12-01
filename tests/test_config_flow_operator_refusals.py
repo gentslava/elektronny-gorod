@@ -655,11 +655,10 @@ async def test_no_places_is_a_form_error(
 
 # ─── Какой абонент попадает в запись ───────────────────────────────────────
 #
-# `subscriber-places` знает абонентов всех мест токена, но не говорит, какой
-# из них «свой», а у гостя `accountId` там `null` (HAR
-# гостевой сессии: `subscriberType: "guest"`; в `/auth/v2/login` у
-# того же абонента номер счёта есть). Поэтому абонент выбирается по тому,
-# что вход уже знает: договор SMS-входа, запись при повторном входе.
+# Токен выдан на одного абонента (A-151): `subscriber-places` без фильтра
+# отдаёт его места. Абонента, известного входу (договор SMS, запись при
+# повторном входе), только сверяют с ним; два абонента в таком ответе —
+# дрейф формы. У гостя `accountId` — `null` (HAR гостевой сессии).
 
 _OWN = {"id": 2000002, "name": "Ivan", "accountId": "1000001", "nickName": None}
 _GUEST = {**_OWN, "accountId": None}
@@ -762,7 +761,7 @@ async def test_guest_sms_login_takes_account_from_contract(
 async def test_sms_login_with_second_contract_stores_its_subscriber(
     hass: HomeAssistant, operator: _Operator, mock_setup_entry
 ) -> None:
-    """Вход по второму договору записывает его абонента, а не первого в списке."""
+    """Вход по второму договору: токен выдан на его абонента, он и в записи."""
     operator.reply("GET", _LOGIN, 300, [_CONTRACT, _FOREIGN_CONTRACT])
     operator.reply("POST", _SMS_REQUEST, 200)
     operator.reply("POST", _SMS_CONFIRM, 200, _TOKENS)
@@ -994,7 +993,7 @@ async def test_adding_again_matches_ids_stored_as_other_types(
 async def test_sms_contract_missing_from_places_is_a_form_error(
     hass: HomeAssistant, operator: _Operator
 ) -> None:
-    """Абонента договора нет среди мест токена — ошибка, а не чужой абонент (F-15)."""
+    """Абонент токена не совпал с абонентом договора — ошибка, а не чужая запись (F-15)."""
     result = await _to_sms_step(hass, operator)
     operator.reply("POST", _SMS_CONFIRM, 200, _TOKENS)
     operator.reply("GET", _PLACES_PATH, 200, _places(_FOREIGN))
@@ -1028,7 +1027,7 @@ async def test_sms_login_keeps_contract_account_over_places(
 async def test_one_subscriber_on_several_places_needs_no_profile(
     hass: HomeAssistant, operator: _Operator, mock_setup_entry
 ) -> None:
-    """Абонент на двух местах — это один абонент: профиль не запрашивается (M10)."""
+    """Места одного абонента — не дрейф: абонент один, запись без отказа (M10)."""
     operator.reply("GET", _PLACES_PATH, 200, _places(_OWN, _OWN))
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
