@@ -422,7 +422,6 @@ async def test_screens_failure_in_place_a_does_not_block_verified_place_b(
             return {"screens": [{"type": "PUBLIC_CAMERAS", "hidden": [{"id": 102}]}]}
         return {"screens": [{"type": "PUBLIC_CAMERAS", "hidden": [{"id": 202}]}]}
 
-    instance.query_sections = AsyncMock(return_value=[])
     instance.query_public_cameras = AsyncMock(side_effect=_cams)
     instance.query_screens_settings = AsyncMock(side_effect=_screens_initial)
 
@@ -527,7 +526,6 @@ async def test_valid_mixed_known_unknown_sections_and_empty_hidden_sync_cleanly(
     """A-116: смешанные известные/неизвестные секции, пустые hidden и ID='0' валидны."""
     entry = _make_config_entry()
     entry.add_to_hass(hass)
-    mock_api.return_value.query_sections = AsyncMock(return_value=[])
     mock_api.return_value.query_public_cameras = AsyncMock(return_value=[
         {"id": 900, "externalCameraId": "0", "name": "Zero Cam"},
         {"id": int(VISIBLE_CAMERA_ID), "externalCameraId": None, "name": "Visible"},

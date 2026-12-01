@@ -101,6 +101,37 @@ async def test_neighbor_section_gives_a_neighbor_camera(hass: HomeAssistant) -> 
     }]
 
 
+@pytest.mark.parametrize(
+    ("flag", "archive"),
+    [
+        pytest.param(True, True, id="allowed"),
+        pytest.param(False, False, id="not-allowed"),
+        pytest.param("true", False, id="not-bool"),
+        pytest.param(_MISSING, False, id="missing"),
+    ],
+)
+async def test_neighbor_archive_follows_video_download_flag(
+    hass: HomeAssistant, flag: Any, archive: bool
+) -> None:
+    """Архив соседа — только при `videoDownloadAvailable is True`.
+
+    Флаг решает, попадёт ли камера в медиабраузер: без него приложение
+    архив соседа не предлагает, и строка `"true"` разрешением не считается.
+    """
+    entry = _make_config_entry()
+    entry.add_to_hass(hass)
+    row = {
+        key: value
+        for key, value in _neighbor(videoDownloadAvailable=flag).items()
+        if value is not _MISSING
+    }
+    api = _api(query_sections=_sections(row))
+
+    data = await _coordinator(hass, entry, api)._async_update_data()
+
+    assert data["cameras"][0]["archive"] is archive
+
+
 async def test_numeric_external_id_becomes_a_string(hass: HomeAssistant) -> None:
     """В DTO `externalCameraId` — строка, но число не должно давать дубль.
 
@@ -428,6 +459,31 @@ async def test_neighbor_is_visible_unless_its_own_item_says_otherwise(
     assert _by_id(data)[_NEIGHBOR_CAM]["hidden"] is False
 
 
+async def test_broken_neighbor_hidden_item_marks_the_screens_failed(
+    hass: HomeAssistant,
+) -> None:
+    """Скрытый элемент соседа без `id` — дрейф: видимость места не трогаем (A-116).
+
+    Иначе `_sync_visibility` принял бы «ничего не скрыто» и снял бы скрытие,
+    которое пользователь выставил в приложении.
+    """
+    entry = _make_config_entry()
+    entry.add_to_hass(hass)
+    api = _api(
+        query_sections=_sections(_neighbor()),
+        query_screens_settings={"screens": [{
+            "type": "SOMETHING_NEW",
+            "entities": [],
+            "hidden": [{"type": "NEIGHBORING_ENTRANCE"}],
+        }]},
+    )
+
+    data = await _coordinator(hass, entry, api)._async_update_data()
+
+    assert data["screens_failed_places"] == [_PLACE]
+    assert _by_id(data)[_NEIGHBOR_CAM]["hidden"] is False
+
+
 # ─── Диагностика ─────────────────────────────────────────────────────────────
 #
 # Автор #117 выкладывает выгрузку диагностики в issue: по ней восстанавливается
@@ -709,6 +765,23 @@ async def test_sections_diagnostics_do_not_outlive_their_tick(
         await coordinator._async_update_data()
 
     assert coordinator.screen_sections is None
+
+
+@pytest.mark.parametrize("camera_id", [None, ""], ids=["null", "empty"])
+async def test_neighbor_without_camera_id_is_counted(
+    hass: HomeAssistant, camera_id: Any
+) -> None:
+    """Пустая строка вместо `externalCameraId` — тоже «камера недоступна»."""
+    entry = _make_config_entry()
+    entry.add_to_hass(hass)
+    api = _api(query_sections=_sections(_neighbor(externalCameraId=camera_id)))
+    coordinator = _coordinator(hass, entry, api)
+
+    await coordinator._async_update_data()
+
+    summary = coordinator.screen_sections["summary"]
+    assert summary["without_external_camera_id"] == 1
+    assert summary["neighbor_cameras"] == 0
 
 
 async def test_failed_sections_are_not_counted_as_answered(hass: HomeAssistant) -> None:
