@@ -62,6 +62,20 @@ wait_account_gone() {
     return 1
 }
 
+# Команда восстановления, пока пакет удалён, а APK ещё не поставлены
+# обратно. Печатается при любом выходе — ошибке, Ctrl+C, kill (кроме -9).
+RESTORE_CMD=""
+print_restore_hint() {
+    [[ -n "$RESTORE_CMD" ]] || return 0
+    echo "❌ $APP_PACKAGE удалён с $ADB_SERIAL, но не поставлен обратно. Восстановить:" >&2
+    echo "   $RESTORE_CMD" >&2
+    echo "   или вернуть baseline: ./research/scripts/02-snapshot-load.sh" >&2
+}
+trap print_restore_hint EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+
 reinstall_app() {
     local apk_dir out paths p
     local -a files=()
@@ -79,9 +93,15 @@ reinstall_app() {
     done <<< "$paths"
 
     echo "→ Удаляю $APP_PACKAGE (Android удаляет аккаунты его authenticator-а)..."
+    # Подсказка взводится до uninstall: при таймауте adb пакет на устройстве
+    # мог успеть удалиться.
+    RESTORE_CMD="adb -s $ADB_SERIAL install-multiple $apk_dir/*.apk"
     out=$(ADB_TIMEOUT=120 adb_dev uninstall "$APP_PACKAGE" </dev/null 2>&1 | tr -d '\r') || true
-    grep -q '^Success' <<< "$out" \
-        || die "uninstall не удался: $out. APK остались в $apk_dir"
+    if ! grep -q '^Success' <<< "$out"; then
+        # Пакет на месте — восстанавливать нечего.
+        [[ -z "$(apk_paths)" ]] || RESTORE_CMD=""
+        die "uninstall не ответил Success: $out. APK — в $apk_dir"
+    fi
 
     if ! wait_account_gone; then
         echo "❌ После uninstall аккаунт type=$ACCOUNT_TYPE остался." >&2
@@ -90,12 +110,8 @@ reinstall_app() {
 
     echo "→ Ставлю те же APK обратно..."
     out=$(ADB_TIMEOUT=300 adb_dev install-multiple "${files[@]}" </dev/null 2>&1 | tr -d '\r') || true
-    if ! grep -q '^Success' <<< "$out"; then
-        echo "❌ install-multiple не удался: $out" >&2
-        echo "   APK сохранены: adb -s $ADB_SERIAL install-multiple $apk_dir/*.apk" >&2
-        echo "   Или верни baseline: 02-snapshot-load.sh" >&2
-        exit 1
-    fi
+    grep -q '^Success' <<< "$out" || die "install-multiple не удался: $out"
+    RESTORE_CMD=""
     rm -rf "$apk_dir"
     echo "✓ $APP_PACKAGE переустановлен (${#files[@]} APK)"
 }
