@@ -45,6 +45,56 @@ export function stepView(data: {
   };
 }
 
+export interface PhaseStep {
+  phase: DemoPhase;
+  doorOpen: boolean;
+  talkSec: number;
+}
+
+/** Фазы, после которых ended показывает «Вызов завершён» (или уже показан). */
+const ENDED_FROM: ReadonlySet<DemoPhase> = new Set<DemoPhase>([
+  "ringing",
+  "connecting",
+  "active",
+  "ended",
+]);
+
+/**
+ * Через какие фазы провести карточку, чтобы она показала шаг. Экран «Вызов
+ * завершён» карточка рисует только на переходе из живого звонка, поэтому в
+ * ended из ожидания идём через разговор шага 05.
+ */
+export function phaseRoute(
+  from: DemoPhase,
+  view: StepView,
+): [PhaseStep, ...PhaseStep[]] {
+  const target = { phase: view.phase, doorOpen: view.doorOpen, talkSec: view.talkSec };
+  if (view.phase !== "ended" || ENDED_FROM.has(from)) return [target];
+  return [{ phase: "active", doorOpen: false, talkSec: ENDED_TALK_SEC }, target];
+}
+
+/** Карточка, которой управляет showStep: её часть DemoHost. */
+export type StepHost = Pick<DemoHost, "getPhase" | "setPhase" | "rendered">;
+
+/**
+ * Показать шаг на карточке: фазы маршрута по очереди, с рендером между ними —
+ * переход карточка замечает только между двумя рендерами. `stale` прерывает
+ * маршрут, если за время рендера выбран уже другой шаг.
+ */
+export async function showStep(
+  host: StepHost,
+  view: StepView,
+  stale: () => boolean = () => false,
+): Promise<void> {
+  for (const [i, s] of phaseRoute(host.getPhase(), view).entries()) {
+    if (i > 0) {
+      await host.rendered();
+      if (stale()) return;
+    }
+    host.setPhase(s.phase, { doorOpen: s.doorOpen, talkSec: s.talkSec });
+  }
+}
+
 export interface ModeState {
   mobile: boolean;
   stageMounted: boolean;
@@ -88,18 +138,24 @@ export async function initScenario(): Promise<void> {
 
   const host = new DemoHost(stage, { layout: "full", phase: "idle" });
   let current: HTMLElement | null = null;
+  // Выбор шага до монтирования карточки некуда показать: он только записал бы
+  // фазу, и маршрут в ended потом считался бы от неё, а не от экрана.
+  let stageReady = false;
+  let applied = 0;
 
   const apply = (el: HTMLElement): void => {
     if (el === current) return;
     current = el;
     steps.forEach((s) => s.classList.toggle("current", s === el));
     const view = stepView(el.dataset);
-    host.setPhase(view.phase, { doorOpen: view.doorOpen, talkSec: view.talkSec });
+    const seq = ++applied;
+    void showStep(host, view, () => seq !== applied);
     if (push) push.hidden = !view.push;
     shell?.classList.toggle("push-on", view.push);
   };
 
   const pick = (): void => {
+    if (!stageReady) return;
     const mid = window.innerHeight / 2;
     let best: HTMLElement | null = null;
     let bestDist = Infinity;
@@ -157,18 +213,17 @@ export async function initScenario(): Promise<void> {
       if (p) box.appendChild(p);
       box.classList.add("push-on");
     }
-    // Экран «Вызов завершён» карточка показывает только на переходе из
-    // живого звонка, поэтому шаг ended стартует из разговора шага 05.
-    const ended = view.phase === "ended";
+    // Первый рендер — в начале маршрута шага: для ended это разговор шага 05,
+    // и переход в «Вызов завершён» делает уже show().
+    const [first] = phaseRoute("idle", view);
     const inline = new DemoHost(target, {
       layout: "full",
-      phase: ended ? "active" : view.phase,
-      talkSec: ended ? ENDED_TALK_SEC : view.talkSec,
+      phase: first.phase,
+      talkSec: first.talkSec,
     });
     await inline.mount();
     // Открытая дверь, окно ответа и удержание ended выставляет setPhase.
-    const show = (): void =>
-      inline.setPhase(view.phase, { doorOpen: view.doorOpen, talkSec: view.talkSec });
+    const show = (): void => void showStep(inline, view);
     show();
     inlineHosts.set(box, show);
     refresh.observe(box);
@@ -209,7 +264,7 @@ export async function initScenario(): Promise<void> {
     if (plan.mountStage) {
       state.stageMounted = true;
       await host.mount();
-      current = null;
+      stageReady = true;
     }
     if (planMode(state).trackScroll) pick();
   };

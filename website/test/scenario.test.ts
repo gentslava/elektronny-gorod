@@ -2,7 +2,15 @@ import { describe, expect, it } from "vitest";
 
 import { DemoHost } from "../src/demo/demo-host";
 import { DEMO_PHASES } from "../src/demo/scenario";
-import { MOBILE_QUERY, planMode, stepView } from "../src/islands/scenario";
+import type { DemoPhase } from "../src/demo/scenario";
+import {
+  MOBILE_QUERY,
+  phaseRoute,
+  planMode,
+  showStep,
+  stepView,
+  type StepHost,
+} from "../src/islands/scenario";
 import { readSite } from "./render";
 
 // Контракт с карточкой: фазы демо = значения sensor.*_call_state из
@@ -108,5 +116,60 @@ describe("раскладки сценария", () => {
       mountInline: false,
       trackScroll: true,
     });
+  });
+});
+
+// «Вызов завершён» карточка показывает только на переходе из живого звонка:
+// в шаг 06 из ожидания (перезагрузка ниже сценария, расширение окна) сцена
+// идёт через разговор.
+describe("маршрут фаз шага", () => {
+  const ended = stepView({ phase: "ended" });
+
+  it("в ended из ожидания идёт через разговор", () => {
+    expect(phaseRoute("idle", ended).map((s) => s.phase)).toEqual(["active", "ended"]);
+    expect(phaseRoute("idle", ended)[0].talkSec).toBeGreaterThan(0);
+  });
+
+  it("в ended из живого звонка и из ended — сразу", () => {
+    for (const from of ["ringing", "connecting", "active", "ended"] as DemoPhase[]) {
+      expect(phaseRoute(from, ended).map((s) => s.phase)).toEqual(["ended"]);
+    }
+  });
+
+  it("остальные шаги — сразу в свою фазу", () => {
+    for (const data of [{ phase: "idle" }, { phase: "ringing" }, { phase: "active", open: "true" }]) {
+      const view = stepView(data);
+      expect(phaseRoute("idle", view)).toEqual([
+        { phase: view.phase, doorOpen: view.doorOpen, talkSec: view.talkSec },
+      ]);
+    }
+  });
+
+  const fakeHost = (start: DemoPhase) => {
+    const log: string[] = [];
+    let phase = start;
+    const host: StepHost = {
+      getPhase: () => phase,
+      setPhase: (p) => {
+        phase = p;
+        log.push(p);
+      },
+      rendered: async () => {
+        log.push("render");
+      },
+    };
+    return { host, log };
+  };
+
+  it("между разговором и ended ждёт рендер карточки", async () => {
+    const { host, log } = fakeHost("idle");
+    await showStep(host, ended);
+    expect(log).toEqual(["active", "render", "ended"]);
+  });
+
+  it("бросает маршрут, если за время рендера выбран другой шаг", async () => {
+    const { host, log } = fakeHost("idle");
+    await showStep(host, ended, () => true);
+    expect(log).toEqual(["active", "render"]);
   });
 });
