@@ -18,7 +18,9 @@ from custom_components.elektronny_gorod.api import ElektronnyGorodAPI
 from custom_components.elektronny_gorod.http import ServicePipeBlockError
 from custom_components.elektronny_gorod.user_agent import UserAgent
 
-_PHONE = "+79990000000"
+# Логин в том виде, в каком его передаёт config flow: `normalize_login`
+# уже привёл номер к 10 цифрам (#116).
+_PHONE = "9990000000"
 _CONTRACT = {
     "accountId": "ACC",
     "address": "Some St 1",

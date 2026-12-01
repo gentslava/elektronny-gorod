@@ -423,6 +423,34 @@ async def test_contract_login_is_sent_as_typed(
     assert operator.paths() == ["/auth/v2/login/1000001"]
 
 
+async def test_login_with_path_characters_stays_one_segment(
+    hass: HomeAssistant, operator: _Operator, caplog: pytest.LogCaptureFixture
+) -> None:
+    """`/`, `?` и `#` в логине не меняют путь и не утекают мимо маски.
+
+    Без экранирования такой логин становился несколькими сегментами пути, а
+    `redact_path` маскирует только первый — остаток попадал в журнал.
+    Retrofit приложения кодирует параметр пути так же.
+    """
+    typed = f"user/{_PHONE_DIGITS}?q#f"
+    quoted = f"user%2F{_PHONE_DIGITS}%3Fq%23f"
+    operator.reply("GET", f"/auth/v2/login/{quoted}", 200)
+    operator.reply("POST", f"/auth/v2/auth/{quoted}/password", 400, {"errorCode": "1"})
+
+    result = await _submit_phone(hass, typed)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PASSWORD: "hunter2"}
+    )
+
+    assert result["errors"] == {CONF_PASSWORD: "invalid_password"}
+    assert operator.paths() == [
+        f"/auth/v2/login/{quoted}",
+        f"/auth/v2/auth/{quoted}/password",
+    ]
+    assert operator.body(f"/auth/v2/auth/{quoted}/password")["login"] == typed
+    assert _PHONE_DIGITS not in _our_log(caplog)
+
+
 # ─── Данные абонента без запроса профиля ───────────────────────────────────
 
 

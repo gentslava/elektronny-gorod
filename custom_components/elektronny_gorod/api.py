@@ -7,7 +7,7 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, NoReturn
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from aiohttp import ClientError, ClientResponse, ClientResponseError
 
@@ -79,6 +79,16 @@ class ForpostDownloadError(Exception):
         safe_code = error_code if _is_safe_error_code(error_code) else None
         super().__init__(f"forpost_download_failed_{safe_code or 'unknown'}")
         self.error_code = error_code
+
+
+def _login_segment(login: str) -> str:
+    """Логин как один сегмент пути: `/`, `?` и `#` экранируются.
+
+    Retrofit приложения кодирует параметр пути так же. Без этого логин с
+    такими символами менял путь, а `redact_path` маскирует только первый
+    сегмент — остаток попадал в журнал.
+    """
+    return quote(login, safe="")
 
 
 def _device_id(installation_id: str) -> str:
@@ -280,7 +290,7 @@ class ElektronnyGorodAPI:
     async def query_contracts(self, phone: str) -> dict[str, Any]:
         """Query the list of contracts for the given phone number."""
         self._phone = phone
-        api_url = f"/auth/v2/login/{phone}"
+        api_url = f"/auth/v2/login/{_login_segment(phone)}"
 
         try:
             response = _require_client_response(await self.http.get(api_url))
@@ -309,7 +319,7 @@ class ElektronnyGorodAPI:
     async def verify_password(self, timestamp: str, hash1: str, hash2: str) -> dict[str, Any]:
         """Authenticate using password."""
         phone = self._ensure_phone()
-        api_url = f"/auth/v2/auth/{phone}/password"
+        api_url = f"/auth/v2/auth/{_login_segment(phone)}/password"
 
         payload = {
             "login": phone,
@@ -337,7 +347,7 @@ class ElektronnyGorodAPI:
     async def request_sms_code(self, contract: dict[str, Any]) -> None:
         """Request SMS code for the selected contract."""
         phone = self._ensure_phone()
-        api_url = f"/auth/v2/confirmation/{phone}"
+        api_url = f"/auth/v2/confirmation/{_login_segment(phone)}"
 
         payload = {
             "accountId": contract["accountId"],
@@ -363,7 +373,7 @@ class ElektronnyGorodAPI:
     async def verify_sms_code(self, contract: dict[str, Any], code: str) -> dict[str, Any]:
         """Verify the SMS code."""
         phone = self._ensure_phone()
-        api_url = f"/auth/v3/auth/{phone}/confirmation"
+        api_url = f"/auth/v3/auth/{_login_segment(phone)}/confirmation"
 
         payload = {
             "accountId": contract["accountId"],
