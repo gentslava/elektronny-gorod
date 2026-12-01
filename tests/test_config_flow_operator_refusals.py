@@ -536,6 +536,81 @@ async def test_single_contract_body_not_an_object_is_unknown(
     assert operator.paths() == [_LOGIN]
 
 
+# ─── Тела запроса SMS и подтверждения — как у приложения ───────────────────
+#
+# «Мой Дом» и «Умный Дом.ру» 9.12.0 (static) шлют запрос SMS моделью
+# `ContractAddressRaw{operatorId, accountId, address, profileId,
+# subscriberId, placeId}` и подтверждение моделью `LoginPhoneRaw{operatorId,
+# login, accountId, profileId, confirm1, confirm2, subscriberId}`; Moshi
+# поля со значением null не пишет. Порядок ключей — как в HAR.
+
+_SMS_BODY_KEYS = ["operatorId", "accountId", "address", "subscriberId", "placeId"]
+_CONFIRM_BODY_KEYS = [
+    "operatorId",
+    "login",
+    "accountId",
+    "confirm1",
+    "confirm2",
+    "subscriberId",
+]
+
+
+async def _sms_login_with(
+    hass: HomeAssistant, operator: _Operator, contract: dict[str, Any]
+) -> None:
+    operator.reply("GET", _LOGIN, 300, [contract])
+    operator.reply("POST", _SMS_REQUEST, 200)
+    operator.reply("POST", _SMS_CONFIRM, 406, {"errorCode": "3001"})
+    result = await _submit_phone(hass, _PHONE_DIGITS)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_CONTRACT: str(contract["subscriberId"])}
+    )
+    await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_SMS: _CODE}
+    )
+
+
+async def test_null_profile_id_is_not_sent(
+    hass: HomeAssistant, operator: _Operator
+) -> None:
+    """`profileId: null` в договоре (так во всех HAR) — ключа в телах нет."""
+    await _sms_login_with(hass, operator, _CONTRACT)
+
+    assert list(operator.body(_SMS_REQUEST)) == _SMS_BODY_KEYS
+    assert list(operator.body(_SMS_CONFIRM)) == _CONFIRM_BODY_KEYS
+    assert operator.body(_SMS_REQUEST)["subscriberId"] == "2000002"
+    assert operator.body(_SMS_CONFIRM)["subscriberId"] == "2000002"
+
+
+async def test_profile_id_is_sent_in_both_bodies(
+    hass: HomeAssistant, operator: _Operator
+) -> None:
+    """Непустой `profileId` договора уходит и в запрос SMS, и в подтверждение."""
+    await _sms_login_with(hass, operator, {**_CONTRACT, "profileId": "P-0001"})
+
+    sms = operator.body(_SMS_REQUEST)
+    confirm = operator.body(_SMS_CONFIRM)
+    assert list(sms) == [
+        "operatorId", "accountId", "address", "profileId", "subscriberId", "placeId"
+    ]
+    assert list(confirm) == [
+        "operatorId", "login", "accountId", "profileId", "confirm1", "confirm2",
+        "subscriberId",
+    ]
+    assert sms["profileId"] == confirm["profileId"] == "P-0001"
+
+
+async def test_null_contract_fields_are_not_sent(
+    hass: HomeAssistant, operator: _Operator
+) -> None:
+    """Поле договора со значением null в тело не попадает — как у Moshi."""
+    await _sms_login_with(hass, operator, {**_CONTRACT, "address": None})
+
+    assert "address" not in operator.body(_SMS_REQUEST)
+    assert None not in operator.body(_SMS_REQUEST).values()
+    assert None not in operator.body(_SMS_CONFIRM).values()
+
+
 async def test_contract_login_is_sent_as_typed(
     hass: HomeAssistant, operator: _Operator
 ) -> None:

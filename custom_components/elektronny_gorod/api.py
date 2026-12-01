@@ -91,6 +91,22 @@ def _login_segment(login: str) -> str:
     return quote(login, safe="")
 
 
+def _as_text(value: object) -> str | None:
+    """Номер строкой, как в теле приложения; отсутствующий остаётся `None`."""
+    return None if value is None else str(value)
+
+
+def _app_body(*fields: tuple[str, object]) -> str:
+    """Тело запроса входа как у приложения: поля его модели по порядку.
+
+    Приложение сериализует модель Moshi, а он поля со значением null не
+    пишет (static «Мой Дом» и «Умный Дом.ру» 9.12.0: `ContractAddressRaw`,
+    `LoginPhoneRaw`). Так и здесь: `None` в тело не попадает, в том числе
+    `profileId`, которого во всех HAR входа нет (`null`).
+    """
+    return json.dumps({name: value for name, value in fields if value is not None})
+
+
 def _device_id(installation_id: str) -> str:
     """Стабильный 16-hex deviceId, производный от installationId (UA.uuid)."""
     return uuid.uuid5(uuid.NAMESPACE_DNS, f"eg-fcm-{installation_id}").hex[:16]
@@ -360,17 +376,19 @@ class ElektronnyGorodAPI:
         phone = self._ensure_phone()
         api_url = f"/auth/v2/confirmation/{_login_segment(phone)}"
 
-        payload = {
-            "accountId": contract["accountId"],
-            "address": contract["address"],
-            "operatorId": contract["operatorId"],
-            "subscriberId": str(contract["subscriberId"]),
-            "placeId": contract["placeId"],
-        }
+        # Модель приложения `ContractAddressRaw` (static 9.12.0) в её порядке.
+        payload = _app_body(
+            ("operatorId", contract.get("operatorId")),
+            ("accountId", contract.get("accountId")),
+            ("address", contract.get("address")),
+            ("profileId", contract.get("profileId")),
+            ("subscriberId", _as_text(contract.get("subscriberId"))),
+            ("placeId", contract.get("placeId")),
+        )
 
         try:
             response = _require_client_response(
-                await self.http.post(api_url, json.dumps(payload))
+                await self.http.post(api_url, payload)
             )
         except Exception as e:
             await _raise_auth_error(e, step="sms_request", path=api_url)
@@ -386,18 +404,20 @@ class ElektronnyGorodAPI:
         phone = self._ensure_phone()
         api_url = f"/auth/v3/auth/{_login_segment(phone)}/confirmation"
 
-        payload = {
-            "accountId": contract["accountId"],
-            "confirm1": code,
-            "confirm2": code,
-            "login": phone,
-            "operatorId": contract["operatorId"],
-            "subscriberId": str(contract["subscriberId"]),
-        }
+        # Модель приложения `LoginPhoneRaw` (static 9.12.0) в её порядке.
+        payload = _app_body(
+            ("operatorId", contract.get("operatorId")),
+            ("login", phone),
+            ("accountId", contract.get("accountId")),
+            ("profileId", contract.get("profileId")),
+            ("confirm1", code),
+            ("confirm2", code),
+            ("subscriberId", _as_text(contract.get("subscriberId"))),
+        )
 
         try:
             response = _require_client_response(
-                await self.http.post(api_url, json.dumps(payload))
+                await self.http.post(api_url, payload)
             )
             return await response.json()
 
