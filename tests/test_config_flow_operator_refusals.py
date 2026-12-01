@@ -973,25 +973,6 @@ async def test_reauth_of_guest_keeps_stored_account(
     _assert_no_none(dict(entry.data))
 
 
-async def test_reauth_of_guest_with_account_only_keeps_stored_account(
-    hass: HomeAssistant, operator: _Operator, mock_setup_entry
-) -> None:
-    """Запись хранит только счёт, токен гостевой — счёт берётся из записи.
-
-    Так же, как у записи с обоими номерами: пустой `accountId` ответа при
-    повторном входе заменяется сохранённым (CodeRabbit 4752915862).
-    """
-    entry = _stored_entry(hass)
-    _strip_ids(hass, entry, CONF_SUBSCRIBER_ID)
-    operator.reply("GET", _PLACES_PATH, 200, _places(_GUEST))
-
-    result = await _reauth_with_token(hass, entry)
-
-    assert result["reason"] == "reauth_successful"
-    assert entry.data[CONF_ACCOUNT_ID] == "1000001"
-    _assert_no_none(dict(entry.data))
-
-
 async def test_reauth_with_token_of_another_subscriber_is_wrong_account(
     hass: HomeAssistant, operator: _Operator, mock_setup_entry
 ) -> None:
@@ -1052,26 +1033,6 @@ async def test_password_login_takes_the_token_subscriber(
     assert result["title"] == "Ivan (1000001)"
     assert result["data"][CONF_SUBSCRIBER_ID] == 2000002
     assert _PROFILE_PATH not in operator.paths()
-
-
-def _strip_ids(hass: HomeAssistant, entry: MockConfigEntry, *keys: str) -> None:
-    """Запись первых версий: номера счёта и абонента не сохранялись."""
-    data = {k: v for k, v in entry.data.items() if k not in keys}
-    hass.config_entries.async_update_entry(entry, data=data)
-
-
-async def test_reauth_of_entry_with_account_only_matches_by_account(
-    hass: HomeAssistant, operator: _Operator, mock_setup_entry
-) -> None:
-    """Сохранён только номер счёта — `_is_same_account` сверяет по нему."""
-    entry = _stored_entry(hass)
-    _strip_ids(hass, entry, CONF_SUBSCRIBER_ID)
-    operator.reply("GET", _PLACES_PATH, 200, _places(_OWN))
-
-    result = await _reauth_with_token(hass, entry)
-
-    assert result["reason"] == "reauth_successful"
-    assert entry.data[CONF_SUBSCRIBER_ID] == 2000002
 
 
 async def test_new_token_for_guest_without_account_is_a_form_error(

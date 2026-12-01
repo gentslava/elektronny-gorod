@@ -373,8 +373,12 @@ class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
         if self.contract is not None:
             return _as_id(self.contract.get("subscriberId")), self.contract.get("accountId")
         if self.source == SOURCE_REAUTH:
+            # Номера абонента и счёта запись хранит только вместе (с
+            # 1d2fdac); записи старше не хранят ни одного — для них абонент
+            # входа, как у новой записи, — абонент токена.
             stored = self._get_reauth_entry().data
-            return _as_id(stored.get(CONF_SUBSCRIBER_ID)), stored.get(CONF_ACCOUNT_ID)
+            if stored.get(CONF_SUBSCRIBER_ID) is not None:
+                return _as_id(stored[CONF_SUBSCRIBER_ID]), stored.get(CONF_ACCOUNT_ID)
         return None
 
     async def _login_subscriber(self) -> dict[str, Any] | None:
