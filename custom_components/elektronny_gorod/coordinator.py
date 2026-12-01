@@ -28,6 +28,7 @@ from collections.abc import Awaitable, Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
 import json
+import logging
 from typing import Any, NamedTuple, TypeVar
 
 from homeassistant.components import persistent_notification
@@ -431,20 +432,19 @@ class ElektronnyGorodUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "places": response_schemas(self._tick_responses, own),
         }
         self._tick_responses = {}
-        LOGGER.debug(
-            "Секции экрана: %s", json.dumps(self.screen_sections, ensure_ascii=False)
-        )
-
-    def _record_response(self, place_id: str, what: str, answer: Any) -> Any:
-        """Keep a raw operator answer until the end of the tick, for diagnostics."""
-        self._tick_responses.setdefault(str(place_id), {})[what] = answer
-        return answer
+        if LOGGER.isEnabledFor(logging.DEBUG):
+            LOGGER.debug(
+                "Секции экрана: %s",
+                json.dumps(self.screen_sections, ensure_ascii=False),
+            )
 
     async def _recorded(
         self, place_id: str, what: str, coro: Awaitable[_T]
     ) -> _T:
-        """Await an operator answer and record it before any validation."""
-        return self._record_response(place_id, what, await coro)
+        """Await an operator answer and keep it, unvalidated, until the tick ends."""
+        answer = await coro
+        self._tick_responses.setdefault(str(place_id), {})[what] = answer
+        return answer
 
     async def _fetch_place_screens(self, place_id: str) -> _PlaceScreens:
         """Fetch `/settings/screens` once per place (A-61) and track drift/failure."""
@@ -454,17 +454,17 @@ class ElektronnyGorodUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # неожиданных исключений в ядре пишет трейсбек безусловно, без
         # ограничения по фронту.
         try:
-            screens = self._record_response(
+            screens = await self._recorded(
                 place_id,
                 "settings_screens",
-                await self._api.query_screens_settings(place_id),
+                self._api.query_screens_settings(place_id),
             )
             cameras, cameras_ok = self._extract_hidden_ids(screens, "PUBLIC_CAMERAS")
             entrances, entrances_ok = self._extract_hidden_ids(
                 screens, "ACCESS_CONTROLS"
             )
-            neighbors, neighbors_ok = self._extract_hidden_ids(
-                screens, item_type=_NEIGHBOR_ITEM_TYPE
+            neighbors, neighbors_ok = _extract_hidden_items_of_type(
+                screens, _NEIGHBOR_ITEM_TYPE
             )
         except Exception as ex:  # noqa: BLE001
             self._note_failure("Настройки экранов", place_id, ex)
@@ -720,20 +720,8 @@ class ElektronnyGorodUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return cameras
 
     @staticmethod
-    def _extract_hidden_ids(
-        screens: Any,
-        screen_type: str | None = None,
-        *,
-        item_type: str | None = None,
-    ) -> tuple[set[str], bool]:
+    def _extract_hidden_ids(screens: Any, screen_type: str) -> tuple[set[str], bool]:
         """Из ответа `/settings/screens` достать id-шки скрытых entities и признак валидности снимка.
-
-        По `screen_type` — все скрытые элементы этого раздела. По `item_type` —
-        скрытые элементы этого типа в любом разделе: так ищется сосед
-        (`NEIGHBORING_ENTRANCE`, id — `accessControlId`), чей раздел известен
-        только из APK. Элемент чужого или неизвестного типа в этом режиме
-        пропускается молча — по умолчанию сосед видим, — а форму разделов
-        проверяют вызовы по `screen_type`.
 
         Возвращает `(hidden_ids, usable)`. Если ответ `{}` — пустой set и `usable=True`
         (пользователь ничего не скрывал). Берём то, что разобралось, а любой дрейф
@@ -747,29 +735,13 @@ class ElektronnyGorodUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         result: set[str] = set()
         drift: set[str] = set()
-        # Дрейф корня отмечают вызовы по разделам; по типу элемента он
-        # повторил бы ту же строку и тот же отказ ещё раз.
-        raw_screens, empty_snapshot = _extract_screens_list(
-            screens, drift if item_type is None else set()
-        )
+        raw_screens, empty_snapshot = _extract_screens_list(screens, drift)
         if empty_snapshot:
             return result, True
 
         for screen in raw_screens:
-            if item_type is not None:
-                _collect_typed_hidden_items(screen, item_type, drift, result)
-            else:
-                _collect_screen_hidden_items(screen, screen_type, drift, result)
-        if drift:
-            # Молчать нельзя: иначе дрейф схемы оператора неотличим от
-            # «пользователь ничего не прятал», а последствие видимое —
-            # скрытые сущности вернутся в панель. Что не так и в каком
-            # разделе, без тела: в теле идентификаторы и раскладка видимости.
-            LOGGER.debug(
-                "Настройки видимости (%s): непонятная форма (%s) — учли, что смогли",
-                screen_type or item_type,
-                ", ".join(sorted(drift)),
-            )
+            _collect_screen_hidden_items(screen, screen_type, drift, result)
+        _report_screens_drift(screen_type, drift)
         return result, not drift
 
     def _collect_locks_for_place(
@@ -1155,6 +1127,40 @@ def _extract_screen_item_id(item: Any, drift: set[str]) -> str | None:
     return str(iid)
 
 
+def _extract_hidden_items_of_type(screens: Any, item_type: str) -> tuple[set[str], bool]:
+    """Hidden item IDs of `item_type` in any `/settings/screens` section, and validity.
+
+    Так ищется сосед (`NEIGHBORING_ENTRANCE`, id — `accessControlId`), чей
+    раздел известен только из APK. Элемент чужого или неизвестного типа
+    пропускается молча — по умолчанию сосед видим. Дрейф — только у
+    элемента этого типа без корректного `id`: форму корня и разделов
+    проверяет `_extract_hidden_ids`, и повтор дал бы ту же строку и тот же
+    отказ ещё раз.
+    """
+    result: set[str] = set()
+    drift: set[str] = set()
+    raw_screens, _ = _extract_screens_list(screens, set())
+    for screen in raw_screens:
+        _collect_typed_hidden_items(screen, item_type, drift, result)
+    _report_screens_drift(item_type, drift)
+    return result, not drift
+
+
+def _report_screens_drift(what: str, drift: set[str]) -> None:
+    """Say on debug which part of `/settings/screens` did not parse, without the body."""
+    if not drift:
+        return
+    # Молчать нельзя: иначе дрейф схемы оператора неотличим от «пользователь
+    # ничего не прятал», а последствие видимое — скрытые сущности вернутся в
+    # панель. Что не так и в каком разделе, без тела: в теле идентификаторы
+    # и раскладка видимости.
+    LOGGER.debug(
+        "Настройки видимости (%s): непонятная форма (%s) — учли, что смогли",
+        what,
+        ", ".join(sorted(drift)),
+    )
+
+
 def _collect_typed_hidden_items(
     screen: Any,
     item_type: str,
@@ -1174,7 +1180,7 @@ def _collect_typed_hidden_items(
 
 def _collect_screen_hidden_items(
     screen: Any,
-    screen_type: str | None,
+    screen_type: str,
     drift: set[str],
     result: set[str],
 ) -> None:

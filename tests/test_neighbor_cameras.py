@@ -20,7 +20,7 @@ import re
 from collections.abc import Iterator
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from aiohttp import ClientError, ClientResponse
@@ -782,6 +782,24 @@ async def test_neighbor_without_camera_id_is_counted(
     summary = coordinator.screen_sections["summary"]
     assert summary["without_external_camera_id"] == 1
     assert summary["neighbor_cameras"] == 0
+
+
+async def test_sections_schema_is_not_serialized_without_debug(
+    hass: HomeAssistant, caplog
+) -> None:
+    """Без debug схема в JSON не собирается: строка не нужна, а цикл её платил бы."""
+    entry = _make_config_entry()
+    entry.add_to_hass(hass)
+    coordinator = _coordinator(hass, entry, _diagnostic_api())
+
+    with (
+        caplog.at_level(logging.INFO, logger="custom_components.elektronny_gorod"),
+        patch("custom_components.elektronny_gorod.coordinator.json.dumps") as dumps,
+    ):
+        await coordinator._async_update_data()
+
+    dumps.assert_not_called()
+    assert coordinator.screen_sections["summary"]["places"] == 1
 
 
 async def test_failed_sections_are_not_counted_as_answered(hass: HomeAssistant) -> None:
