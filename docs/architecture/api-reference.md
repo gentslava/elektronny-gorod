@@ -185,8 +185,10 @@ Response shape:
 
 ```
 POST /auth/v2/confirmation/{phone}
-Body: {accountId, address, operatorId, subscriberId, placeId}
+Body: {operatorId, accountId, address, profileId?, subscriberId, placeId}
 ```
+
+Тело — модель приложения `ContractAddressRaw{operatorId, accountId, address, profileId, subscriberId, placeId}` (static «Мой Дом» и «Умный Дом.ру» 9.12.0: `gj2`, значения из договора ответа `auth/v2/login` через `o6e.T`). Приложение сериализует её Moshi, а он поля со значением null не пишет: `profileId` уходит, только если в договоре он есть; во всех HAR входа `profileId: null`, поэтому в HAR его в теле нет. Интеграция повторяет это: поля в порядке модели, null и отсутствующие поля не отправляются.
 
 Возможные ответы: 200 (SMS отправлен), 429 (`limit_exceeded`).
 
@@ -194,8 +196,12 @@ HAR 9.11.0, 2026-12-01 (`sms-wrong-code`): первый запрос и повт
 
 ```
 POST /auth/v3/auth/{phone}/confirmation
-Body: {accountId, confirm1, confirm2 (оба = code), login, operatorId, subscriberId}
+Body: {operatorId, login, accountId, profileId?, confirm1, confirm2 (оба = code), subscriberId}
 ```
+
+Тело — модель приложения `LoginPhoneRaw{operatorId, login, accountId, profileId, confirm1, confirm2, subscriberId}` (static 9.12.0: `sf0`); `profileId` — тот же, что в запросе SMS, null не пишется.
+
+Справочник `operatorId`: 1 — Новотелеком («Электронный город»), 2–74 — филиалы Дом.ру с биллингом RIAS. Во всех HAR входа `operatorId = 1`. На ответ 300 (и 307) `GET /auth/v2/login/{phone}` интеграция пишет в журнал одну строку WARNING о форме договоров: `operatorId`, набор ключей, какие из них null, тип и длина `profileId` — без номеров счёта, абонента, места, адреса и телефона.
 
 Response shape:
 ```json
