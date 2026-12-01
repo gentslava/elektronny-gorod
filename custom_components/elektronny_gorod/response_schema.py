@@ -180,6 +180,20 @@ _SECTION_RAW: Mapping[str, RawRule] = {"type": is_enum, "title": _is_neighbor_ti
 _SCREENS_RAW: Mapping[str, RawRule] = {"type": is_enum}
 
 
+def _sections_schema(answer: Any, own: OwnIds) -> Any:
+    """Masked `screen-sections` answer with its envelope.
+
+    Секции лежат в конверте `{"sections": [...]}`: правила секций действуют
+    в элементах этого списка, а сам конверт и его соседние ключи — под
+    общей маской. Ответ без конверта маскируется как список секций.
+    """
+    if isinstance(answer, dict) and isinstance(answer.get("sections"), list):
+        schema = masked_schema(answer, own)
+        schema["keys"]["sections"] = masked_schema(answer["sections"], own, _SECTION_RAW)
+        return schema
+    return masked_schema(answer, own, _SECTION_RAW)
+
+
 def response_schemas(
     responses: Mapping[str, Mapping[str, Any]],
     own: OwnIds,
@@ -193,7 +207,7 @@ def response_schemas(
         {
             "place": number,
             "screen_sections": (
-                masked_schema(answers["screen_sections"], own, _SECTION_RAW)
+                _sections_schema(answers["screen_sections"], own)
                 if "screen_sections" in answers
                 else None
             ),

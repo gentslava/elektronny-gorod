@@ -428,18 +428,19 @@ class ElektronnyGorodAPI:
         data = cameras.get("data") if cameras else []
         return data
 
-    async def query_sections(self, place_id: str) -> list[dict[str, Any]]:
-        """Query the screen sections of a place (neighbor entrance cameras, #117)."""
+    async def query_sections(self, place_id: str) -> Any:
+        """Query the screen sections of a place (neighbor entrance cameras, #117).
+
+        Ответ отдаётся целиком, с конвертом `{"sections": [...]}`: конверт
+        снимает координатор, записав ответ для диагностики.
+        """
         # Отказ наружу, как у остальных списков места: секция соседей кормит
         # камеры, и проглоченный здесь отказ координатор считал бы успехом —
         # камеры соседей исчезали бы без строки в журнале.
         api_url = f"/rest/v1/places/{place_id}/screen-sections"
 
         response = _require_client_response(await self.http.get(api_url))
-
-        sections = await response.json()
-        data = sections.get("sections") if sections else []
-        return data
+        return await response.json()
 
     async def query_screens_settings(self, place_id: str) -> Any:
         """Пользовательские настройки видимости из приложения оператора.

@@ -682,8 +682,10 @@ class ElektronnyGorodUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "Соседние подъезды",
             place_id,
             _operator_list(
-                self._recorded(
-                    place_id, "screen_sections", self._api.query_sections(place_id)
+                _sections_of(
+                    self._recorded(
+                        place_id, "screen_sections", self._api.query_sections(place_id)
+                    )
                 )
             ),
             None,
@@ -1018,6 +1020,22 @@ def _append_camera_entries(
             "source": source,
             "hidden": bool(hidden_ids is not None and str(cid) in hidden_ids),
         })
+
+
+async def _sections_of(answer: Awaitable[Any]) -> Any:
+    """Unwrap the `screen-sections` envelope `{"sections": [...]}`.
+
+    Конверт снимается здесь, а не в `api.py`: до этого координатор пишет
+    ответ целиком для диагностики, и автор #117 по ней подтверждает и сам
+    ключ конверта. Пустой ответ — «секций нет», как и раньше; ответ не
+    объектом — отказ шага. Список внутри проверяет `_operator_list`.
+    """
+    body = await answer
+    if not body:
+        return []
+    if not isinstance(body, dict):
+        raise TypeError(f"screen-sections answer is {type(body).__name__}")
+    return body.get("sections")
 
 
 async def _operator_list(coro: Awaitable[object]) -> list[Any]:

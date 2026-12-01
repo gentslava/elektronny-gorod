@@ -60,13 +60,14 @@ def _neighbor(**overrides: Any) -> dict[str, Any]:
     return row
 
 
-def _sections(*rows: Any, section_type: str = "ACCESS_CONTROL_CAMERA") -> list:
-    return [{
+def _sections(*rows: Any, section_type: str = "ACCESS_CONTROL_CAMERA") -> dict:
+    """Ответ `screen-sections` целиком: конверт `sections` вокруг одной секции."""
+    return {"sections": [{
         "order": 1,
         "title": "Соседние подъезды",
         "type": section_type,
         "entities": list(rows),
-    }]
+    }]}
 
 
 def _by_id(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -203,7 +204,7 @@ async def test_odd_sections_do_not_break_the_place(
     entry = _make_config_entry()
     entry.add_to_hass(hass)
     api = _api(
-        query_sections=sections,
+        query_sections=sections if isinstance(sections, dict) else {"sections": sections},
         query_public_cameras=[{"id": "p", "externalCameraId": "CAM-PUB"}],
     )
 
@@ -218,8 +219,9 @@ async def test_odd_sections_do_not_break_the_place(
     "failure",
     [
         pytest.param({"side_effect": ClientError("нет ответа")}, id="refusal"),
-        pytest.param({"return_value": {"sections": []}}, id="not-a-list"),
-        pytest.param({"return_value": None}, id="null"),
+        pytest.param({"return_value": {"sections": {"a": 1}}}, id="not-a-list"),
+        pytest.param({"return_value": {"sections": None}}, id="null"),
+        pytest.param({"return_value": [{"type": "ACCESS_CONTROL_CAMERA"}]}, id="no-envelope"),
     ],
 )
 async def test_failing_sections_keep_the_other_cameras_and_say_it_once(
@@ -635,6 +637,19 @@ def _diagnostic_sections() -> list:
     ]
 
 
+def _diagnostic_answer() -> dict:
+    """Весь ответ `screen-sections`: конверт, секции и посторонние ключи верхнего уровня.
+
+    По выгрузке автор #117 подтверждает и сам конверт: ключ `sections` и что
+    рядом с ним. Ключ, похожий на имя поля, виден, ключ-данные — маской.
+    """
+    return {
+        "sections": _diagnostic_sections(),
+        "meta": {"revision": 735412},
+        "ул. Конверт-Секрет 3": True,
+    }
+
+
 def _diagnostic_screens() -> dict:
     return {"screens": [
         {
@@ -657,7 +672,7 @@ def _diagnostic_screens() -> dict:
 def _diagnostic_api() -> MagicMock:
     api = _api(
         query_access_controls=_own_access_controls(),
-        query_sections=_diagnostic_sections(),
+        query_sections=_diagnostic_answer(),
         query_screens_settings=_diagnostic_screens(),
         query_public_cameras=[{"id": 6661, "externalCameraId": "CAM-PUB-SECRET", "name": "Двор-Секрет"}],
     )
@@ -685,7 +700,7 @@ def _leaves(value: Any) -> Iterator[Any]:
 def _secret_values() -> set[str]:
     """Every string, number and data key of the synthetic answers except enums."""
     sources = [
-        _diagnostic_sections(), _diagnostic_screens(), _own_access_controls(),
+        _diagnostic_answer(), _diagnostic_screens(), _own_access_controls(),
         _PLACE, "ул. Секретная 1", "CAM-PUB-SECRET", "Двор-Секрет", 6661,
     ]
     return {
@@ -749,7 +764,15 @@ async def test_sections_schema_rebuilds_the_answer_without_values(
 
     [place] = coordinator.screen_sections["places"]
     assert place["place"] == 1
-    sections = place["screen_sections"]
+    envelope = place["screen_sections"]
+    assert envelope["type"] == "object"
+    assert list(envelope["keys"]) == [
+        "sections", "meta", f"<key 2: str len={len('ул. Конверт-Секрет 3')}>",
+    ]
+    assert envelope["keys"]["meta"] == {
+        "type": "object", "keys": {"revision": {"type": "int", "digits": 6}},
+    }
+    sections = envelope["keys"]["sections"]
     assert sections["type"] == "list" and sections["len"] == 5
     section = sections["items"][0]["keys"]
     assert list(section) == ["order", "title", "type", "entities"]

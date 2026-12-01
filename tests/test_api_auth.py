@@ -312,15 +312,18 @@ async def test_listing_for_place(hass, method, url) -> None:
     api.http.get.assert_awaited_once_with(url)
 
 
-async def test_sections_read_their_own_key(hass) -> None:
-    """Разделы экрана лежат под `sections`, а не под `data`.
+async def test_sections_answer_is_returned_whole(hass) -> None:
+    """Ответ разделов отдаётся целиком, с конвертом `sections`.
 
+    Конверт снимает координатор: до этого он записывает ответ для
+    диагностики, и автор #117 по ней подтверждает и сам ключ конверта.
     Отдельный контракт: адрес тоже другой — `screen-sections`.
     """
     api = _api(hass)
-    api.http.get = AsyncMock(return_value=_response(200, {"sections": [{"id": 1}]}))
+    body = {"sections": [{"id": 1}], "other": True}
+    api.http.get = AsyncMock(return_value=_response(200, body))
 
-    assert await api.query_sections("PLACE") == [{"id": 1}]
+    assert await api.query_sections("PLACE") == body
     api.http.get.assert_awaited_once_with("/rest/v1/places/PLACE/screen-sections")
 
 
