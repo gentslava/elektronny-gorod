@@ -36,6 +36,7 @@ fi
 : "${BASELINE_META:=research/scripts/.baseline-meta}"
 : "${ADB_SERIAL:=}"                                     # пусто = autodetect, см. require_adb_serial
 : "${ADB_TIMEOUT:=60}"                                  # секунд на один вызов adb_dev
+: "${APP_ACCOUNT_TYPE:=}"                               # пусто = из authenticator пакета APP_PACKAGE
 
 # 3) Helpers
 
@@ -124,6 +125,47 @@ adb_dev() {
 adb_serial_state() {
     run_with_timeout 15 adb devices </dev/null \
         | awk -v s="$ADB_SERIAL" '$1 == s {print $2}'
+}
+
+# ---------- AccountManager приложения ----------
+#
+# Начиная с 9.11 приложение хранит токен в Android AccountManager, а не в
+# своих data: `pm clear` его не трогает. Имена аккаунтов (логин/телефон) —
+# PII: dumpsys account читается в переменную и никогда не печатается.
+
+_dumpsys_account() {
+    adb_dev shell dumpsys account </dev/null | tr -d '\r'
+}
+
+# Тип аккаунта приложения: APP_ACCOUNT_TYPE или type authenticator-а,
+# объявленного пакетом APP_PACKAGE. Пусто — пакет аутентификатор не объявляет
+# (или не установлен).
+app_account_type() {
+    if [[ -n "$APP_ACCOUNT_TYPE" ]]; then
+        printf '%s\n' "$APP_ACCOUNT_TYPE"
+        return 0
+    fi
+    require_var APP_PACKAGE
+    local dump
+    dump=$(_dumpsys_account) || return 1
+    awk -v pkg="ComponentInfo{$APP_PACKAGE/" '
+        index($0, "AuthenticatorDescription {type=") && index($0, pkg) {
+            sub(/.*AuthenticatorDescription \{type=/, "")
+            sub(/\}.*/, "")
+            print
+            exit
+        }' <<< "$dump"
+}
+
+# Число аккаунтов типа $1 на устройстве (без имён). Считаются только строки
+# списка «Accounts:», которые начинаются с `Account {`: тот же аккаунт ещё
+# упоминается в строках «Active Sessions».
+app_account_count() {
+    local type="$1" dump
+    dump=$(_dumpsys_account) || return 1
+    awk -v t=", type=$type}" '
+        /^[[:space:]]*Account \{name=/ && substr($0, length($0) - length(t) + 1) == t {n++}
+        END {print n + 0}' <<< "$dump"
 }
 
 # Доступно вызывающему скрипту
