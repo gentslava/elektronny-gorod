@@ -147,6 +147,15 @@ describe("JSON-LD", () => {
     ).toThrow(/FAQ/);
   });
 
+  it.each(["<details open>", '<details id="q1">', '<details class="faq">'])(
+    "вопрос FAQ в %s роняет сборку, а не выпадает из JSON-LD молча",
+    (open) => {
+      const html = `<details><summary>Первый</summary><div class="faq-a"><p>Ответ</p></div></details>
+        ${open}<summary>Второй</summary><div class="faq-a"><p>Ответ</p></div></details>`;
+      expect(() => extractFaq(html)).toThrow(/FAQ/);
+    },
+  );
+
   it("раскрывающиеся блоки с class не попадают в FAQ", () => {
     const html = `<details><summary>Вопрос</summary><div class="faq-a"><p>Ответ</p></div></details>
       <details class="row notworking"><summary>Не работает</summary><div class="body"><p>шаги</p></div></details>`;

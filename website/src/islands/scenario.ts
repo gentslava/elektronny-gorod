@@ -1,6 +1,6 @@
 // На десктопе этап звонка выбирается скроллом; на телефоне — в конфигураторе.
 import { DemoHost } from "../demo/demo-host";
-import { fadeIn } from "../lib/motion";
+import { fadeIn, reducedMotion } from "../lib/motion";
 import { safe } from "../lib/page";
 import type { DemoPhase } from "../demo/scenario";
 
@@ -125,7 +125,7 @@ export async function initScenario(): Promise<void> {
       pushOn = view.push;
       shell?.classList.toggle("push-on", view.push);
       if (!push) return;
-      if (view.push || push.hidden || !push.animate) {
+      if (view.push || push.hidden || !push.animate || reducedMotion()) {
         push.hidden = !view.push;
         return;
       }

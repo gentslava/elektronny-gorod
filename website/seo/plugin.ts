@@ -59,7 +59,8 @@ const FAQ_ITEM =
  * источник: JSON-LD повторяет его при каждой сборке, а не правится рядом.
  * Вопрос FAQ — голый `<details>` без атрибутов; раскрывающиеся блоки сайта
  * (сценарии, «Не работает») всегда несут class и в FAQ не попадают. Голый
- * блок, не подходящий под разметку FAQ, роняет сборку, а не пропадает молча.
+ * блок не по разметке FAQ и ответ faq-a в <details> с атрибутами роняют
+ * сборку, а не пропадают молча.
  */
 export function extractFaq(html: string): FaqEntry[] {
   const entries = [...html.matchAll(FAQ_ITEM)].map((m) => ({
@@ -67,11 +68,14 @@ export function extractFaq(html: string): FaqEntry[] {
     answer: htmlToText(m[2] ?? ""),
   }));
   const blocks = html.match(/<details>/g)?.length ?? 0;
+  // Ответ FAQ в <details> с атрибутом (open, id, class) регулярка вопроса не
+  // видит: без этой сверки вопрос молча выпал бы из JSON-LD.
+  const answers = html.match(/<div class="faq-a">/g)?.length ?? 0;
 
-  if (blocks !== entries.length) {
+  if (blocks !== entries.length || answers !== entries.length) {
     throw new Error(
-      `FAQ: распознано ${entries.length} из ${blocks} блоков <details>. ` +
-        'Ожидается <details><summary>…</summary><div class="faq-a">…</div></details>.',
+      `FAQ: распознано ${entries.length} вопросов при ${blocks} голых <details> и ${answers} ответах faq-a. ` +
+        'Вопрос FAQ — голый <details><summary>…</summary><div class="faq-a">…</div></details>, без атрибутов.',
     );
   }
   for (const e of entries) {

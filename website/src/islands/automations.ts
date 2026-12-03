@@ -65,6 +65,9 @@ export function initAutomations(): void {
   more.setAttribute("aria-controls", root.id);
   list.appendChild(more);
 
+  // Карточку пересоздаём только при смене сценария: смена списка не должна
+  // сбрасывать прокрутку YAML и заново проигрывать появление.
+  let rendered = -1;
   const select = (index: number): void => {
     selected = index;
     rows.forEach((row, i) => {
@@ -74,7 +77,10 @@ export function initAutomations(): void {
       row.classList.toggle("current", i === index);
     });
     const recipe = recipes[index];
-    if (recipe) view.replaceChildren(renderView(recipe));
+    if (recipe && rendered !== index) {
+      view.replaceChildren(renderView(recipe));
+      rendered = index;
+    }
   };
 
   const paint = (): void => {
