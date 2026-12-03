@@ -55,7 +55,7 @@ External reference:
 | `runtime-data` | ✅ координатор в `entry.runtime_data` с типизированным алиасом; реестры FCM, SIP и stream-manager остаются в `hass.data` (FCM — намеренно, см. ниже) | `coordinator.py`, `__init__.py` |
 | `test-before-configure` | ✅ профиль и go2rtc проверяются до create entry | `config_flow.py` |
 | `test-before-setup` | ✅ `async_config_entry_first_refresh` | `__init__.py:async_setup_entry` |
-| `unique-config-entry` | ✅ проверка дубликата | `config_flow.py` |
+| `unique-config-entry` | ✅ `_async_abort_entries_match` по токену или по счёту и абоненту → `already_configured`, без переписывания записи (S-14) | `config_flow.py` |
 
 > **Почему реестр FCM не в `runtime_data`.** `runtime_data` — один слот, и `async_setup_entry` занимает его координатором безусловно первой строкой. Удержанный listener, положенный туда, был бы затёрт следующей же попыткой загрузки — а именно ради неё удержание и существует. Реестры SIP и stream-manager перенести можно, они просто отложены отдельным изменением.
 
@@ -73,7 +73,7 @@ External reference:
 | `docs-installation-parameters` | ✅ что нужно до начала + таблица полей каждого шага настройки | README (ru/en) |
 | `entity-unavailable` | ✅ через `CoordinatorEntity.available` + data presence | — |
 | `integration-owner` | ✅ `codeowners` | — |
-| `log-when-unavailable` | ✅ по фронту, одна строка на пропажу и одна на возвращение, с гранулярностью «вид данных + место»: баланс, домофоны, настройки экранов, камеры места, общедомовые камеры, соседние подъезды (`screen-sections`, #117), сборка камер, замки, режим «не беспокоить» и пустой список адресов. О полной недоступности пишет ядро (`Error fetching … data` / `… recovered`), своего лога рядом нет; транспорт об отказах говорит только на `debug` — значимость определяет вызывающий | `coordinator.py:_note_failure`, `_note_success` |
+| `log-when-unavailable` | ✅ по фронту, одна строка на пропажу и одна на возвращение, с гранулярностью «вид данных + место»: баланс, домофоны, настройки экранов, камеры места, общедомовые камеры, соседние подъезды (`screen-sections`, #117), сборка камер, замки, режим «не беспокоить» и пустой список адресов. О полной недоступности пишет ядро, своего лога рядом нет: таймаут и обрыв сети — `UpdateFailedUnreachable`, одна строка `info` «… is unavailable», ответ оператора с ошибкой — `Error fetching … data`, возвращение — `… recovered` (A-150); транспорт об отказах говорит только на `debug` — значимость определяет вызывающий | `coordinator.py:_note_failure`, `_note_success` |
 | `parallel-updates` | ✅ задано во всех шести платформах: `1` у `lock`/`switch` (координатор централизует входящие данные, но не ограничивает исходящие вызовы действий), `0` у остальных — у `camera` осознанно, потому что превью идёт мимо семафора и наплыв держат кэш снимка и `_snapshot_retry_after` | платформы |
 | `reauthentication-flow` | ✅ `async_step_reauth` / `async_step_reauth_confirm`; 401 поднимает `ConfigEntryAuthFailed`. Правило требует, чтобы reauth чинил ту же учётную запись: у записей нет `unique_id`, поэтому `get_account` сверяет `account_id`/`subscriber_id` и при расхождении отказывает `wrong_account`, не меняя запись (S-31); устройство и `operator_id` записи сохраняются (S-14). Ошибки формы пока рисуются шагом `user` (A-142) | `config_flow.py`, `coordinator.py` |
 | `test-coverage` | ✅ «above 95% for all integration modules»: **каждый модуль выше 95%** | помодульный порог держит шаг CI «Enforce the per-module coverage floor»; текущие проценты — в отчёте coverage последнего CI-прогона (ADR-0015 §7) |

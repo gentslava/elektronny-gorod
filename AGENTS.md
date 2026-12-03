@@ -11,8 +11,8 @@ Home Assistant **custom integration** `elektronny_gorod` (домен) — инт
 ## Стек
 
 - Python 3.14+ (по HA core)
-- HomeAssistant ≥ 2026.8.1 (см. `hacs.json` + [`ha-compatibility.md`](docs/architecture/ha-compatibility.md))
-- `aiohttp`, `voluptuous`, `yarl`
+- HomeAssistant ≥ 2026.12.0 (см. `hacs.json` + [`ha-compatibility.md`](docs/architecture/ha-compatibility.md))
+- `aiohttp`, `probatio`, `yarl`
 - Тесты: `pytest` + `pytest-homeassistant-custom-component` (`requirements_test.txt`)
 
 ## Setup commands
@@ -33,6 +33,8 @@ PYTHONPATH=. .venv/bin/pytest tests/ -q
 # С покрытием:
 PYTHONPATH=. .venv/bin/pytest tests/ --cov=custom_components/elektronny_gorod --cov-report=term-missing -q
 ```
+
+Пока PHC под HA 2026.12 не вышел, ядро ставится поверх PHC, и plain `pytest` на таком окружении не стартует: установка и запуск с обходом — в [`testing.md`](docs/aidd/runbooks/testing.md).
 
 Состав suite, инварианты CI и gaps ведутся только в [`testing/strategy.md`](docs/testing/strategy.md); живые числа (passed, покрытие) в документах не хранятся — их даёт CI-прогон конкретного SHA (ADR-0015 §7). [`project-audit.md`](docs/audit/project-audit.md) хранит findings и исторические evidence-snapshots, а исполняемые CI-определения находятся в [`.github/workflows/`](.github/workflows/).
 

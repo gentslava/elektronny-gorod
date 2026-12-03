@@ -263,7 +263,13 @@ async def test_registry_update_schedules_one_prompt_reconcile(
     for _ in range(2):
         hass.bus.async_fire(
             er.EVENT_ENTITY_REGISTRY_UPDATED,
-            {"action": "update", "entity_id": entries[0].entity_id},
+            # Форма события как у реестра: у `update` всегда есть `changes`,
+            # иначе фильтры ядра на той же шине падают с KeyError.
+            {
+                "action": "update",
+                "entity_id": entries[0].entity_id,
+                "changes": {"hidden_by": None},
+            },
         )
     await hass.async_block_till_done()
 

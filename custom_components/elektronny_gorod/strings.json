@@ -24,7 +24,6 @@
       "missing_contract": "Contract is missing. Go back and select a contract.",
       "missing_access_token": "Access token is missing. Please run the setup again.",
       "already_configured": "Device is already configured",
-      "reauth_successful": "Re-authentication was successful",
       "wrong_account": "You signed in to a different account than {account}. Nothing was changed. Sign in with the account this integration was set up for; to add another account, add the integration again.",
       "missing_entry_data": "Failed to store setup data. Please run the setup again.",
       "no_contracts": "No contracts found for this phone number."
@@ -396,6 +395,9 @@
     },
     "temp_access_unknown_pass": {
       "message": "There is no issued link with this id for the address. Get the id from List temporary access."
+    },
+    "fcm_listener_not_stopped": {
+      "message": "The doorbell push receiver did not stop, so the entry was not unloaded. Restart Home Assistant."
     }
   }
 }

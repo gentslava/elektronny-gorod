@@ -57,7 +57,7 @@ Quality gates:
 | S-23 | 🟢 ACCEPTED P3 | persistent FCM Repairs дублирует config-entry title для идентификации проблемного аккаунта |
 | S-26 | 🟢 ACCEPTED P2 | ответ response-only действия уходит в `home-assistant.log` через `websocket_api` на debug — вне контроля интеграции |
 | S-27 | ✅ RESOLVED | заявление о редакции `link` было сильнее факта: соседнее `message` несёт ту же ссылку |
-| S-14 | 🟡 PARTIALLY RESOLVED | reauth восстанавливает устройство записи (`36566ef`, PR #115); остаток — ручное повторное добавление пишет новый User-Agent |
+| S-14 | 🟡 REMEDIATION-IN-REVIEW | reauth-часть ✅ в `master` (`36566ef`, PR #115); ручное повторное добавление — abort `already_configured` без записи нового User-Agent (`75a9e09`, `feat/ha-2026-12-minimum`) |
 | S-31 | ✅ RESOLVED (PR #115) | reauth молча перепривязывал запись к другому аккаунту → abort `wrong_account` (`abc98b4`) |
 | S-32 | ✅ RESOLVED (PR #115) | квадратичные регэкспы ServicePipe блокировали event loop (`d778fcb`) |
 | S-33 | ✅ RESOLVED (PR #115) | настоящий идентификатор запроса WAF из публичного issue в тестах → синтетический (`84246b5`) |
@@ -249,12 +249,12 @@ Quality gates:
 
 ### S-14. UUID не привязан к HA install_id
 
-- **Status:** 🟡 **PARTIALLY RESOLVED** — reauth-часть в `master` через [PR #115](https://github.com/gentslava/elektronny-gorod/pull/115) (merge `3b90d4f`; `36566ef`); остаток ниже открыт.
+- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — reauth-часть в `master` через [PR #115](https://github.com/gentslava/elektronny-gorod/pull/115) (merge `3b90d4f`; `36566ef`); остаток (повторное добавление): ветка `feat/ha-2026-12-minimum` (`75a9e09`), pending merge.
 - **Файл:** `user_agent.py:UserAgent.__init__`, `config_flow.py:async_step_reauth`, `get_account`.
 - **Impact:** каждый раз новый UUID при создании UserAgent — это нарушает «привязку» сессии на стороне оператора. От `uuid` зависит идентификатор устройства для push, и новый `uuid` выглядит у оператора как вход с другого телефона.
 - **Mitigation:** uuid сохраняется в `entry.data` и переживает перезагрузку ([A-119](project-audit.md#a-119-поднятие-app_version-не-доходило-до-уже-настроенных-записей)); reauth входит от имени устройства записи: `async_step_reauth` восстанавливает User-Agent из `entry.data` (uuid и модель телефона) и `operator_id`, а вход паролем или по SMS переписывает из ответа только `operator_id` и `account_id`.
 - **Revised 2026-11-30:** прежний текст утверждал, что uuid не пересоздаётся при reauth, — это было неверно: флоу заводил свежий `UserAgent()` и записывал новые uuid и модель телефона поверх сохранённых. Найдено `security-auditor` на пред-релизном ревью; исправлено `36566ef`, регрессии `test_reauth_keeps_the_stored_device` и `test_reauth_by_sms_keeps_device_and_takes_new_operator` (`tests/test_config_flow.py`).
-- **Остаток (🔴 OPEN, P3):** повторное добавление уже настроенной учётной записи через «Добавить интеграцию» (`SOURCE_USER`, совпадение по имени, счёту и абоненту в `get_account`) по-прежнему обновляет запись с новым User-Agent. Путь редкий — нативный reauth его заменил, — но для оператора это тот же «вход с нового телефона».
+- **Остаток (🟡 REMEDIATION-IN-REVIEW, P3, `75a9e09`, `feat/ha-2026-12-minimum`):** повторное добавление уже настроенной учётной записи через «Добавить интеграцию» (`SOURCE_USER`, прежнее совпадение по имени, счёту и абоненту в `get_account`) обновляло запись с новым User-Agent — для оператора тот же «вход с нового телефона». Теперь тот же токен или тот же счёт и абонент дают abort `already_configured` (`_async_abort_entries_match`), и запись не меняется; чинят её только нативным reauth от имени устройства записи. Регрессии `test_adding_the_same_account_again_aborts` (`tests/test_config_flow.py`, в том числе при сменённом оператором имени) и `test_adding_the_same_account_again_leaves_the_entry_alone` (`tests/test_reauth_reload.py`: данные записи и число её загрузок не меняются).
 
 ## P3 — низкий
 
@@ -398,7 +398,8 @@ Quality gates:
 - [ ] S-07 (auto-refresh на 401) — Итерация 3 после подтверждения, когда приложение вызывает refresh (HAR или код приложения, см. A-22).
 - [ ] S-17/S-18 (go2rtc.py raw logging) — P3, defense-in-depth, по мере touch.
 - [x] S-31, S-32, S-33, S-35 и reauth-часть S-14 — в `master` через [PR #115](https://github.com/gentslava/elektronny-gorod/pull/115) после аттестации `security-auditor` на финальном candidate.
-- [ ] S-34 (транспортный sentinel временного доступа) и остаток S-14 (ручное повторное добавление) — P3, по мере touch.
+- [ ] S-34 (транспортный sentinel временного доступа) — P3, по мере touch.
+- [ ] Остаток S-14 (ручное повторное добавление) — `REMEDIATION-IN-REVIEW` в `feat/ha-2026-12-minimum`; закрывается после merge и аттестации `security-auditor` на candidate.
 
 S-21 — частично gate будущего кода: archive и guest реализованы вместе с контролями, key и private camera ещё нет. Текущий `SECURITY_OK` не отменяется, но остаточные риски guest-ссылки (websocket_api на debug, трассировки скриптов) названы выше и лежат вне контроля интеграции.
 

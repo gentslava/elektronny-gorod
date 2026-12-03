@@ -351,7 +351,7 @@ async def test_history_ws_returns_safe_error_without_operator_details(
 
 def test_history_ws_schema_bounds_page_number() -> None:
     """Untrusted card input cannot request unbounded or negative pages."""
-    import voluptuous as vol
+    import probatio as vol
 
     history_ws = _history_module()
     schema = history_ws.ws_history._ws_schema

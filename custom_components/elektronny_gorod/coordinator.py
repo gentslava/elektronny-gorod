@@ -31,6 +31,8 @@ import json
 import logging
 from typing import Any, NamedTuple, TypeVar
 
+from aiohttp import ClientConnectionError
+
 from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
@@ -38,7 +40,11 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.exceptions import ConfigEntryAuthFailed
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    DataUpdateCoordinator,
+    UpdateFailed,
+    UpdateFailedUnreachable,
+)
 from homeassistant.util import dt as dt_util
 
 from .api import ElektronnyGorodAPI
@@ -396,7 +402,15 @@ class ElektronnyGorodUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # его трейсбеком на КАЖДОМ цикле — под три сотни за сутки молчания
             # оператора, ровно против правила Silver `log-when-unavailable`.
             # Тип, а не текст: в тексте оператора может быть адрес или id.
-            raise UpdateFailed(f"places: {type(ex).__name__}") from ex
+            #
+            # Таймаут и обрыв сети — недоступность оператора, а не сбой
+            # данных: ядро пишет такой переход на `info` («is unavailable»),
+            # как велит `log-when-unavailable`. Ответ с ошибкой по статусу
+            # значит, что оператор достижим, — это остаётся `UpdateFailed`.
+            message = f"places: {type(ex).__name__}"
+            if isinstance(ex, (TimeoutError, ClientConnectionError)):
+                raise UpdateFailedUnreachable(message) from ex
+            raise UpdateFailed(message) from ex
 
     async def _run_place_step(
         self,
@@ -1097,8 +1111,7 @@ def _row_name(row: Mapping[str, Any]) -> str | None:
 
     Имя становится именем устройства, а ядро собирает из него `entity_id`
     склейкой строк: число или объект вместо строки роняет `TypeError` на
-    добавлении каждой сущности устройства (на всех линиях HA с 2026.8),
-    хотя само устройство создаётся. Число — законное имя вроде номера
+    добавлении каждой сущности устройства, хотя само устройство создаётся. Число — законное имя вроде номера
     подъезда, объект — нет: без имени сработает запасная подпись.
     """
     name = row.get("name")

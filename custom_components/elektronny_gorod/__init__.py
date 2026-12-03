@@ -5,7 +5,7 @@ from collections.abc import Awaitable
 import json
 from typing import Any, Final, TypeVar, cast
 
-import voluptuous as vol
+import probatio as vol
 from aiohttp import ClientError
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
@@ -19,7 +19,11 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.const import ATTR_DEVICE_ID, Platform
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import (
+    ConfigEntryError,
+    HomeAssistantError,
+    ServiceValidationError,
+)
 from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
 
 from .api import ElektronnyGorodAPI
@@ -60,7 +64,7 @@ from .go2rtc import (
     read_go2rtc_call_settings,
     read_go2rtc_entry_settings,
 )
-from .device import async_register_place_devices, place_id_from_identifiers
+from .device import async_register_place_devices, device_place_id
 from .history import HistoryManager
 from .history_ws import async_register_history_ws_command
 from .sip.call_controller import DoorbellCallController, Go2RtcConfig
@@ -155,7 +159,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: ElektronnyGorodConfigEntry
-) -> bool:
+) -> None:
     """Set up Elektronny Gorod from a config entry."""
     coordinator = ElektronnyGorodUpdateCoordinator(hass, entry=entry)
     await coordinator.async_config_entry_first_refresh()
@@ -280,8 +284,6 @@ async def async_setup_entry(
             name=f"{DOMAIN}_migration_reload",
         )
 
-    return True
-
 
 def _build_go2rtc_config(entry: ConfigEntry) -> Go2RtcConfig | None:
     """go2rtc-конфиг для аудио-моста (downlink) из entry. None если go2rtc выключен."""
@@ -372,7 +374,7 @@ def _place_entry(
     """
     registry = dr.async_get(hass)
     device = registry.async_get(device_id)
-    place_id = place_id_from_identifiers(device.identifiers if device else None)
+    place_id = device_place_id(device)
     if device is None or place_id is None:
         raise ServiceValidationError(
             translation_domain=DOMAIN, translation_key="invite_not_a_place"
@@ -1023,7 +1025,7 @@ def _sync_visibility(
     return registry_changed
 
 
-async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> bool:
+async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> None:
     """Migrate old entry."""
     version = config_entry.version
     new_data: ConfigType = {**config_entry.data}
@@ -1056,8 +1058,6 @@ async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) ->
         LOGGER.debug("Migration to version %s successful", version)
 
     LOGGER.debug("Migration to config version %s successful", config_entry.version)
-
-    return True
 
 
 async def async_update_options(
@@ -1114,13 +1114,18 @@ async def async_remove_config_entry_device(
 
 async def async_unload_entry(
     hass: HomeAssistant, entry: ElektronnyGorodConfigEntry
-) -> bool:
-    """Unload a config entry.
+) -> None:
+    """Unload a config entry; отказ — исключение с переведённой причиной.
 
     Cleanup-функции coordinator-а (dispatcher listener, options listener)
     зарегистрированы через `entry.async_on_unload` в `async_setup_entry` —
     HA-core вызовет их автоматически независимо от исхода platform unload
     (см. audit A-16).
+
+    Неподтверждённая остановка FCM-приёмника блокирует выгрузку: второй
+    приёмник наложился бы на первый. Ядро показывает причину отказа в
+    карточке записи, поэтому она своя (`fcm_listener_not_stopped`), а не
+    общее «не удалось выгрузить», в которое ядро превращает `False`.
     """
     # Клипы этого entry больше не нужны — не ждём истечения TTL.
     async_release_clip_cache(hass, entry.entry_id)
@@ -1134,7 +1139,9 @@ async def async_unload_entry(
     if fcm_listener is not None and not await _async_stop_fcm_listener(
         fcm_listener, "listener не завершён при выгрузке"
     ):
-        return False
+        raise ConfigEntryError(
+            translation_domain=DOMAIN, translation_key="fcm_listener_not_stopped"
+        )
 
     stream_manager = hass.data.get(STREAM_MANAGER_DATA, {}).get(entry.entry_id)
     if stream_manager is not None:
@@ -1154,11 +1161,9 @@ async def async_unload_entry(
         finally:
             sip_controller.shutdown()
 
-    if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
-        hass.data.get(_FCM_DATA, {}).pop(entry.entry_id, None)
-        hass.data.get(STREAM_MANAGER_DATA, {}).pop(entry.entry_id, None)
-
-    return unload_ok
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+    hass.data.get(_FCM_DATA, {}).pop(entry.entry_id, None)
+    hass.data.get(STREAM_MANAGER_DATA, {}).pop(entry.entry_id, None)
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -1185,7 +1190,14 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         # dependency receiver whose shutdown was not confirmed.
         registry.pop(entry.entry_id)
 
+    # Уборка данных 4.x: там persistent FCM-issue создавался без
+    # `config_entry_id`, и ядро, снимающее при удалении только issue своей
+    # записи, такой не тронет. Он уходит сам лишь на здоровом тике приёмника
+    # или при пересоздании, а запись могут удалить раньше — например, после
+    # обновления в `ConfigEntryNotReady` или с отказом в токене. Вызов
+    # идемпотентен: привязанный issue к этому моменту уже может быть снят.
     async_delete_fcm_repair_issue(hass, entry.entry_id)
+
     try:
         user_agent = UserAgent()
         user_agent.from_json(json.loads(entry.data[CONF_USER_AGENT]))

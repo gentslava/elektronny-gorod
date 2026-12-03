@@ -348,7 +348,7 @@ async def test_device_is_required(hass) -> None:
     Без схемы обращение к отсутствующему полю дало бы `KeyError` и
     «неизвестную ошибку» вместо внятного сообщения о незаполненном поле.
     """
-    import voluptuous as vol
+    import probatio as vol
 
     api, _ = await _setup(hass)
     user = await _as_user(hass)
@@ -520,7 +520,7 @@ async def test_pre_migration_device_id_still_reaches_a_loaded_owner(hass) -> Non
     first_api, first_entry = await _setup(hass)
     second_api, second_entry = await _setup(hass, subscriber="S2")
     registry = dr.async_get(hass)
-    devices = getattr(registry, "_devices", registry.devices)
+    devices = registry._devices
     legacy_id = "legacy-shared-place-device"
     for owner in (first_entry, second_entry):
         device = registry.async_get(_place_device(hass, owner))

@@ -29,11 +29,13 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.typing import Undefined
 
 from custom_components.elektronny_gorod.const import DOMAIN
 from custom_components.elektronny_gorod.device import (
     dedupe_access_controls,
     intercom_device_info,
+    neighbor_camera_device_info,
     place_device_id,
     place_display_name,
 )
@@ -276,18 +278,37 @@ async def test_place_device_id_absent_place(hass, mock_api) -> None:
     assert place_device_id(hass, entry.entry_id, "") is None
 
 
-def test_intercom_device_omits_via_device_id_when_unknown(device_info_fields) -> None:
+@pytest.mark.parametrize(
+    "build",
+    [
+        pytest.param(
+            lambda via: intercom_device_info(
+                _PLACE_A, _AC_A, _ENTRANCE_A, "Домофон", via
+            ),
+            id="intercom",
+        ),
+        pytest.param(
+            lambda via: neighbor_camera_device_info(
+                _INTERCOM_CAMERA, "Соседний подъезд", via
+            ),
+            id="neighbor_camera",
+        ),
+    ],
+)
+def test_device_omits_via_device_id_when_unknown(build) -> None:
     """Без известного адреса поле не задано, а не равно None.
 
     Явный `None` ядро понимает как «отвязать» и стёрло бы существующую связь.
+    Оба построителя устройств под адресом обязаны держать это одинаково.
     """
-    info = intercom_device_info(_PLACE_A, _AC_A, _ENTRANCE_A, "Домофон", None)
+    info = build(None)
 
-    assert "via_device_id" not in device_info_fields(info)
+    assert info.via_device_id is Undefined
+    assert "via_device_id" not in info.as_dict()
 
-    linked = intercom_device_info(_PLACE_A, _AC_A, _ENTRANCE_A, "Домофон", "abc")
+    linked = build("abc")
 
-    assert device_info_fields(linked)["via_device_id"] == "abc"
+    assert linked.via_device_id == "abc"
 
 
 async def test_malformed_place_does_not_create_device(hass, mock_api) -> None:
@@ -309,10 +330,6 @@ async def test_setup_does_not_use_deprecated_via_device(hass, mock_api, caplog) 
     когда фрейм интеграции не определяется — поднимает сообщение до
     `RuntimeError`, и сущность не создаётся вовсе. В тестовом харнессе фрейм
     определяется, поэтому остаётся только предупреждение — по нему и ловим.
-
-    Срабатывает на 2026.9+, где ядро сообщает об устаревшем параметре. На
-    минимуме 2026.8.1 `via_device` — ещё штатный аргумент без отчёта, там и
-    отказа нет.
 
     Дополняет pyright не по версиям, а по способу обнаружения: тот видит
     только литеральный `via_device=` в типизированном коде, а проверка ниже
@@ -361,7 +378,7 @@ async def test_setup_reports_no_core_usage_of_integration(
     assert not reported, reported
 
 
-def test_balance_sensor_device_name_matches_raw_place_id(device_info_fields) -> None:
+def test_balance_sensor_device_name_matches_raw_place_id() -> None:
     """A numeric ID cannot provide the address for a distinct string ID."""
     from custom_components.elektronny_gorod.sensor import ElektronnyGorodBalanceSensor
 
@@ -376,7 +393,7 @@ def test_balance_sensor_device_name_matches_raw_place_id(device_info_fields) -> 
     sensor = ElektronnyGorodBalanceSensor(coordinator, "1001")
 
     assert sensor.device_info is not None
-    assert device_info_fields(sensor.device_info)["name"] == "String place"
+    assert sensor.device_info.name == "String place"
     assert place_display_name(coordinator.data, "1001") == "Numeric place"
 
 

@@ -288,10 +288,14 @@ Quality gates:
 
 **Revised 2026-11-30 (решение владельца):** минимум поднимается сразу до финального HA 2026.12.0 в самом 5.0, чтобы в мажорный релиз не попал совместимый legacy; `ha-expert` рекомендовал оставить 2026.8.1, владелец решил иначе — 5.0 и так ломающий. Делается отдельным PR после этого, когда выйдут HA 2026.12.0 и PHC под него. До того совместимость с 2026.11 и 2026.12 закрыта правками, работающими на всех линиях ([A-147](audit/project-audit.md#a-147-deviceinfo-стал-dataclass-в-ha-202611-доступ-ключом-устарел-в-202612)..[A-149](audit/project-audit.md#a-149-имя-оператора-не-строкой-роняло-сущности-устройства)). В PR подъёма также: `hacs.json`, README, сайт и BREAKING-строка CHANGELOG; CI-матрица на PHC под 2026.12; удаление устаревшей ветки повторного добавления той же учётной записи в обход reauth (остаток S-14) и локального перевода `reauth_successful`. Миграции данных пользователей (`async_migrate_entry`, `entity_migration.py`) остаются — это путь апгрейда со старых версий интеграции, а не совместимость со старым ядром.
 
-- [ ] Переход на `import probatio` и удаление CI-стаба `typings/voluptuous/__init__.pyi` ([A-140](audit/project-audit.md#a-140-current-плечо-ci-ставило-бету-ha-тесты-remux-пропускались)).
-- [ ] `config_entry_id` в `ir.async_create_issue` для FCM-issue ([A-150](audit/project-audit.md#a-150-изменения-ядра-202611-и-202612-отложенные-до-подъёма-минимума)).
-- [ ] Атрибуты `DeviceInfo` вместо конструктора-совместимости и фикстуры `device_info_fields` в тестах (A-147).
-- [ ] Остальное из [A-150](audit/project-audit.md#a-150-изменения-ядра-202611-и-202612-отложенные-до-подъёма-минимума): `ConfigEntryError` на unload, `UpdateFailedUnreachable`, `category` в manifest.
+**Revised 2026-12-03 (HA 2026.12.0 вышел):** PHC под 2026.12 не вышел, и владелец решил не ждать его: CI ставит ядро 2026.12.0 поверх последней сборки PHC с двумя обходами импорта её плагина; с выходом PHC под 2026.12 обход удаляется ([`testing/strategy.md`](testing/strategy.md)). Минимум и проверяемая версия совпадают, поэтому матрицы в CI больше нет. Slice B — `hacs.json`, README, сайт, CHANGELOG, CI — в ревью вместе со slice A в ветке `feat/ha-2026-12-minimum-r2` (перебазирована на `master` после PR #118).
+
+- [ ] Переход на `import probatio` (slice A, `21de7fd`) и удаление CI-стаба `typings/voluptuous/__init__.pyi` (slice B, `85d1319`) — в ревью, `feat/ha-2026-12-minimum-r2` ([A-140](audit/project-audit.md#a-140-current-плечо-ci-ставило-бету-ha-тесты-remux-пропускались)).
+- [ ] `config_entry_id` в `ir.async_create_issue` для FCM-issue — slice A (`a071a78`), в ревью ([A-150](audit/project-audit.md#a-150-изменения-ядра-202611-и-202612-отложенные-до-подъёма-минимума)).
+- [ ] Атрибуты `DeviceInfo` вместо конструктора-совместимости и фикстуры `device_info_fields` в тестах — slice A (`10e09c8`, включая камеры соседних подъездов из PR #118), в ревью (A-147).
+- [ ] Остальное из [A-150](audit/project-audit.md#a-150-изменения-ядра-202611-и-202612-отложенные-до-подъёма-минимума): `ConfigEntryError` на unload, `UpdateFailedUnreachable`, удаление ветки повторного добавления (S-14) — slice A, в ревью; `category` в manifest — открыто.
+- [ ] Slice B — минимум `2026.12.0` в `hacs.json`, README, сайте, AGENTS.md и BREAKING-строке CHANGELOG (`2851410`); CI на одном ядре HA 2026.12.0 поверх PHC (`85d1319`) — в ревью, `feat/ha-2026-12-minimum-r2`.
+- [ ] Переход CI на PHC под 2026.12, когда он выйдет: удалить `HA_VERSION`, установку ядра поверх PHC и обход импорта в CI и runbook ([`testing/strategy.md`](testing/strategy.md)).
 
 ## Принципы
 
