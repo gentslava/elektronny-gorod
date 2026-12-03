@@ -42,6 +42,10 @@
 }
 
 :root {
+  --soft: color-mix(in srgb, var(--ink) 4.5%, transparent);
+  --soft2: color-mix(in srgb, var(--ink) 8%, transparent);
+  --pill: #fff;
+  --notification: #fff;
   /* Поверхности: light */
   --bg: #f6f6f3;
   --bg-elev: #ffffff;
@@ -91,6 +95,8 @@
 }
 
 :root[data-theme="dark"] {
+  --pill: #262a32;
+  --notification: #23272e;
   --bg: #101216;
   --bg-elev: #181b21;
   --ink: #e9eaec;

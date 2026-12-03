@@ -2,11 +2,29 @@ import { describe, expect, it } from "vitest";
 import { project } from "../src/data/project";
 
 import {
+  DEVICES,
+  DEVICE_FEATURES,
   FEATURES,
   checkCompatibility,
+  type Device,
+  type FeatureId,
 } from "../src/data/compatibility";
 
 describe("compatibility engine", () => {
+  it("плитки устройств показывают все доступные им функции без дубликатов", () => {
+    for (const device of Object.keys(DEVICES) as Device[]) {
+      const shown = DEVICE_FEATURES[device];
+      expect(new Set(shown).size).toBe(shown.length);
+      for (const feature of Object.keys(FEATURES) as FeatureId[]) {
+        if (FEATURES[feature].devices.includes(device)) {
+          expect(shown, `${device}: потеряна функция ${feature}`).toContain(feature);
+        }
+      }
+      const report = checkCompatibility({ device, haVersion: "ok", features: shown });
+      expect(report.items.map((item) => item.feature)).toEqual(shown);
+    }
+  });
+
   it("блокирует старый Home Assistant с честным сообщением", () => {
     const r = checkCompatibility({
       device: "intercom",

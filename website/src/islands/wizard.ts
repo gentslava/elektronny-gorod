@@ -1,11 +1,9 @@
-// Мастер установки: рендер вопросов из src/data/wizard.ts, план — при
-// полном наборе ответов. Вопросы рендерятся один раз, видимость условных —
-// через hidden (не теряем фокус при выборе).
-
+// Один вопрос за раз; вопросы и план берём из единого движка data/wizard.
 import {
   QUESTIONS,
   buildPlan,
   isComplete,
+  progressQuestions,
   visibleQuestions,
   type WizardAnswers,
 } from "../data/wizard";
@@ -15,166 +13,172 @@ export function initWizard(): void {
   const qRoot = document.getElementById("wiz-questions");
   const planRoot = document.getElementById("wiz-plan");
   if (!qRoot || !planRoot) return;
+  qRoot.classList.add("quiz");
+  qRoot.setAttribute("aria-live", "polite");
+  planRoot.setAttribute("aria-live", "polite");
 
   const answers: WizardAnswers = {};
+  let current = 0;
   let started = false;
 
-  for (const q of QUESTIONS) {
-    const fs = document.createElement("fieldset");
-    fs.className = "wiz-q";
-    fs.dataset.q = q.id;
+  const backButton = (label: string, action: () => void): HTMLButtonElement => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "back";
+    button.textContent = label;
+    button.addEventListener("click", action);
+    return button;
+  };
 
-    const legend = document.createElement("legend");
-    legend.textContent = q.title;
-    fs.appendChild(legend);
-
-    if (q.hint) {
-      const hint = document.createElement("p");
-      hint.className = "hint";
-      hint.textContent = q.hint;
-      fs.appendChild(hint);
+  const render = (focus = false): void => {
+    const questions = visibleQuestions(answers);
+    const complete = current >= questions.length && isComplete(answers);
+    qRoot.hidden = complete;
+    planRoot.hidden = !complete;
+    qRoot.replaceChildren();
+    planRoot.replaceChildren();
+    if (complete) {
+      renderPlan();
+      if (focus) planRoot.querySelector<HTMLElement>("h3")?.focus();
+      return;
     }
+    current = Math.min(current, questions.length - 1);
+    const question = questions[current];
+    if (!question) return;
 
-    const seg = document.createElement("div");
-    seg.className = "seg";
-    for (const opt of q.options) {
-      const label = document.createElement("label");
-      const input = document.createElement("input");
-      input.type = "radio";
-      input.name = `wiz-${q.id}`;
-      input.value = opt.value;
-      const span = document.createElement("span");
-      span.textContent = opt.label;
-      label.append(input, span);
-      seg.appendChild(label);
-    }
-    fs.appendChild(seg);
-    qRoot.appendChild(fs);
-  }
-
-  const sync = (): void => {
-    const visible = new Set(visibleQuestions(answers).map((q) => q.id));
-    qRoot.querySelectorAll<HTMLFieldSetElement>(".wiz-q").forEach((fs) => {
-      const id = fs.dataset.q as keyof WizardAnswers;
-      const show = visible.has(id);
-      fs.hidden = !show;
-      if (!show && answers[id] !== undefined) {
-        delete answers[id];
-        fs.querySelectorAll<HTMLInputElement>("input").forEach(
-          (i) => (i.checked = false),
-        );
-      }
+    const top = document.createElement("div");
+    top.className = "quiz-top";
+    const route = progressQuestions(answers);
+    const counter = document.createElement("span");
+    counter.textContent = `Вопрос ${current + 1} из ${route.length}`;
+    const dots = document.createElement("div");
+    dots.className = "dots";
+    dots.setAttribute("aria-hidden", "true");
+    route.forEach((_, index) => {
+      const dot = document.createElement("i");
+      dot.classList.toggle("on", index <= current);
+      dots.appendChild(dot);
     });
-    renderPlan();
+    top.append(counter, dots);
+    const title = document.createElement("h3");
+    title.className = "quiz-q";
+    title.id = "wizard-question";
+    title.tabIndex = -1;
+    title.textContent = question.title;
+    const choices = document.createElement("div");
+    choices.className = "quiz-b";
+    choices.setAttribute("role", "group");
+    choices.setAttribute("aria-labelledby", title.id);
+
+    for (const option of question.options) {
+      const button = document.createElement("button");
+      button.type = "button";
+      if (option.value === "yes") button.className = "yes";
+      button.textContent = option.label;
+      button.setAttribute("aria-pressed", String(answers[question.id] === option.value));
+      button.addEventListener("click", () => {
+        if (!started) {
+          track("wizard_start");
+          started = true;
+        }
+        (answers as Record<string, string>)[question.id] = option.value;
+        // Возврат к прошлому вопросу может выключить условную ветку.
+        const visible = new Set(visibleQuestions(answers).map((q) => q.id));
+        for (const q of QUESTIONS) if (!visible.has(q.id)) delete answers[q.id];
+        current += 1;
+        if (current >= visibleQuestions(answers).length && isComplete(answers)) {
+          track("wizard_complete");
+        }
+        render(true);
+      });
+      choices.appendChild(button);
+    }
+    qRoot.append(top, title);
+    if (question.hint) {
+      const hint = document.createElement("p");
+      hint.className = "quiz-hint";
+      hint.textContent = question.hint;
+      qRoot.appendChild(hint);
+    }
+    qRoot.appendChild(choices);
+    if (current > 0) {
+      qRoot.appendChild(backButton("← Назад", () => {
+        current -= 1;
+        render(true);
+      }));
+    }
+    if (focus) title.focus();
   };
 
   const renderPlan = (): void => {
-    planRoot.textContent = "";
-    const h = document.createElement("h3");
-    h.textContent = "Ваш план установки";
-    planRoot.appendChild(h);
-
-    if (!isComplete(answers)) {
-      const left = visibleQuestions(answers).filter(
-        (q) => answers[q.id] === undefined,
-      ).length;
-      const p = document.createElement("p");
-      p.className = "wiz-empty";
-      p.textContent =
-        left > 0
-          ? `Осталось ответить на ${left} ${plural(left, "вопрос", "вопроса", "вопросов")} — план соберётся автоматически.`
-          : "Ответьте на вопросы слева — план соберётся здесь.";
-      planRoot.appendChild(p);
-      return;
-    }
-
-    track("wizard_complete");
     const plan = buildPlan(answers);
-
+    const heading = document.createElement("h3");
+    heading.textContent = "Что сделать";
+    heading.tabIndex = -1;
     const ol = document.createElement("ol");
     ol.className = "plan-steps";
     for (const step of plan.steps) {
       const li = document.createElement("li");
-      const b = document.createElement("b");
-      b.textContent = step.title;
-      const p = document.createElement("p");
-      p.textContent = step.detail;
-      li.append(b, p);
-      if (step.link) {
-        const a = document.createElement("a");
-        a.href = step.link.href;
-        a.textContent = `${step.link.label} →`;
-        if (step.link.href.startsWith("http")) {
-          a.rel = "noopener";
-          a.target = "_blank";
-        }
-        li.appendChild(a);
-      }
+      const body = document.createElement("div");
+      const title = document.createElement("b");
+      title.textContent = step.title;
+      const detail = document.createElement("p");
+      detail.textContent = step.detail;
+      body.append(title, detail);
       if (step.optional) {
-        const opt = document.createElement("span");
-        opt.className = "opt";
-        opt.textContent = " · опционально";
-        b.appendChild(opt);
+        const optional = document.createElement("span");
+        optional.className = "opt";
+        optional.textContent = " · по желанию";
+        title.appendChild(optional);
       }
+      if (step.link) {
+        const link = document.createElement("a");
+        link.href = step.link.href;
+        link.textContent = `${step.link.label} →`;
+        if (step.link.href.startsWith("http")) link.rel = "noopener";
+        body.appendChild(link);
+      }
+      li.appendChild(body);
       ol.appendChild(li);
     }
-    planRoot.appendChild(ol);
-
-    const extra = document.createElement("div");
-    extra.className = "plan-extra";
-
-    if (plan.unlocks.length) {
-      const h4 = document.createElement("h4");
-      h4.textContent = "Станет доступно";
+    planRoot.append(heading, ol);
+    const extra = document.createElement("details");
+    extra.className = "plan-extra row";
+    const summary = document.createElement("summary");
+    summary.textContent = "Что станет доступно и что можно пропустить";
+    const body = document.createElement("div");
+    body.className = "body";
+    for (const [title, lines] of [
+      ["Станет доступно", plan.unlocks],
+      ["Можно пропустить", plan.skipped],
+      ["Ещё полезно знать", plan.notes],
+    ] as const) {
+      if (!lines.length) continue;
+      const h = document.createElement("h4");
+      h.textContent = title;
       const ul = document.createElement("ul");
-      ul.className = "unlock";
-      plan.unlocks.forEach((u) => {
+      for (const line of lines) {
         const li = document.createElement("li");
-        li.textContent = u;
+        li.textContent = line;
         ul.appendChild(li);
-      });
-      extra.append(h4, ul);
+      }
+      body.append(h, ul);
     }
-
-    if (plan.skipped.length) {
-      const h4 = document.createElement("h4");
-      h4.textContent = "Можно пропустить";
-      const ul = document.createElement("ul");
-      plan.skipped.forEach((s) => {
-        const li = document.createElement("li");
-        li.textContent = s;
-        ul.appendChild(li);
-      });
-      extra.append(h4, ul);
-    }
-
-    for (const note of plan.notes) {
-      const p = document.createElement("p");
-      p.textContent = note;
-      extra.appendChild(p);
-    }
-    planRoot.appendChild(extra);
+    extra.append(summary, body);
+    planRoot.append(
+      extra,
+      backButton("← Назад", () => {
+        current = visibleQuestions(answers).length - 1;
+        render(true);
+      }),
+      backButton("Пройти заново", () => {
+        for (const question of QUESTIONS) delete answers[question.id];
+        current = 0;
+        started = false;
+        render(true);
+      }),
+    );
   };
 
-  qRoot.addEventListener("change", (e) => {
-    const input = e.target as HTMLInputElement;
-    if (!input.name.startsWith("wiz-")) return;
-    if (!started) {
-      started = true;
-      track("wizard_start");
-    }
-    const id = input.name.slice(4) as keyof WizardAnswers;
-    (answers as Record<string, string>)[id] = input.value;
-    sync();
-  });
-
-  sync();
-}
-
-function plural(n: number, one: string, few: string, many: string): string {
-  const m10 = n % 10;
-  const m100 = n % 100;
-  if (m10 === 1 && m100 !== 11) return one;
-  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
-  return many;
+  render();
 }
