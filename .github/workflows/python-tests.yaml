@@ -23,12 +23,15 @@ on:
       - '.github/workflows/python-tests.yaml'
   workflow_dispatch:
 
-# Версия для pyright-job: он обязан типизировать против того же ядра, что и
-# current-плечо матрицы. Значение продублировано в `strategy.matrix` намеренно —
-# GitHub не раскрывает контекст `env` внутри `strategy`, поэтому при подъёме
-# версии правятся оба места.
+# Одно ядро для всех job-ов: минимум интеграции (`hacs.json`) и проверяемая
+# версия совпадают — HA 2026.12.0, — поэтому матрицы нет. Сборки PHC под
+# 2026.12 ещё нет, и окружение собирается из двух пинов: PHC даёт pytest-плагин
+# и фикстуры, а ядро поверх него ставится отдельно. Когда выйдет PHC под
+# 2026.12, `HA_VERSION` и обход в шаге «Run pytest» уходят вместе
+# (docs/testing/strategy.md).
 env:
-  PHC_CURRENT: '0.13.375'
+  PHC_VERSION: '0.13.375'
+  HA_VERSION: '2026.12.0'
 
 # На уровне workflow, а не одного job: все job-ы делают checkout и ставят
 # зависимости с PyPI, и всем нужен только read. Умолчание
@@ -73,40 +76,42 @@ jobs:
         run: python .agents/hooks/check-python-complexity.py "$PR_BASE_SHA" "$PR_HEAD_SHA"
 
   pytest:
-    name: pytest (py${{ matrix.python-version }}, HA ${{ matrix.ha-label }})
+    # Версия в имени повторяет `env.HA_VERSION` литералом: в `name` job-а
+    # контекст `env` недоступен. Совпадение держит test_aidd_contracts.
+    name: pytest (py3.14, HA 2026.12.0)
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - phc-version: '0.13.355'
-            ha-label: '2026.8 (min)'
-            python-version: '3.14'
-          - phc-version: '0.13.375'
-            ha-label: '2026.10 (current)'
-            python-version: '3.14'
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python ${{ matrix.python-version }}
+      - name: Set up Python 3.14
         uses: actions/setup-python@v5
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version: '3.14'
           cache: 'pip'
           cache-dependency-path: requirements_test.txt
 
+      # PHC 0.13.375 закреплён на HA 2026.10.4. Ядро ставится вторым вызовом
+      # и вместе со своими точными пинами поднимает зависимости, которых
+      # требует 2026.12.0 (SQLAlchemy, httpx2 и другие). pip при этом печатает
+      # конфликт «PHC requires homeassistant==2026.10.4» и завершается с
+      # кодом 0: проверяемое ядро — именно то, что поставлено поверх.
+      # Последняя строка — страховка, что поверх встало то ядро, которое
+      # объявлено, а не то, что пришло с PHC.
       - name: Install test dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install pytest-homeassistant-custom-component==${{ matrix.phc-version }}
+          pip install pytest-homeassistant-custom-component==${{ env.PHC_VERSION }}
           pip install -r requirements_test.txt
+          pip install homeassistant==${{ env.HA_VERSION }}
+          python -c 'import importlib.metadata as m, sys; v = m.version("homeassistant"); print("HA", v); sys.exit(v != "${{ env.HA_VERSION }}")'
 
       # PyAV нужна remux-тестам `test_archive_hls.py`: PHC её не тянет, и без
       # неё они молча пропускаются через importorskip. В рантайме PyAV ставит
       # сам HA по requirements интеграции `stream`, поэтому пин берём из её
-      # manifest в установленном ядре — каждое плечо проверяет ту PyAV, с
-      # которой работает его версия HA, и пин не надо поднимать руками вместе
-      # с PHC. Импорт сразу после установки — гарантия, что тесты не уйдут в
+      # manifest в установленном ядре — job проверяет ту PyAV, с которой
+      # работает его версия HA, и пин не надо поднимать руками вместе с ядром.
+      # Шаг идёт после установки ядра поверх PHC, иначе пин был бы от
+      # 2026.10.4. Импорт сразу после установки — гарантия, что тесты не уйдут в
       # skip из-за сломанного колеса.
       - name: Install PyAV pinned by HA stream
         run: |
@@ -115,14 +120,42 @@ jobs:
           pip install "$AV_REQ"
           python -c 'import av; print("PyAV", av.__version__)'
 
+      # Обход PHC 0.13.375 на ядре 2026.12, только то, без чего suite не
+      # стартует. Плагин PHC грузится раньше conftest, поэтому обход выполняется
+      # до запуска pytest в том же процессе, а не в тестах. Оба обхода уходят,
+      # когда выйдет PHC под 2026.12.
       - name: Run pytest
         run: |
-          pytest tests/ -v \
+          python - tests/ -v \
             --cov=custom_components.elektronny_gorod \
             --cov-branch \
             --cov-report=term-missing \
             --cov-report=xml \
-            --cov-report=html:htmlcov
+            --cov-report=html:htmlcov <<'PY'
+          import sys
+
+          # С 2026.12 `import homeassistant` подменяет `httpx` на `httpx2` и
+          # падает с RuntimeError, если `httpx` уже импортирован. Плагин PHC
+          # сначала импортирует `respx` (тянет `httpx`) и только потом ядро.
+          # Ядро, импортированное первым, ставит подмену до `respx`. Побочный
+          # след — `PytestAssertRewriteWarning ... anyio` в сводке: ядро тянет
+          # `anyio` раньше, чем pytest регистрирует его плагин; тестов
+          # интеграции это не касается.
+          import homeassistant  # noqa: F401
+
+          # В 2026.12 `_clear_logger_overwrites` переехал из
+          # `homeassistant.components.logger` в `.helpers`, а `common.py` PHC
+          # импортирует его по старому пути (ImportError на загрузке плагина).
+          # Функция та же, ядро её только перенесло.
+          from homeassistant.components import logger
+          from homeassistant.components.logger import helpers
+
+          logger._clear_logger_overwrites = helpers._clear_logger_overwrites
+
+          import pytest
+
+          sys.exit(pytest.main(sys.argv[1:]))
+          PY
 
       # Правило Silver `test-coverage` читается помодульно: «above 95% for all
       # integration modules». Агрегатного порога для него мало — модуль, упавший
@@ -168,7 +201,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: coverage-py${{ matrix.python-version }}-phc${{ matrix.phc-version }}
+          name: coverage-py3.14-ha${{ env.HA_VERSION }}
           path: |
             coverage.xml
             htmlcov/
@@ -188,30 +221,18 @@ jobs:
           cache: 'pip'
           cache-dependency-path: requirements_test.txt
 
-      # Типы HA берутся из ядра, поэтому нужна та же версия, что в current-job
-      # (env.PHC_CURRENT — общий пин, чтобы job-ы не разъехались).
+      # Типы HA берутся из ядра, поэтому окружение то же, что в job-е pytest:
+      # PHC и ядро поверх из общих пинов `env`, чтобы job-ы не разъехались.
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install pytest-homeassistant-custom-component==${{ env.PHC_CURRENT }}
+          pip install pytest-homeassistant-custom-component==${{ env.PHC_VERSION }}
           pip install -r requirements_test.txt
+          pip install homeassistant==${{ env.HA_VERSION }}
           # Требование manifest: без него reportMissingImports даёт ложную
           # ошибку и приходится ослаблять правило (A-101).
           pip install 'firebase-messaging>=0.4.5'
           pip install pyright==1.1.411
-
-      # С HA 2026.10 ядро валидирует через probatio: `homeassistant/__init__.py`
-      # вызывает `install_as_voluptuous()`, и в рантайме `import voluptuous`
-      # интеграции получает probatio, а аннотации ядра ссылаются на типы
-      # probatio. Pyright подмены не видит и резолвит `voluptuous` в настоящий
-      # пакет — каждая схема интеграции даёт ложное «Schema несовместим с
-      # Schema». Стаб в `typings/` (stubPath pyright по умолчанию) повторяет
-      # для анализатора то, что ядро делает в рантайме. Убрать, когда
-      # интеграция сама перейдёт на `import probatio` (min-плечо ≥ 2026.10).
-      - name: Alias voluptuous to probatio for pyright
-        run: |
-          mkdir -p typings/voluptuous
-          echo 'from probatio import *' > typings/voluptuous/__init__.pyi
 
       # Через pip, а не сторонний экшен: одной зависимостью с mutable-ref
       # меньше (см. A-98 follow-up).

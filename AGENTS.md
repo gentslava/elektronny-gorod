@@ -34,6 +34,8 @@ PYTHONPATH=. .venv/bin/pytest tests/ -q
 PYTHONPATH=. .venv/bin/pytest tests/ --cov=custom_components/elektronny_gorod --cov-report=term-missing -q
 ```
 
+Пока PHC под HA 2026.12 не вышел, ядро ставится поверх PHC, и plain `pytest` на таком окружении не стартует: установка и запуск с обходом — в [`testing.md`](docs/aidd/runbooks/testing.md).
+
 Состав suite, инварианты CI и gaps ведутся только в [`testing/strategy.md`](docs/testing/strategy.md); живые числа (passed, покрытие) в документах не хранятся — их даёт CI-прогон конкретного SHA (ADR-0015 §7). [`project-audit.md`](docs/audit/project-audit.md) хранит findings и исторические evidence-snapshots, а исполняемые CI-определения находятся в [`.github/workflows/`](.github/workflows/).
 
 ## Project structure

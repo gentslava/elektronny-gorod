@@ -8,30 +8,47 @@ Suite зелёный; config flow и миграции покрыты реаль�
 
 ## Установка
 
+Пины — те же, что в CI (`PHC_VERSION` и `HA_VERSION` в `env` workflow); копий версий здесь нет, чтобы не разъехаться. Сборки PHC под HA 2026.12 нет, поэтому ядро ставится поверх неё вторым шагом; pip печатает конфликт с пином PHC — это ожидаемо.
+
 ```bash
-python3 -m venv .venv
-# Пин PHC — тот же, что в CI (`PHC_CURRENT`); копии версии здесь нет, чтобы не разъехаться.
-.venv/bin/pip install "pytest-homeassistant-custom-component==$(sed -n "s/^  PHC_CURRENT: '\(.*\)'/\1/p" .github/workflows/python-tests.yaml)"
+pin() { sed -n "s/^  $1: '\(.*\)'/\1/p" .github/workflows/python-tests.yaml; }
+python3.14 -m venv .venv
+.venv/bin/pip install "pytest-homeassistant-custom-component==$(pin PHC_VERSION)"
 .venv/bin/pip install -r requirements_test.txt
+.venv/bin/pip install "homeassistant==$(pin HA_VERSION)"
+# PyAV для remux-тестов архива — версия из manifest `stream` установленного ядра
+.venv/bin/pip install "$(.venv/bin/python -c 'import importlib.util, json, pathlib; m = pathlib.Path(importlib.util.find_spec("homeassistant").origin).parent / "components/stream/manifest.json"; print(next(r for r in json.loads(m.read_text())["requirements"] if r.startswith("av==")))')"
 ```
 
 ## Запуск
 
+Пока PHC под HA 2026.12 не вышел, plain `pytest` на этом окружении не стартует: плагин PHC импортирует `httpx` раньше ядра и берёт `_clear_logger_overwrites` по старому пути. Обход — тот же, что в шаге «Run pytest» CI (там же обоснование каждой строки); `eg_pytest` ниже — его локальная копия, которая уходит вместе с ним.
+
 ```bash
+eg_pytest() {
+  PYTHONPATH=. .venv/bin/python -c 'import sys, homeassistant
+from homeassistant.components import logger
+from homeassistant.components.logger import helpers
+logger._clear_logger_overwrites = helpers._clear_logger_overwrites
+import pytest
+sys.exit(pytest.main(sys.argv[1:]))' "$@"
+}
+
 # все тесты (канонический локальный gate)
-PYTHONPATH=. .venv/bin/pytest tests/ -q
+eg_pytest tests/ -q
 
 # конкретный файл
-PYTHONPATH=. .venv/bin/pytest tests/test_config_flow.py -v
+eg_pytest tests/test_config_flow.py -v
 
 # конкретный тест
-PYTHONPATH=. .venv/bin/pytest \
-    tests/test_config_flow.py::test_user_phone_sms_skip_go2rtc -v
+eg_pytest tests/test_config_flow.py::test_user_phone_sms_skip_go2rtc -v
 
-# с покрытием
-PYTHONPATH=. .venv/bin/pytest tests/ \
-    --cov=custom_components/elektronny_gorod --cov-report=term-missing -q
+# с покрытием, как в CI
+eg_pytest tests/ --cov=custom_components.elektronny_gorod --cov-branch \
+    --cov-report=term-missing --cov-report=xml -q
 ```
+
+После выхода PHC под 2026.12 `HA_VERSION` и обход удаляются, и запуск снова — `PYTHONPATH=. .venv/bin/pytest tests/ -q`.
 
 ## Mock-стратегия
 
@@ -55,7 +72,7 @@ PYTHONPATH=. .venv/bin/pytest tests/ \
 
 ## CI
 
-`.github/workflows/python-tests.yaml` запускает pytest matrix на минимальной и текущей поддерживаемой Home Assistant.
+`.github/workflows/python-tests.yaml` запускает pytest на одном ядре — минимальной поддерживаемой Home Assistant, она же проверяемая (сейчас минимум и текущая версия совпадают).
 
 ## Quality gate
 

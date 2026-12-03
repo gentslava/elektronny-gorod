@@ -27,7 +27,7 @@ Quality gates:
 
 ## Требования
 
-- Python 3.14+ (требование HA 2026.8: `Requires-Python >= 3.14.2`)
+- Python 3.14+ (требование HA 2026.12: `Requires-Python >= 3.14.2`)
 - Home Assistant (dev-инстанс) ≥ HA-min из `hacs.json`
 - git
 - (опционально) Docker / VS Code Dev Container
@@ -74,13 +74,7 @@ hass -c "$HA_CONFIG_DIR" --debug
 
 ### 5. Запустить тесты
 
-```bash
-python3.14 -m venv .venv
-# Пин PHC — тот же, что в CI (`PHC_CURRENT`); копии версии здесь нет, чтобы не разъехаться.
-.venv/bin/pip install "pytest-homeassistant-custom-component==$(sed -n "s/^  PHC_CURRENT: '\(.*\)'/\1/p" .github/workflows/python-tests.yaml)"
-.venv/bin/pip install -r requirements_test.txt
-PYTHONPATH=. .venv/bin/pytest tests/ -q
-```
+Окружение и запуск — в [`testing.md`](testing.md): пока PHC под HA 2026.12 не вышел, ядро ставится поверх PHC, а suite запускается с обходом импорта плагина. Команды не копируются сюда, чтобы не разъехаться с CI.
 
 Состав suite, инварианты и известные gaps находятся только в [`testing/strategy.md`](../../testing/strategy.md). Дополнительные команды и mock-стратегия — в [`testing.md`](testing.md).
 
