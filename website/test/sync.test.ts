@@ -38,8 +38,7 @@ describe("синхронизация с репозиторием", () => {
     expect(SOFTWARE_APPLICATION.operatingSystem).toBe(
       "Home Assistant %MIN_HA%+",
     );
-    expect(html).toContain('<span class="chip">%APP_VERSION% ·');
-    expect(html).toContain('<span class="chip">Home Assistant %MIN_HA%+</span>');
+    expect(html).toContain("Home Assistant %MIN_HA% и новее");
 
     expect(JSON.stringify(SOFTWARE_APPLICATION)).not.toMatch(/\d+\.\d+\.\d+/);
   });
@@ -52,9 +51,8 @@ describe("синхронизация с репозиторием", () => {
       html.replace(/<script[\s\S]*?<\/script>|<svg[\s\S]*?<\/svg>/g, " "),
     );
 
-    // Подстраницы показывают версию и минимум HA в чипах и в тексте установки —
+    // Все страницы показывают минимум HA в тексте установки —
     // тот же класс отставания, что A-100 на главной.
-    expect(html).toContain("%APP_VERSION%");
     expect(html).toContain("%MIN_HA%");
     expect(text).not.toMatch(/\b\d+\.\d+\.\d+\b/);
   });
@@ -89,7 +87,7 @@ describe("синхронизация с репозиторием", () => {
     expect(rendered).toContain(
       `"operatingSystem": "Home Assistant ${project.minHomeAssistant}+"`,
     );
-    expect(rendered).toContain(`<span class="chip">${project.version} ·`);
+    expect(rendered).toContain(`Home Assistant ${project.minHomeAssistant} и новее`);
   });
 
   it("неподставленный плейсхолдер роняет сборку, а не уезжает на сайт", async () => {

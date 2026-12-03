@@ -1,10 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DemoHost } from "../src/demo/demo-host";
 import { DEMO_PHASES } from "../src/demo/scenario";
 import type { DemoPhase } from "../src/demo/scenario";
 import {
   MOBILE_QUERY,
+  initScenario,
   phaseRoute,
   planMode,
   showStep,
@@ -12,6 +13,15 @@ import {
   type StepHost,
 } from "../src/islands/scenario";
 import { readSite } from "./render";
+import { loadCardBundle } from "../src/demo/ha-stubs";
+import { deferred, DemoElement, installDemoHarness } from "./demo-harness";
+
+vi.mock("../src/demo/ha-stubs", () => ({ loadCardBundle: vi.fn(async () => {}) }));
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 // Контракт с карточкой: фазы демо = значения sensor.*_call_state из
 // state-machine интеграции (frontend/src/state-machine.ts).
@@ -40,8 +50,42 @@ describe("фазы демо", () => {
   });
 });
 
-// Раскладки сценария: на ≤ 920px у каждого шага своя карточка, на десктопе —
-// одна липкая сцена (docs/plans/2026-12-01-scenario-mobile.md).
+describe("монтирование при смене ширины", () => {
+  it("поздний desktop mount не удаляет карточку нового desktop", async () => {
+    const bundle = deferred();
+    vi.mocked(loadCardBundle).mockReturnValue(bundle.promise);
+    const env = installDemoHarness();
+    const stage = env.node("sc-stage");
+    const destroy = DemoHost.prototype.destroy;
+    const cleanup: { before: number; after: number }[] = [];
+    vi.spyOn(DemoHost.prototype, "destroy").mockImplementation(function (this: DemoHost) {
+      const before = stage.children.length;
+      destroy.call(this);
+      cleanup.push({ before, after: stage.children.length });
+    });
+    env.node("sc-shell");
+    env.node("sc-push");
+    env.select(".desktop-story", new DemoElement());
+    const step = new DemoElement();
+    step.dataset.phase = "ringing";
+    env.select("#sc-steps .sc-step", step);
+
+    // Оба desktop mount ждут одну ещё не загруженную ESM-карточку.
+    const first = initScenario();
+    env.setMobile(true);
+    env.setMobile(false);
+    expect(loadCardBundle).toHaveBeenCalledTimes(2);
+    bundle.resolve();
+    await first;
+    await Promise.resolve();
+
+    expect(stage.children, `Очистки общей сцены: ${JSON.stringify(cleanup)}`).toHaveLength(1);
+    const card = stage.children[0]!;
+    expect((card.hass.states as Record<string, { state: string }>)["sensor.intercom_call_state"]!.state).toBe("ringing");
+  });
+});
+
+// На телефоне одна карточка конфигуратора, на десктопе — отдельный рассказ.
 describe("раскладки сценария", () => {
   const html = readSite("index.html");
   const steps = [
@@ -67,13 +111,12 @@ describe("раскладки сценария", () => {
     ]);
   });
 
-  it("у каждого шага один декоративный контейнер карточки", () => {
-    for (const s of steps) {
-      const boxes = s.body.match(/<div class="sc-shell sc-inline"[^>]*>/g) ?? [];
-      expect(boxes).toHaveLength(1);
-      expect(boxes[0]).toContain('aria-hidden="true"');
-      expect(boxes[0]).toContain(" inert");
-    }
+  it("на телефоне нет дублирующих карточек под шагами", () => {
+    expect(steps).toHaveLength(6);
+    expect(html).not.toContain("sc-inline");
+    expect(html.match(/id="pg-stage"/g)).toHaveLength(1);
+    expect(html).toContain('<div id="scenario"><section class="station desktop-story"');
+    expect(html).toContain('id="demo"');
   });
 
   it("граница режима в острове совпадает с @media сценария в CSS", () => {
@@ -87,33 +130,28 @@ describe("раскладки сценария", () => {
     expect(css.slice(start, end)).toContain(`@media ${MOBILE_QUERY} {`);
   });
 
-  it("мобильный режим монтирует карточки шагов один раз и не слушает скролл", () => {
-    expect(planMode({ mobile: true, stageMounted: false, inlineMounted: false })).toEqual({
+  it("мобильный режим не монтирует отдельную сцену и не слушает скролл", () => {
+    expect(planMode({ mobile: true, stageMounted: false })).toEqual({
       mountStage: false,
-      mountInline: true,
       trackScroll: false,
     });
-    expect(planMode({ mobile: true, stageMounted: true, inlineMounted: true })).toEqual({
+    expect(planMode({ mobile: true, stageMounted: true })).toEqual({
       mountStage: false,
-      mountInline: false,
       trackScroll: false,
     });
   });
 
   it("десктоп монтирует липкую сцену один раз и выбирает шаг по скроллу", () => {
-    expect(planMode({ mobile: false, stageMounted: false, inlineMounted: false })).toEqual({
+    expect(planMode({ mobile: false, stageMounted: false })).toEqual({
       mountStage: true,
-      mountInline: false,
       trackScroll: true,
     });
-    expect(planMode({ mobile: false, stageMounted: false, inlineMounted: true })).toEqual({
+    expect(planMode({ mobile: false, stageMounted: false })).toEqual({
       mountStage: true,
-      mountInline: false,
       trackScroll: true,
     });
-    expect(planMode({ mobile: false, stageMounted: true, inlineMounted: true })).toEqual({
+    expect(planMode({ mobile: false, stageMounted: true })).toEqual({
       mountStage: false,
-      mountInline: false,
       trackScroll: true,
     });
   });

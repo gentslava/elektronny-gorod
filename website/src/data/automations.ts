@@ -1,7 +1,6 @@
 // Библиотека автоматизаций. Только реальные сущности и сервисы проекта:
 // плейсхолдеры YOUR_INTERCOM / YOUR_PHONE — в стиле README.
-// Категории: "ring" — сценарии на событии звонка (рендерятся одним блоком
-// с переключателем), "standalone" — самостоятельные сценарии.
+// Категории: "ring" — сценарии на событии звонка, "standalone" — самостоятельные.
 // Каждая запись проверяется тестом (test/automations.test.ts).
 
 export type Difficulty = "easy" | "medium";
@@ -12,7 +11,7 @@ export interface AutomationRecipe {
   category: RecipeCategory;
   /** dashboard — рецепт вкладки Lovelace, а не автоматизации. */
   kind?: "automation" | "dashboard";
-  /** Короткая метка для переключателя ring-блока. */
+  /** Короткое название сценария. */
   tab?: string;
   title: string;
   /** Человеческое объяснение — зачем это в жизни. */
@@ -32,9 +31,9 @@ export const AUTOMATIONS: AutomationRecipe[] = [
     id: "push-with-camera",
     category: "ring",
     tab: "Пуш с кадром и кнопкой",
-    title: "Пуш с кадром камеры и кнопкой «Открыть дверь»",
+    title: "Уведомление с кадром и кнопкой «Открыть»",
     story:
-      "В уведомлении сразу видно, кто пришёл, а кнопка открывает дверь — не открывая приложение.",
+      "В уведомлении видно, кто пришёл. Нажмите «Открыть дверь» — заходить в приложение не нужно.",
     chain: ["event: ring", "кадр камеры", "push с кнопкой", "lock.unlock"],
     difficulty: "medium",
     entities: [
@@ -79,9 +78,9 @@ export const AUTOMATIONS: AutomationRecipe[] = [
     id: "push-on-ring",
     category: "ring",
     tab: "Просто пуш",
-    title: "Пуш при звонке в домофон",
+    title: "Простое уведомление",
     story:
-      "Минимальный вариант: кто-то позвонил — телефон сразу сообщает, какой подъезд и какая квартира. Работает даже если вы не дома.",
+      "Когда кто-то звонит, на телефон приходит название подъезда и номер квартиры. Работает и вне дома.",
     chain: ["event: ring", "notify → телефон"],
     difficulty: "easy",
     entities: ["event.YOUR_INTERCOM_doorbell_call", "notify.mobile_app_YOUR_PHONE"],
@@ -104,9 +103,9 @@ export const AUTOMATIONS: AutomationRecipe[] = [
     id: "missed-call",
     category: "ring",
     tab: "Пропущенный вызов",
-    title: "Пуш о пропущенном звонке",
+    title: "Уведомление о пропущенном звонке",
     story:
-      "Никто не успел ответить — придёт отдельное уведомление. Вы узнаете, что кто-то приходил, даже если все были заняты.",
+      "Если никто не ответил, придёт отдельное уведомление. Так вы узнаете, что кто-то приходил.",
     chain: ["event: ended", "reason: timeout", "notify → телефон"],
     difficulty: "easy",
     entities: ["event.YOUR_INTERCOM_doorbell_call", "notify.mobile_app_YOUR_PHONE"],
@@ -130,9 +129,9 @@ export const AUTOMATIONS: AutomationRecipe[] = [
     id: "hallway-light",
     category: "ring",
     tab: "Свет в прихожей",
-    title: "Свет в прихожей при вечернем звонке",
+    title: "Свет в прихожей вечером",
     story:
-      "После заката звонок в домофон включает свет в прихожей — удобно встречать гостей и не искать выключатель.",
+      "Если гость звонит после заката, в прихожей включается свет. Выключатель искать не нужно.",
     chain: ["event: ring", "после заката", "light.turn_on"],
     difficulty: "easy",
     entities: ["event.YOUR_INTERCOM_doorbell_call", "light.YOUR_HALLWAY"],
@@ -157,7 +156,7 @@ export const AUTOMATIONS: AutomationRecipe[] = [
     tab: "Тише медиа",
     title: "Приглушить музыку и телевизор",
     story:
-      "Звонок в дверь — колонки и телевизор тихонько убавляются, чтобы вы его точно услышали.",
+      "При звонке колонки и телевизор убавят громкость до 20%, чтобы вы услышали гостя.",
     chain: ["event: ring", "volume → 20%"],
     difficulty: "easy",
     entities: ["event.YOUR_INTERCOM_doorbell_call", "media_player.YOUR_SPEAKER"],
@@ -180,9 +179,9 @@ export const AUTOMATIONS: AutomationRecipe[] = [
     id: "yandex-station",
     category: "ring",
     tab: "Яндекс Станция",
-    title: "Алиса объявляет звонок, «Алиса, открой» открывает звонившую дверь",
+    title: "Звонок на Яндекс Станции",
     story:
-      "Колонка говорит, какая дверь звонит, и играет мелодию, пока не откроют. Телефон искать не нужно: «Алиса, открой» — и звонившая дверь открыта, «Алиса, отбой» — мелодия смолкает и вызов снимается в Home Assistant.",
+      "Колонка назовёт дверь и включит мелодию до открытия. Скажите «Алиса, открой», чтобы открыть звонившую дверь. «Алиса, отбой» выключит мелодию и завершит звонок в Home Assistant.",
     chain: [
       "event: ring",
       "Алиса: «Звонок в домофон»",
@@ -284,9 +283,9 @@ export const AUTOMATIONS: AutomationRecipe[] = [
     id: "family-notify",
     category: "ring",
     tab: "Вся семья",
-    title: "Уведомить всех членов семьи",
+    title: "Уведомление всей семье",
     story:
-      "Звонок приходит каждому: кто первый свободен — тот и ответил. Никто не бежит через всю квартиру.",
+      "Уведомление приходит на телефоны всех членов семьи. Ответить может тот, кто свободен.",
     chain: ["event: ring", "notify × вся семья"],
     difficulty: "easy",
     entities: [
@@ -320,7 +319,7 @@ export const AUTOMATIONS: AutomationRecipe[] = [
     tab: "Журнал",
     title: "Записывать звонки в журнал",
     story:
-      "Каждый звонок остаётся в журнале Home Assistant: удобно посмотреть, когда приходил курьер, пока вас не было.",
+      "Каждый звонок сохраняется в журнале Home Assistant. Можно посмотреть, когда приходил курьер, пока вас не было.",
     chain: ["event: ring", "logbook.log"],
     difficulty: "easy",
     entities: ["event.YOUR_INTERCOM_doorbell_call"],
@@ -345,9 +344,9 @@ export const AUTOMATIONS: AutomationRecipe[] = [
     id: "tablet-call-screen",
     category: "ring",
     tab: "Настенный планшет",
-    title: "Экран вызова на настенном планшете",
+    title: "Экран звонка на планшете",
     story:
-      "Планшет в коридоре сам открывает экран вызова с видео и кнопками — как настоящая видеопанель домофона.",
+      "При звонке планшет в прихожей сам откроет экран с видео и кнопками ответа и открытия двери.",
     chain: ["event: ring", "экран /doorbell-call/call"],
     difficulty: "medium",
     entities: ["event.YOUR_INTERCOM_doorbell_call"],
@@ -379,9 +378,9 @@ automation:
     id: "camera-panel",
     category: "standalone",
     kind: "dashboard",
-    title: "Панель всех камер дома",
+    title: "Все камеры на одном экране",
     story:
-      "Калитки, подъезд, двор и лифты — одной вкладкой дашборда. На превью калитки и подъезда — иконка замка: открыть можно прямо с панели.",
+      "Калитки, подъезд, двор и лифты — на одной вкладке панели. Дверь калитки или подъезда можно открыть прямо с её превью.",
     chain: ["камеры интеграции", "вкладка «Камеры»", "замок прямо на превью"],
     difficulty: "easy",
     entities: [
@@ -422,9 +421,9 @@ cards:
     id: "locks-panel",
     category: "standalone",
     kind: "dashboard",
-    title: "Панель замков «Безопасность дома»",
+    title: "Все двери на одном экране",
     story:
-      "Все двери дома — калитки, подъезд — одной колонкой: видно, что закрыто, и каждую можно открыть одним нажатием.",
+      "Калитки и дверь подъезда — на одной панели. Видно, что закрыто. Каждую дверь можно открыть нажатием.",
     chain: ["замки интеграции", "tile-карточки", "открытие одним нажатием"],
     difficulty: "easy",
     entities: ["lock.YOUR_GATE", "lock.YOUR_INNER_GATE", "lock.YOUR_INTERCOM"],
@@ -454,9 +453,9 @@ cards:
   {
     id: "face-known",
     category: "standalone",
-    title: "Распознавание лиц у подъезда",
+    title: "Узнавать своих у подъезда",
     story:
-      "RTSP-поток камеры уходит в Frigate + Double Take: дом узнаёт своих и шлёт пуш с именем. Дальше — на ваш вкус: включить свет, показать панель, а открывать дверь автоматически — только осознанно: фото может обмануть камеру.",
+      "Frigate и Double Take получают видео через RTSP, узнают знакомое лицо и присылают уведомление с именем. Можно добавить свет или экран звонка. С автоматическим открытием двери будьте осторожны: камеру можно обмануть фотографией.",
     chain: ["RTSP → Frigate", "лицо: свои", "notify → телефон"],
     difficulty: "medium",
     entities: ["notify.mobile_app_YOUR_PHONE", "camera.YOUR_INTERCOM"],
@@ -479,9 +478,9 @@ cards:
   {
     id: "night-dnd",
     category: "standalone",
-    title: "«Не беспокоить» по ночам",
+    title: "Тишина ночью",
     story:
-      "С 23:00 до 7:00 домофон не звонит в квартиру — а утром режим выключается сам. Пуши при этом продолжают приходить.",
+      "С 23:00 до 7:00 звонки в квартиру выключены. Утром они включатся сами. Уведомления продолжают приходить.",
     chain: ["23:00 · 07:00", "switch: не беспокоить"],
     difficulty: "easy",
     entities: ["switch.YOUR_PLACE_dnd_intercom_calls"],
@@ -508,9 +507,9 @@ cards:
   {
     id: "bedside-button",
     category: "standalone",
-    title: "Открыть дверь кнопкой у кровати",
+    title: "Кнопка у кровати открывает дверь",
     story:
-      "Курьер рано утром? Любая физическая кнопка умного дома открывает подъезд — телефон можно не искать.",
+      "Нажмите кнопку умного дома, чтобы открыть подъезд. Удобно, если курьер пришёл рано утром, а телефон далеко.",
     chain: ["кнопка: нажата", "lock.unlock"],
     difficulty: "easy",
     entities: ["binary_sensor.YOUR_BUTTON", "lock.YOUR_INTERCOM"],
@@ -529,9 +528,9 @@ cards:
   {
     id: "low-balance",
     category: "standalone",
-    title: "Предупреждение о низком балансе",
+    title: "Мало денег на счёте",
     story:
-      "Баланс договора опустился ниже 100 ₽ — приходит напоминание пополнить, пока домофон и камеры не отключились.",
+      "Когда баланс станет ниже 100 ₽, придёт напоминание пополнить счёт. Домофон и камеры не отключатся неожиданно.",
     chain: ["balance < 100 ₽", "notify → телефон"],
     difficulty: "easy",
     entities: ["sensor.elektronny_gorod_balance", "notify.mobile_app_YOUR_PHONE"],
@@ -551,9 +550,9 @@ cards:
   {
     id: "days-to-block",
     category: "standalone",
-    title: "За три дня до блокировки",
+    title: "За три дня до отключения",
     story:
-      "Интеграция знает, сколько дней осталось до отключения договора, — напоминание придёт заранее, а не когда домофон уже замолчал.",
+      "Когда до отключения договора останется меньше трёх дней, придёт напоминание пополнить счёт.",
     chain: ["days_to_block < 3", "notify → телефон"],
     difficulty: "easy",
     entities: ["sensor.YOUR_PLACE_days_to_block", "notify.mobile_app_YOUR_PHONE"],
@@ -573,9 +572,9 @@ cards:
   {
     id: "evening-snapshot",
     category: "standalone",
-    title: "Вечерний снимок двора в медиатеку",
+    title: "Снимок двора каждый вечер",
     story:
-      "Каждый вечер — кадр дворовой камеры в медиатеку Home Assistant: неделю у дома можно пролистать за минуту.",
+      "Каждый вечер в 21:00 снимок дворовой камеры сохраняется в медиатеку Home Assistant. Позже можно посмотреть, что менялось у дома.",
     chain: ["21:00", "camera.snapshot → /media"],
     difficulty: "easy",
     entities: ["camera.YOUR_YARD_CAMERA"],
@@ -595,6 +594,6 @@ cards:
 ];
 
 export const DIFFICULTY_LABELS: Record<Difficulty, string> = {
-  easy: "Просто",
-  medium: "Средне",
+  easy: "просто",
+  medium: "сложнее",
 };

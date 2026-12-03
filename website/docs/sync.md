@@ -36,7 +36,8 @@
 ## Демо-контент
 
 - Фото гостя: `public/assets/guest.jpg` ← `pencil/images/generated-*.png` (сгенерировано, PII нет). Название дома/адрес в демо — «Подъезд 2, ул. Примерная, 1» (как в `frontend/demo`). Реальные адреса и договоры в демо запрещены (см. memory: api-docs-universal-tone).
-- Скриншоты: `public/assets/{wall-panel.jpg,history.png}` ← `docs/features/**/screenshots/`.
+- История: `public/assets/history.png` ← `docs/features/**/screenshots/`.
+- Панель: `public/assets/wall-panel.jpg` — снимок production-карточки из demo harness сайта, фаза разговора, 1280×793, тёмная тема. Реальный микрофон не запрашивается, баннер разрешения отсутствует. Переснимать через Orca browser при изменении интерфейса карточки.
 
 ## Проверка после синхронизации
 

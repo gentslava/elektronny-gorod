@@ -1,20 +1,10 @@
-// Скролл-повествование «Что происходит при звонке».
-//
-// Десктоп (> 920px): шаги слева управляют липкой сценой с реальной карточкой.
-// Активен шаг, чья середина ближе всего к центру вьюпорта — карточка всегда
-// синхронна с читаемым текстом.
-//
-// Мобильные (≤ 920px): липкой сцены нет — каждый шаг показывает свою карточку
-// в своей фазе прямо под текстом. Колонка, стоящая в потоке над шагами,
-// перекрывала текст и сдвигала шаги при смене фазы, а выбор шага по центру
-// вьюпорта от этого зацикливался (docs/plans/2026-12-01-scenario-mobile.md).
-
+// На десктопе этап звонка выбирается скроллом; на телефоне — в конфигураторе.
 import { DemoHost } from "../demo/demo-host";
 import { safe } from "../lib/page";
 import type { DemoPhase } from "../demo/scenario";
 
 /** Граница раскладок; совпадает с @media в site.css. */
-export const MOBILE_QUERY = "(max-width: 920px)";
+export const MOBILE_QUERY = "(max-width: 720px)";
 
 export interface StepView {
   phase: DemoPhase;
@@ -98,189 +88,77 @@ export async function showStep(
 export interface ModeState {
   mobile: boolean;
   stageMounted: boolean;
-  inlineMounted: boolean;
 }
-
 export interface ModePlan {
-  /** Смонтировать липкую сцену десктопа (один раз). */
   mountStage: boolean;
-  /** Смонтировать карточки под шагами (один раз). */
-  mountInline: boolean;
-  /** Выбор шага по скроллу работает только на десктопе. */
   trackScroll: boolean;
 }
-
-/**
- * Что сделать при входе в режим. Каждый набор карточек монтируется один раз
- * при первом входе в свою раскладку; дальше режимы переключает CSS.
- */
+/** На телефоне рассказ использует карточку конфигуратора. */
 export function planMode(s: ModeState): ModePlan {
-  return {
-    mountStage: !s.mobile && !s.stageMounted,
-    mountInline: s.mobile && !s.inlineMounted,
-    trackScroll: !s.mobile,
-  };
+  return { mountStage: !s.mobile && !s.stageMounted, trackScroll: !s.mobile };
 }
 
 export async function initScenario(): Promise<void> {
   const stage = document.getElementById("sc-stage");
-  const stepsRoot = document.getElementById("sc-steps");
-  const section = document.getElementById("scenario");
-  if (!stage || !stepsRoot || !section) return;
-
-  const steps = [...stepsRoot.querySelectorAll<HTMLElement>(".sc-step")];
-  if (!steps.length) return;
-
+  const section = document.querySelector<HTMLElement>(".desktop-story");
+  const steps = [...document.querySelectorAll<HTMLElement>("#sc-steps .sc-step")];
+  if (!stage || !section || !steps.length) return;
   const shell = document.getElementById("sc-shell");
   const push = document.getElementById("sc-push");
-
-  // ---- Десктоп: одна липкая сцена, фаза — по шагу у центра вьюпорта ----
-
-  const host = new DemoHost(stage, { layout: "full", phase: "idle" });
-  let current: HTMLElement | null = null;
-  // Выбор шага до монтирования карточки некуда показать: он только записал бы
-  // фазу, и маршрут в ended потом считался бы от неё, а не от экрана.
-  let stageReady = false;
-  let applied = 0;
-
-  const apply = (el: HTMLElement): void => {
-    if (el === current) return;
-    current = el;
-    steps.forEach((s) => s.classList.toggle("current", s === el));
-    const view = stepView(el.dataset);
-    const seq = ++applied;
-    void showStep(host, view, () => seq !== applied);
+  const mq = matchMedia(MOBILE_QUERY);
+  let host: DemoHost | undefined;
+  let ready = false;
+  let current: HTMLElement | undefined;
+  let revision = 0;
+  let mounting = 0;
+  const apply = (step: HTMLElement): void => {
+    if (!host || step === current) return;
+    current = step;
+    steps.forEach((s) => s.classList.toggle("current", s === step));
+    const view = stepView(step.dataset);
+    const seq = ++revision;
+    void showStep(host, view, () => seq !== revision);
     if (push) push.hidden = !view.push;
     shell?.classList.toggle("push-on", view.push);
   };
-
   const pick = (): void => {
-    if (!stageReady) return;
-    const mid = window.innerHeight / 2;
-    let best: HTMLElement | null = null;
-    let bestDist = Infinity;
-    for (const s of steps) {
-      const r = s.getBoundingClientRect();
-      const d = Math.abs((r.top + r.bottom) / 2 - mid);
-      if (d < bestDist) {
-        bestDist = d;
-        best = s;
-      }
-    }
-    if (best) apply(best);
+    if (!ready || mq.matches) return;
+    const center = innerHeight / 2;
+    const nearest = steps.reduce((a, b) => {
+      const distance = (el: HTMLElement): number => {
+        const r = el.getBoundingClientRect();
+        return Math.abs((r.top + r.bottom) / 2 - center);
+      };
+      return distance(a) < distance(b) ? a : b;
+    });
+    apply(nearest);
   };
-
-  // scroll — с rAF-троттлингом.
   let ticking = false;
   const onScroll = (): void => {
     if (ticking) return;
     ticking = true;
-    requestAnimationFrame(() => {
-      ticking = false;
-      pick();
-    });
+    requestAnimationFrame(() => { ticking = false; pick(); });
   };
-
-  // ---- Мобильные: своя карточка под каждым шагом ----
-
-  // Пуш шага 02 — тот же мок, что на десктопной сцене: один источник разметки.
-  const inlinePush = (): HTMLElement | null => {
-    if (!push) return null;
-    const clone = push.cloneNode(true) as HTMLElement;
-    clone.removeAttribute("id");
-    clone.hidden = false;
-    return clone;
-  };
-
-  // Таймеры карточки идут от монтирования: окно ответа (30 с) истекло бы раньше,
-  // чем читатель долистает до шага. Фазу шага повторяем, когда карточка
-  // подходит к вьюпорту, — как десктоп повторяет её при каждой смене шага.
-  const refresh = new IntersectionObserver(
-    (entries) => {
-      for (const e of entries) if (e.isIntersecting) inlineHosts.get(e.target)?.();
-    },
-    { rootMargin: "200px 0px 200px 0px" },
-  );
-  const inlineHosts = new Map<Element, () => void>();
-
-  const mountStep = async (step: HTMLElement): Promise<void> => {
-    const box = step.querySelector<HTMLElement>(".sc-inline");
-    const target = box?.querySelector<HTMLElement>(".stage");
-    if (!box || !target) return;
-    const view = stepView(step.dataset);
-    if (view.push) {
-      const p = inlinePush();
-      if (p) box.appendChild(p);
-      box.classList.add("push-on");
-    }
-    // Первый рендер — в начале маршрута шага: для ended это разговор шага 05,
-    // и переход в «Вызов завершён» делает уже show().
-    const [first] = phaseRoute("idle", view);
-    const inline = new DemoHost(target, {
-      layout: "full",
-      phase: first.phase,
-      talkSec: first.talkSec,
-    });
-    await inline.mount();
-    // Открытая дверь, окно ответа и удержание ended выставляет setPhase.
-    const show = (): void => void showStep(inline, view);
-    show();
-    inlineHosts.set(box, show);
-    refresh.observe(box);
-  };
-
-  // Высота контейнеров зарезервирована в CSS, поэтому монтаж сразу всех шести
-  // не сдвигает страницу. Карточки монтируются по одной с уступкой главному
-  // потоку, чтобы их рендеры не складывались в одну задачу на загрузке.
-  const mountInline = async (): Promise<void> => {
-    for (const step of steps) {
-      await new Promise((r) => setTimeout(r));
-      await mountStep(step);
-    }
-  };
-
-  // ---- Переключение раскладок ----
-
-  const mq = window.matchMedia(MOBILE_QUERY);
-  const state: ModeState = { mobile: mq.matches, stageMounted: false, inlineMounted: false };
-  let sectionVisible = false;
-  let listening = false;
-
-  const listen = (on: boolean): void => {
-    if (on === listening) return;
-    listening = on;
-    if (on) window.addEventListener("scroll", onScroll, { passive: true });
-    else window.removeEventListener("scroll", onScroll);
-  };
-
   const sync = async (): Promise<void> => {
-    state.mobile = mq.matches;
-    const plan = planMode(state);
-    listen(plan.trackScroll && sectionVisible);
-    if (plan.mountInline) {
-      state.inlineMounted = true;
-      await mountInline();
-    }
-    if (plan.mountStage) {
-      state.stageMounted = true;
-      await host.mount();
-      stageReady = true;
-    }
-    if (planMode(state).trackScroll) pick();
+    const seq = ++mounting;
+    ready = false;
+    ++revision;
+    window.removeEventListener("scroll", onScroll);
+    host?.destroy();
+    host = undefined;
+    current = undefined;
+    const plan = planMode({ mobile: mq.matches, stageMounted: false });
+    if (!plan.mountStage) return;
+    const next = new DemoHost(stage, { phase: "idle" });
+    host = next;
+    await next.mount();
+    // Следующий sync уже уничтожил старый host до своего mount. Повторный
+    // destroy здесь очистил бы общую сцену вместе с новой карточкой.
+    if (seq !== mounting) return;
+    ready = true;
+    if (plan.trackScroll) window.addEventListener("scroll", onScroll, { passive: true });
+    pick();
   };
-
-  // Считаем только пока секция видима.
-  const io = new IntersectionObserver(
-    (entries) => {
-      for (const e of entries) sectionVisible = e.isIntersecting;
-      listen(planMode(state).trackScroll && sectionVisible);
-      if (sectionVisible && planMode(state).trackScroll) pick();
-    },
-    { rootMargin: "10% 0px 10% 0px" },
-  );
-  io.observe(section);
-  // Сбой монтирования при смене раскладки — предупреждение, как у safe(),
-  // а не необработанный rejection.
   mq.addEventListener("change", () => safe("scenario layout", sync));
   await sync();
 }
