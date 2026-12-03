@@ -29,6 +29,22 @@
         background: #111;
       }
 
+      /* ?theme=light — светлая тема HA для того же кадра. */
+      :root.light {
+        color-scheme: light;
+        --primary-text-color: #212121;
+        --secondary-text-color: #6b6b6b;
+        --divider-color: rgba(0, 0, 0, 0.12);
+        --secondary-background-color: #eeeeee;
+        --card-background-color: #ffffff;
+        --ha-card-background: #ffffff;
+      }
+
+      :root.light body,
+      :root.light #stage {
+        background: #fafafa;
+      }
+
       #shadow-output {
         display: none;
       }
@@ -39,7 +55,16 @@
     <script type="module">
       await import("../../custom_components/elektronny_gorod/www/eg-intercom-call-card.js");
 
-      const lang = new URLSearchParams(location.search).get("lang") === "en" ? "en" : "ru";
+      const params = new URLSearchParams(location.search);
+      const lang = params.get("lang") === "en" ? "en" : "ru";
+      document.documentElement.classList.toggle("light", params.get("theme") === "light");
+      const stageEl = document.querySelector("#stage");
+      if (params.get("w")) stageEl.style.width = `${Number(params.get("w"))}px`;
+      // ?bg=card — кадр на фоне карточки, как у экрана звонка (витрина сайта).
+      if (params.get("bg") === "card") {
+        document.body.style.background = "var(--card-background-color)";
+        stageEl.style.background = "var(--card-background-color)";
+      }
       const copy = lang === "en"
         ? {
             title: "Call history",

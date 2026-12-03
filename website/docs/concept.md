@@ -58,7 +58,7 @@
 - **Реальный production-бандл карточки** `custom_components/elektronny_gorod/www/eg-intercom-call-card.js` (ESM, Lit вшит, содержит и `eg-event-history-card`). Сайт демонстрирует именно его — не перерисованную копию.
 - **Паттерн demo harness** из `frontend/demo/index.html`: заглушки `ha-card` + `ha-camera-stream`, mock `hass`, фазы `idle|ringing|connecting|active|ended|error`.
 - Гостевое фото `pencil/images/generated-*.png` — сгенерированное, без PII.
-- Скриншоты `docs/features/**/screenshots/*.png` (история, настенная панель).
+- Demo-стенды `frontend/demo/index.html` и `history.html` — источник скриншотов экрана звонка и истории в обеих темах (см. `sync.md`).
 - Официальные deep links my.home-assistant.io (HACS repository, config flow) — уже используются в README.
 
 ### Сегменты пользователей → задачи сайта

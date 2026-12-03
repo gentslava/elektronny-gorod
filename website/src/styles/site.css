@@ -208,7 +208,7 @@ section { padding-block: var(--sec) 0; scroll-margin-top: 84px; }
 /* ============ Возможности ============ */
 .show { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px; margin-top: var(--head); }
 .show figure { margin: 0; min-width: 0; }
-.show img { width: 100%; height: auto; aspect-ratio: 1280 / 793; object-fit: cover; object-position: top; border-radius: 24px; box-shadow: var(--shadow-1); }
+.show img { width: 100%; height: auto; aspect-ratio: 20 / 11; object-fit: cover; object-position: top; border-radius: 24px; box-shadow: var(--shadow-1); }
 .show figcaption { margin-top: 18px; }
 .show p { color: var(--ink-2); font-size: 16px; margin: 6px 0 0; }
 .feat-cols { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 40px 36px; margin-top: 72px; }
@@ -347,6 +347,7 @@ details[open]:not(.closing) > .body, details[open]:not(.closing) > .faq-a, detai
 
 /* ============ Вопросы ============ */
 .faq-list { display: grid; align-items: start; }
+h2 + .faq-list, .lead + .faq-list { margin-top: var(--head); }
 .faq-list details { background: var(--surface); box-shadow: var(--shadow-1); border-radius: 18px; margin-top: 10px; transition: box-shadow 0.3s var(--ease); }
 .faq-list details:first-child { margin-top: 0; }
 .faq-list details:hover { box-shadow: var(--shadow-2); }
@@ -383,7 +384,20 @@ details[open]:not(.closing) > .body, details[open]:not(.closing) > .faq-a, detai
 .crumbs { margin-bottom: 22px; font-size: 13px; color: var(--ink-3); }
 .crumbs ol { display: flex; gap: 10px; padding: 0; margin: 0; list-style: none; }
 .crumbs a { color: inherit; }
-.hero-sub .hero-grid { align-items: center; }
+/* Страница оператора: справа то же уведомление, что видит мобильный */
+.hero-sub .hero-grid { display: block; }
+.hero-copy { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 64px; align-items: start; }
+.hero-copy > * { grid-column: 1; }
+.hero-sub .pushbox { display: block; grid-column: 2; grid-row: 1 / span 5; align-self: center; justify-self: center; max-width: 440px; margin-top: 0; }
+
+/* Скриншоты карточек — в теме сайта */
+.shot-l { display: none; }
+:root[data-theme=light] .shot-d { display: none; }
+:root[data-theme=light] .shot-l { display: block; }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) .shot-d { display: none; }
+  :root:not([data-theme]) .shot-l { display: block; }
+}
 
 /* ============ Движение ============ */
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
@@ -445,6 +459,8 @@ details[open]:not(.closing) > .body, details[open]:not(.closing) > .faq-a, detai
   .hero-stage-col { display: none; }
   .hero h1 { margin: 0; }
   .hero .pushbox { display: block; }
+  .hero-copy { display: block; }
+  .hero-sub .pushbox { max-width: none; margin-top: 34px; }
   .hero-ctas { display: grid; gap: 0; margin-top: 28px; }
   .hero-ctas .btn-primary { width: 100%; }
   .hero-ctas .btn-ghost { min-height: 48px; font-size: 15.5px; padding: 12px 0; }

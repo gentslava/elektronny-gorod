@@ -100,7 +100,8 @@ export async function initPlayground(): Promise<void> {
   try { await host.mount(); }
   catch {
     const fallback = document.createElement("img");
-    fallback.src = `${import.meta.env.BASE_URL}assets/wall-panel.jpg`;
+    const light = document.documentElement.dataset.theme === "light";
+    fallback.src = `${import.meta.env.BASE_URL}assets/wall-panel${light ? "-light" : ""}.jpg`;
     fallback.alt = "Карточка звонка: живой пример не загрузился";
     stage.replaceChildren(fallback);
     status.textContent = "Не удалось загрузить пример — показан снимок карточки";
