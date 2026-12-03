@@ -66,7 +66,7 @@ Quality gates:
 `test_event.py` проверяет, что камера, появившаяся на обновлении координатора, получает выключенную по умолчанию сущность истории движения (A-139).
 `test_api_auth.py` проверяет, что ответ на запрос SMS-кода освобождается (A-55).
 
-Остающиеся gap-и: нет полностью автоматизированного live-теста против оператора и физического домофона; часть широкого REST API покрыта точечными контрактными тестами. Live/PCAP evidence хранится отдельно в `research/intercom-call-probe/`. Sentinel ссылки временного доступа проверяется с замоканным API и не проходит через настоящий `http.py` (S-34). Освобождение ответа `delete_temp_pass` не проверяется — сам дефект открыт (A-141). Обработка отказа `answer`/`hangup` в карточке вызова не покрыта frontend-тестами — дефект открыт (A-146). Защита A-147 (связь с адресом передаётся в конструктор `DeviceInfo`) срабатывает только на ядре 2026.12: там запись ключом в dataclass ядро отмечает как устаревшую, и это ловит `test_setup_reports_no_core_usage_of_integration`; на плечах CI 2026.8 и 2026.10 `DeviceInfo` — `TypedDict`, и мутация «вернуть запись ключом» выживает (QA F-06). До PR с минимумом HA 2026.12.0, который даст CI-плечо 2026.12, она держится ручным прогоном suite на 2026.12.
+Остающиеся gap-и: нет полностью автоматизированного live-теста против оператора и физического домофона; часть широкого REST API покрыта точечными контрактными тестами. Live/PCAP evidence хранится отдельно в `research/intercom-call-probe/`. Sentinel ссылки временного доступа проверяется с замоканным API и не проходит через настоящий `http.py` (S-34). Освобождение ответа `delete_temp_pass` не проверяется — сам дефект открыт (A-141). Обработка отказа `answer`/`hangup` в карточке вызова не покрыта frontend-тестами — дефект открыт (A-146). Защита A-147 (поля `DeviceInfo` задаются в конструкторе, а не ключом) теперь в CI: job pytest идёт на HA 2026.12.0, где запись ключом в dataclass ядро отмечает как устаревшую, и это ловит `test_setup_reports_no_core_usage_of_integration` (прежний gap QA F-06 закрыт подъёмом минимума).
 
 ## Фактическая структура по слоям
 
@@ -232,7 +232,7 @@ Mocked tests prove policy and orchestration, not end-to-end playback. Before mer
 
 ## Тестовые зависимости и команды
 
-Конфигурация хранится в `pytest.ini`, зависимости — в `requirements_test.txt` и CI matrix. Канонические локальные команды:
+Конфигурация хранится в `pytest.ini`, зависимости — в `requirements_test.txt` и пинах `env` CI (`PHC_VERSION`, `HA_VERSION`). Канонические локальные команды:
 
 ```bash
 PYTHONPATH=. .venv/bin/pytest tests/ -q
@@ -294,7 +294,7 @@ PYTHONPATH=. .venv/bin/pytest tests/ \
 
 | Риск | Mitigation |
 |---|---|
-| pytest-homeassistant-custom-component требует совместимую версию HA | matrix `phc-version` ↔ `python-version` через `include:` в `python-tests.yaml` |
+| pytest-homeassistant-custom-component требует совместимую версию HA | пока PHC под 2026.12 нет — ядро `HA_VERSION` ставится поверх `PHC_VERSION` с обходом импорта плагина; совпадение `HA_VERSION` с `hacs.json` и общие пины обоих job-ов держит `test_ci_jobs_check_the_declared_minimum_core` |
 | reverse-engineered crypto может молча сломаться при изменении API оператора | golden vectors в `test_helpers.py` + integration тест с реальным сервером (опционально, на dev-машине) |
 | Mock-объекты «расходятся» с реальным API | периодически (раз в N релизов) запускать «smoke»-сценарий вручную |
 | Инструменты `research/scripts/apk/` без тестов: `apk-contract.py` уже однажды молча выдал пустоту на новой сборке, `apk-cert.py` решает доверие к APK с зеркала | открытый пробел: отдельный research-модуль вне suite — синтетический декомпилят для `apk-contract.py` (оба написания аннотаций, `@HTTP`, «подстрока есть, вызова нет» → ошибка) и негативные векторы для `apk-cert.py` (байт содержимого, байт `signed data`, вставка перед central directory, обрезанный EOCD); для `apk-contract.py` ещё короткое имя аннотации через импорт `RequestFactory` и необфусцированный Retrofit без получателя у `parseHttpMethodAndPath` |

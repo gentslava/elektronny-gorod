@@ -169,7 +169,7 @@ jobs:
           import sys, xml.etree.ElementTree as ET
 
           FLOOR = 95.0  # «above 95%»: ровно 95.00 правилу не удовлетворяет
-          MIN_MODULES = 40  # сейчас их 42; страховка от пустого отчёта
+          MIN_MODULES = 40  # сейчас их 44; страховка от пустого отчёта
           PKG = "custom_components/elektronny_gorod"
 
           modules = [
