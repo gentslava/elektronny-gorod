@@ -87,6 +87,7 @@ def mock_api_with_streams():
         instance.query_balance = AsyncMock(return_value={})
         instance.query_access_controls = AsyncMock(return_value=[])
         instance.query_cameras = AsyncMock(return_value=[])
+        instance.query_sections = AsyncMock(return_value=[])
         instance.query_public_cameras = AsyncMock(return_value=_public_cameras())
         instance.query_screens_settings = AsyncMock(return_value=_screens_with_hidden())
         instance.query_dnd_settings = AsyncMock(return_value=[])

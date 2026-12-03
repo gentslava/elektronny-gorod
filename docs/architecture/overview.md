@@ -494,7 +494,7 @@ const + go2rtc ← config_flow
 ## Слабые места архитектуры
 
 1. **Lock как entity-модель** — домофон не «закрывается». Synthetic state-cycle (UNLOCKED → LOCKED) — cosmetic UX. `button` платформа была бы корректнее. Open: [ADR-0005](../decisions/0005-lock-vs-button.md), статус proposed (breaking change → ждёт планирования).
-2. **`available_sections`** игнорируются (`api.query_sections` исторически вызывался без потребления результата; в текущем `coordinator` вызов удалён, но endpoint в `api.py` остался — кандидат на cleanup при следующем touch coordinator).
+2. **`screen-sections` игнорировались** — снято в #117: ответ снова запрашивается в тике места и потребляется, секция `ACCESS_CONTROL_CAMERA` даёт камеры соседних подъездов (`source = "neighbor"`, #117, A-18 Revised, A-152).
 3. **Сильная связанность `coordinator` ↔ `api` ↔ `http`** — coordinator unit-тестируется только с mock HTTP-сессии (см. `tests/`); inject-абстракции пока нет.
 4. **UA shared state в `user_agent.place_id`** — кросс-слойная связанность через `self._api.http.user_agent.place_id = place_id`. Из-за этого refresh идёт сериально по places (см. async-паттерны). Лучше прокидывать `place_id` через параметры HTTP-вызовов; рефакторинг open.
 5. **Нет retry/backoff для идемпотентных GET** (остаток A-21). Явный `ClientTimeout` уже есть; POST/login/open_lock намеренно не ретраятся автоматически.

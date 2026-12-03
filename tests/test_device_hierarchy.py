@@ -136,6 +136,7 @@ def mock_api():
         instance.query_balance = AsyncMock(return_value={})
         instance.query_access_controls = AsyncMock(side_effect=_access_controls)
         instance.query_cameras = AsyncMock(return_value=[])
+        instance.query_sections = AsyncMock(return_value=[])
         instance.query_public_cameras = AsyncMock(return_value=[])
         instance.query_screens_settings = AsyncMock(return_value={"screens": []})
         instance.query_dnd_settings = AsyncMock(return_value=[])

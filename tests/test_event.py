@@ -70,6 +70,7 @@ def mock_api():
             }],
         }])
         inst.query_cameras = AsyncMock(return_value=[])
+        inst.query_sections = AsyncMock(return_value=[])
         inst.query_public_cameras = AsyncMock(return_value=[])
         inst.query_screens_settings = AsyncMock(return_value={"screens": []})
         inst.query_dnd_settings = AsyncMock(return_value=[])

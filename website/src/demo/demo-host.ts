@@ -151,6 +151,14 @@ export class DemoHost {
     return this.phase;
   }
 
+  /** Дождаться рендера карточки после последней смены фазы. */
+  rendered(): Promise<void> {
+    return Promise.resolve(this.card?.updateComplete).then(
+      () => undefined,
+      () => undefined,
+    );
+  }
+
   setLang(lang: "ru" | "en"): void {
     this.opts.lang = lang;
     this.opts.name = lang === "en" ? "Entrance 2" : "Подъезд 2";

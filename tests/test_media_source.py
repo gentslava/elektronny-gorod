@@ -679,6 +679,7 @@ def mock_full_api():
             ]
         )
         instance.query_cameras = AsyncMock(return_value=[])
+        instance.query_sections = AsyncMock(return_value=[])
         instance.query_public_cameras = AsyncMock(
             return_value=[{"id": int(_PUBLIC_ID), "name": "Двор"}]
         )

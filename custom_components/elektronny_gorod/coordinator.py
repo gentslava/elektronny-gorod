@@ -23,10 +23,13 @@ UA — load-bearing fingerprint). Поэтому ВЕСЬ refresh идёт **п�
 """
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Awaitable, Callable, Iterator, Mapping
+from dataclasses import dataclass, field
 from datetime import timedelta
 import json
-from typing import Any, TypeVar
+import logging
+from typing import Any, NamedTuple, TypeVar
 
 from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
@@ -50,11 +53,29 @@ from .const import (
     LOGGER,
 )
 from .helpers import dedupe_by_id
+from .response_schema import OwnIds, enum_or_mask, masked_key, response_schemas
 from .user_agent import UserAgent
 
 _T = TypeVar("_T")
 
 UPDATE_INTERVAL = timedelta(minutes=5)
+
+# Камера с одним `id` бывает в нескольких источниках, и остаётся та, чей ранг
+# меньше. Свой подъезд в секции соседей обязан остаться камерой домофона: на
+# ней держатся устройство подъезда, замок и видео вызова. Сосед — последний:
+# общедомовой список содержит и камеры подъездов аккаунта (HAR), и победа
+# соседа отняла бы у такой камеры историю движения, архив и её скрытие в
+# `PUBLIC_CAMERAS`. Секция соседей только добавляет камеры, которых нет в
+# других источниках.
+_CAMERA_SOURCE_RANK = {"intercom": 0, "place": 1, "public": 2, "neighbor": 3}
+
+# `screen-sections`: секция «Соседние подъезды» (HAR 2026-12-01) и тип
+# элемента видимости соседа в `settings/screens` (только APK 9.12.0, #117).
+_NEIGHBOR_SECTION_TYPE = "ACCESS_CONTROL_CAMERA"
+_NEIGHBOR_ITEM_TYPE = "NEIGHBORING_ENTRANCE"
+# Раздел соседей в `settings/screens` (только APK 9.12.0): его `hidden` не
+# списком — дрейф, как у `PUBLIC_CAMERAS`/`ACCESS_CONTROLS`.
+_NEIGHBOR_SCREEN_TYPE = "NEIGHBOR_CAMERAS"
 
 
 # Запись с уже разобранным координатором. Состояние снимает ядро, поэтому
@@ -182,6 +203,13 @@ class ElektronnyGorodUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Нужны, чтобы сообщить об отказе один раз, а не каждый цикл.
         self._failing: set[tuple[str, str]] = set()
         self.last_waf_block: dict[str, Any] | None = None
+        # Форма `screen-sections` и `settings/screens` последнего опроса —
+        # счётчики и обезличенная схема по местам, для диагностики (#117:
+        # непустая секция соседей живьём не снята). Сырые ответы держатся
+        # только до конца опроса.
+        self.screen_sections: dict[str, Any] | None = None
+        self._sections_shape = _SectionsShape()
+        self._tick_responses: dict[str, dict[str, Any]] = {}
         self._waf_blocked_this_tick: bool = False
 
         # Dispatcher listener (для будущих фич; сейчас no-op).
@@ -295,6 +323,11 @@ class ElektronnyGorodUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ⚠️ Race-safety: serial по places (см. module docstring).
         """
         self._waf_blocked_this_tick = False
+        # Опрос без мест или прерванный не должен оставить в выгрузке схему
+        # прошлого опроса: она описывала бы ответ, которого уже нет.
+        self.screen_sections = None
+        self._sections_shape = _SectionsShape()
+        self._tick_responses = {}
         places = await self._fetch_places()
 
         if not places:
@@ -321,9 +354,10 @@ class ElektronnyGorodUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 screens_failed_places=screens_failed_places,
             )
 
-        cameras = dedupe_by_id(cameras) if cameras else []
+        cameras = dedupe_by_id(cameras, rank=_camera_rank) if cameras else []
         if not self._waf_blocked_this_tick:
             self.last_waf_block = None
+        self._publish_sections_diagnostics(cameras, locks)
 
         LOGGER.debug(
             "Coordinator refresh: %d places, %d balances, %d cameras, %d locks, %d dnd",
@@ -380,9 +414,42 @@ class ElektronnyGorodUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._note_success(what, place_id)
         return result
 
-    async def _fetch_place_screens(
-        self, place_id: str
-    ) -> tuple[set[str], set[str], bool]:
+    @callback
+    def _publish_sections_diagnostics(
+        self, cameras: list[dict[str, Any]], locks: list[dict[str, Any]]
+    ) -> None:
+        """Turn this tick's raw answers into the masked diagnostics snapshot.
+
+        Ни одного значения из ответа: схема ключей и маски, счётчики, а
+        совпадения — с собственными камерами, домофонами и подъездами. По
+        этому автор #117 подтверждает форму ответа, не выкладывая номера
+        камер и подъездов и имена. Debug-строка — та же схема одним JSON.
+        """
+        own = OwnIds.of(
+            (c.get("id") for c in cameras if c.get("source") != "neighbor"),
+            (lock.get("access_control_id") for lock in locks),
+            (lock.get("entrance_id") for lock in locks),
+        )
+        self.screen_sections = {
+            "summary": self._sections_shape.as_dict(),
+            "places": response_schemas(self._tick_responses, own),
+        }
+        self._tick_responses = {}
+        if LOGGER.isEnabledFor(logging.DEBUG):
+            LOGGER.debug(
+                "Секции экрана: %s",
+                json.dumps(self.screen_sections, ensure_ascii=False),
+            )
+
+    async def _recorded(
+        self, place_id: str, what: str, coro: Awaitable[_T]
+    ) -> _T:
+        """Await an operator answer and keep it, unvalidated, until the tick ends."""
+        answer = await coro
+        self._tick_responses.setdefault(str(place_id), {})[what] = answer
+        return answer
+
+    async def _fetch_place_screens(self, place_id: str) -> _PlaceScreens:
         """Fetch `/settings/screens` once per place (A-61) and track drift/failure."""
         # Разбор — под тем же фронтом, что и запрос: настройки видимости
         # приходят от оператора, и форма, на которой разбор бросает,
@@ -390,20 +457,25 @@ class ElektronnyGorodUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # неожиданных исключений в ядре пишет трейсбек безусловно, без
         # ограничения по фронту.
         try:
-            screens = await self._api.query_screens_settings(place_id)
-            hidden_cam_ids, cam_usable = self._extract_hidden_ids(
-                screens, "PUBLIC_CAMERAS"
+            screens = await self._recorded(
+                place_id,
+                "settings_screens",
+                self._api.query_screens_settings(place_id),
             )
-            hidden_entrance_ids, ent_usable = self._extract_hidden_ids(
+            cameras, cameras_ok = self._extract_hidden_ids(screens, "PUBLIC_CAMERAS")
+            entrances, entrances_ok = self._extract_hidden_ids(
                 screens, "ACCESS_CONTROLS"
+            )
+            neighbors, neighbors_ok = _extract_hidden_items_of_type(
+                screens, _NEIGHBOR_ITEM_TYPE
             )
         except Exception as ex:  # noqa: BLE001
             self._note_failure("Настройки экранов", place_id, ex)
-            return set(), set(), True
-        if cam_usable and ent_usable:
+            return _PlaceScreens(set(), set(), set(), failed=True)
+        usable = cameras_ok and entrances_ok and neighbors_ok
+        if usable:
             self._note_success("Настройки экранов", place_id)
-            return hidden_cam_ids, hidden_entrance_ids, False
-        return hidden_cam_ids, hidden_entrance_ids, True
+        return _PlaceScreens(cameras, entrances, neighbors, failed=not usable)
 
     async def _refresh_place(
         self,
@@ -429,10 +501,8 @@ class ElektronnyGorodUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Pre-fetch shared per-place data (A-61): screens + access_controls
         # нужны и для cameras (для hidden), и для locks. Раньше каждый
         # collector делал свой fetch — двойной HTTP.
-        hidden_cam_ids, hidden_entrance_ids, screens_failed = (
-            await self._fetch_place_screens(place_id)
-        )
-        if screens_failed:
+        screens = await self._fetch_place_screens(place_id)
+        if screens.failed:
             screens_failed_places.add(str(place_id))
 
         access_controls = _access_control_rows(
@@ -447,16 +517,14 @@ class ElektronnyGorodUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self._run_place_step(
                 "Сборка камер",
                 place_id,
-                self._collect_cameras_for_place(
-                    place_id, access_controls, hidden_cam_ids, hidden_entrance_ids
-                ),
+                self._collect_cameras_for_place(place_id, access_controls, screens),
                 [],
             )
         )
         try:
             locks.extend(
                 self._collect_locks_for_place(
-                    place_id, access_controls, hidden_entrance_ids
+                    place_id, access_controls, screens.hidden_entrances
                 )
             )
         except Exception as ex:  # noqa: BLE001
@@ -560,19 +628,17 @@ class ElektronnyGorodUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self,
         place_id: str,
         access_controls: list[dict[str, Any]],
-        hidden_cam_ids: set[str],
-        hidden_entrance_ids: set[str],
+        screens: _PlaceScreens,
     ) -> list[dict[str, Any]]:
-        """Камеры одного place — три источника (access_controls + public + cameras).
+        """Камеры одного place — четыре источника (access_controls, соседи, cameras, public).
 
         Args:
             place_id: ID места.
             access_controls: pre-fetched access controls (общий результат с
                 _collect_locks_for_place; раньше каждый делал свой запрос —
                 A-61).
-            hidden_cam_ids: pre-extracted из `/settings/screens` PUBLIC_CAMERAS
-                раздел (общий с locks для ACCESS_CONTROLS hidden — A-61).
-            hidden_entrance_ids: pre-extracted из ACCESS_CONTROLS раздел.
+            screens: скрытое пользователем из `/settings/screens`, разобранное
+                один раз на место (общее с locks — A-61).
 
         ⚠️ **Структура API** (см. api-reference §Access controls):
         `externalCameraId` существует на ДВУХ уровнях:
@@ -588,6 +654,7 @@ class ElektronnyGorodUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         Категоризация по `source`:
         - intercom — от access_controls (домофоны);
+        - neighbor — от `screen-sections`, секция «Соседние подъезды» (#117);
         - place — от `/rest/v1/.../cameras` (личные подписочные камеры);
         - public — от `/rest/v2/.../public/cameras` (общедомовые + городские —
           API не различает, оба идут одним списком).
@@ -603,14 +670,33 @@ class ElektronnyGorodUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # user скрыл entrance в приложении, и lock и camera этого entrance
         # будут скрыты через `hidden_by=INTEGRATION`.
         cameras = _collect_intercom_cameras(
-            place_id, access_controls, hidden_entrance_ids
+            place_id, access_controls, screens.hidden_entrances
         )
 
-        # 2. Place-cameras (личные подписочные камеры).
-        # Идут ВТОРЫМИ чтобы dedupe_by_id отдал приоритет intercom > place > public.
+        # 2. Соседние подъезды — `screen-sections`, как в приложении (#117).
         # Каждый источник — под своим фронтом: отказ одного не должен уносить
         # камеры остальных. Домофонные уже собраны выше и от этого запроса не
-        # зависят.
+        # зависят. Победителя при совпадении `id` выбирает ранг источника
+        # (`_CAMERA_SOURCE_RANK`), а не порядок сборки и не порядок адресов.
+        sections = await self._run_place_step(
+            "Соседние подъезды",
+            place_id,
+            _operator_list(
+                _sections_of(
+                    self._recorded(
+                        place_id, "screen_sections", self._api.query_sections(place_id)
+                    )
+                )
+            ),
+            None,
+        )
+        if sections is not None:
+            self._sections_shape.add(sections)
+            cameras.extend(
+                _collect_neighbor_cameras(place_id, sections, screens.hidden_neighbors)
+            )
+
+        # 3. Place-cameras (личные подписочные камеры).
         place_cameras = await self._run_place_step(
             "Камеры места",
             place_id,
@@ -619,7 +705,7 @@ class ElektronnyGorodUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         _append_camera_entries(cameras, place_id, place_cameras, source="place")
 
-        # 3. Public cameras (общедомовые + городские, API не разделяет).
+        # 4. Public cameras (общедомовые + городские, API не разделяет).
         # Видимость берётся из /settings/screens — user в приложении сам решает
         # какие camera ему интересны, какие скрыть.
         public_cameras = await self._run_place_step(
@@ -633,7 +719,7 @@ class ElektronnyGorodUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             place_id,
             public_cameras,
             source="public",
-            hidden_ids=hidden_cam_ids,
+            hidden_ids=screens.hidden_cameras,
         )
 
         return cameras
@@ -660,16 +746,7 @@ class ElektronnyGorodUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         for screen in raw_screens:
             _collect_screen_hidden_items(screen, screen_type, drift, result)
-        if drift:
-            # Молчать нельзя: иначе дрейф схемы оператора неотличим от
-            # «пользователь ничего не прятал», а последствие видимое —
-            # скрытые сущности вернутся в панель. Что не так и в каком
-            # разделе, без тела: в теле идентификаторы и раскладка видимости.
-            LOGGER.debug(
-                "Настройки видимости (%s): непонятная форма (%s) — учли, что смогли",
-                screen_type,
-                ", ".join(sorted(drift)),
-            )
+        _report_screens_drift(screen_type, drift)
         return result, not drift
 
     def _collect_locks_for_place(
@@ -804,6 +881,127 @@ def _collect_intercom_cameras(
     return cameras
 
 
+def _collect_neighbor_cameras(
+    place_id: str,
+    sections: list[Any],
+    hidden_access_control_ids: set[str],
+) -> list[dict[str, Any]]:
+    """Build neighbor entrance cameras from `screen-sections` (#117).
+
+    Форма элемента — `NeighborCameraRaw` из APK 9.12.0 (static-only). Камера
+    создаётся только там, где приложение показывает видео: без
+    `externalCameraId` оно рисует «камера недоступна», без `serviceActivated`
+    — экран тарифа, а `allowVideo` — право на видео. `accessControlId` соседа
+    кладётся отдельным ключом: под `access_control_id` камера стала бы камерой
+    нашего домофона (`intercom_device_info`, видео вызова в `__init__.py`).
+    """
+    cameras: list[dict[str, Any]] = []
+    for row in _neighbor_rows(sections):
+        camera_id = _neighbor_camera_id(row)
+        if camera_id is None or not _neighbor_video_allowed(row):
+            continue
+        ac_id = row.get("accessControlId")
+        cameras.append({
+            "id": camera_id,
+            "name": _row_name(row),
+            "place_id": place_id,
+            "neighbor_access_control_id": ac_id,
+            "source": "neighbor",
+            "archive": row.get("videoDownloadAvailable") is True,
+            "hidden": ac_id is not None and str(ac_id) in hidden_access_control_ids,
+        })
+    return cameras
+
+
+def _neighbor_rows(sections: object) -> Iterator[dict[str, Any]]:
+    """Yield the object rows of every «Соседние подъезды» section."""
+    for section in _dict_rows(sections):
+        if section.get("type") == _NEIGHBOR_SECTION_TYPE:
+            yield from _dict_rows(section.get("entities"))
+
+
+def _neighbor_camera_id(row: Mapping[str, Any]) -> str | None:
+    """Return the neighbor camera id as text, or `None` when there is no camera."""
+    camera_id = row.get("externalCameraId")
+    if isinstance(camera_id, bool) or not isinstance(camera_id, str | int):
+        return None
+    return str(camera_id) or None
+
+
+def _neighbor_video_allowed(row: Mapping[str, Any]) -> bool:
+    """Whether the app would play the neighbor video (not a paywall or a ban)."""
+    return row.get("allowVideo") is True and row.get("serviceActivated") is True
+
+
+def _camera_rank(camera: Mapping[str, Any]) -> int:
+    """Rank of the camera source for de-duplication; unknown sources go last."""
+    return _CAMERA_SOURCE_RANK.get(str(camera.get("source")), len(_CAMERA_SOURCE_RANK))
+
+
+class _PlaceScreens(NamedTuple):
+    """Скрытое пользователем по `/settings/screens` одного места."""
+
+    hidden_cameras: set[str]
+    hidden_entrances: set[str]
+    hidden_neighbors: set[str]
+    failed: bool
+
+
+@dataclass
+class _SectionsShape:
+    """Форма ответов `screen-sections` за опрос: счётчики и ключи, без значений.
+
+    Идентификаторы, имена и заголовки секций сюда не попадают: выгрузку
+    диагностики человек выкладывает в issue. Тип секции и ключи элемента
+    проходят ту же маску, что схема (`response_schema`): открыты только
+    перечисление и имя поля, ключ-номер или длинный тип — маской.
+    """
+
+    places: int = 0
+    sections_by_type: Counter[str] = field(default_factory=Counter)
+    neighbor_entities: int = 0
+    without_external_camera_id: int = 0
+    service_not_activated: int = 0
+    video_not_allowed: int = 0
+    skipped_by_tariff: int = 0
+    neighbor_cameras: int = 0
+    entity_keys: set[str] = field(default_factory=set)
+
+    def add(self, sections: list[Any]) -> None:
+        """Count one place answer."""
+        self.places += 1
+        for section in _dict_rows(sections):
+            self.sections_by_type[enum_or_mask(section.get("type"))] += 1
+        for row in _neighbor_rows(sections):
+            self._add_row(row)
+
+    def _add_row(self, row: Mapping[str, Any]) -> None:
+        self.neighbor_entities += 1
+        self.entity_keys.update(masked_key(key) for key in row)
+        self.service_not_activated += row.get("serviceActivated") is not True
+        self.video_not_allowed += row.get("allowVideo") is not True
+        if _neighbor_camera_id(row) is None:
+            self.without_external_camera_id += 1
+        elif not _neighbor_video_allowed(row):
+            self.skipped_by_tariff += 1
+        else:
+            self.neighbor_cameras += 1
+
+    def as_dict(self) -> dict[str, Any]:
+        """JSON-ready summary for diagnostics and the debug log."""
+        return {
+            "places": self.places,
+            "sections_by_type": dict(sorted(self.sections_by_type.items())),
+            "neighbor_entities": self.neighbor_entities,
+            "without_external_camera_id": self.without_external_camera_id,
+            "service_not_activated": self.service_not_activated,
+            "video_not_allowed": self.video_not_allowed,
+            "skipped_by_tariff": self.skipped_by_tariff,
+            "neighbor_cameras": self.neighbor_cameras,
+            "entity_keys": sorted(self.entity_keys),
+        }
+
+
 def _append_camera_entries(
     cameras: list[dict[str, Any]],
     place_id: str,
@@ -822,6 +1020,22 @@ def _append_camera_entries(
             "source": source,
             "hidden": bool(hidden_ids is not None and str(cid) in hidden_ids),
         })
+
+
+async def _sections_of(answer: Awaitable[Any]) -> Any:
+    """Unwrap the `screen-sections` envelope `{"sections": [...]}`.
+
+    Конверт снимается здесь, а не в `api.py`: до этого координатор пишет
+    ответ целиком для диагностики, и автор #117 по ней подтверждает и сам
+    ключ конверта. Пустой ответ — «секций нет», как и раньше; ответ не
+    объектом — отказ шага. Список внутри проверяет `_operator_list`.
+    """
+    body = await answer
+    if not body:
+        return []
+    if not isinstance(body, dict):
+        raise TypeError(f"screen-sections answer is {type(body).__name__}")
+    return body.get("sections")
 
 
 async def _operator_list(coro: Awaitable[object]) -> list[Any]:
@@ -934,6 +1148,68 @@ def _extract_screen_item_id(item: Any, drift: set[str]) -> str | None:
     return str(iid)
 
 
+def _extract_hidden_items_of_type(screens: Any, item_type: str) -> tuple[set[str], bool]:
+    """Hidden item IDs of `item_type` in any `/settings/screens` section, and validity.
+
+    Так ищется сосед (`NEIGHBORING_ENTRANCE`, id — `accessControlId`), чей
+    раздел известен только из APK. Элемент чужого или неизвестного типа
+    пропускается молча — по умолчанию сосед видим. Дрейф — только у
+    элемента этого типа без корректного `id`: форму корня и разделов
+    проверяет `_extract_hidden_ids`, и повтор дал бы ту же строку и тот же
+    отказ ещё раз.
+    """
+    result: set[str] = set()
+    drift: set[str] = set()
+    raw_screens, _ = _extract_screens_list(screens, set())
+    for screen in raw_screens:
+        _collect_typed_hidden_items(screen, item_type, drift, result)
+    _report_screens_drift(item_type, drift)
+    return result, not drift
+
+
+def _report_screens_drift(what: str, drift: set[str]) -> None:
+    """Say on debug which part of `/settings/screens` did not parse, without the body."""
+    if not drift:
+        return
+    # Молчать нельзя: иначе дрейф схемы оператора неотличим от «пользователь
+    # ничего не прятал», а последствие видимое — скрытые сущности вернутся в
+    # панель. Что не так и в каком разделе, без тела: в теле идентификаторы
+    # и раскладка видимости.
+    LOGGER.debug(
+        "Настройки видимости (%s): непонятная форма (%s) — учли, что смогли",
+        what,
+        ", ".join(sorted(drift)),
+    )
+
+
+def _collect_typed_hidden_items(
+    screen: Any,
+    item_type: str,
+    drift: set[str],
+    result: set[str],
+) -> None:
+    """Collect hidden item IDs of `item_type` from one section of any type.
+
+    `hidden` не списком в разделе соседей — дрейф: место становится
+    непригодным, и `_sync_visibility` не снимает скрытие соседей (A-116).
+    Отсутствующий `hidden` — законное «ничего не скрыто». У чужого раздела
+    тот же ввод видимость не ломает: его форму проверяет `_extract_hidden_ids`
+    своего раздела, а неизвестные разделы, как и раньше, не учитываются.
+    """
+    if not isinstance(screen, dict):
+        return
+    hidden = screen.get("hidden")
+    if not isinstance(hidden, list):
+        if "hidden" in screen and screen.get("type") == _NEIGHBOR_SCREEN_TYPE:
+            drift.add("hidden не список")
+        return
+    for item in hidden:
+        if not isinstance(item, dict) or item.get("type") != item_type:
+            continue
+        if (item_id := _extract_screen_item_id(item, drift)) is not None:
+            result.add(item_id)
+
+
 def _collect_screen_hidden_items(
     screen: Any,
     screen_type: str,
@@ -954,5 +1230,10 @@ def _collect_screen_hidden_items(
         drift.add("hidden не список")
         return
     for item in screen.get("hidden") or []:
+        if isinstance(item, dict) and item.get("type") == _NEIGHBOR_ITEM_TYPE:
+            # Сосед — другое пространство номеров: его `accessControlId` в
+            # чужом разделе скрыл бы тёзку-камеру или подъезд. Его ищет
+            # `_extract_hidden_items_of_type`.
+            continue
         if (item_id := _extract_screen_item_id(item, drift)) is not None:
             result.add(item_id)

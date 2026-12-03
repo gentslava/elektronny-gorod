@@ -65,6 +65,11 @@ async def async_get_config_entry_diagnostics(
             "balances": len(data.get("balances") or {}),
             "dnd": bool(data.get("dnd")),
         })
+    screen_sections = getattr(coordinator, "screen_sections", None)
+    if isinstance(screen_sections, dict):
+        # Форма `screen-sections` без значений (#117): счётчики по типам
+        # секций и ключи элемента соседа — для сверки живого ответа с APK.
+        coord_diag["screen_sections"] = screen_sections
     if isinstance(last_waf_block, dict):
         coord_diag["last_waf_block"] = {
             "at": last_waf_block.get("at"),

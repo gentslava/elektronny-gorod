@@ -59,7 +59,7 @@ grep 'TO_REDACT' custom_components/elektronny_gorod/diagnostics.py
 
 - До freeze выполнить security precheck; он закрывает только `SECURITY_PRECHECK_OK` и не заменяет независимый review.
 - Для `SECURITY_OK` финального candidate доступный `Edit` не используется: review строго read-only по base/head/tree. Отчёт фиксирует reviewer identity, `Participated in implementation: no` и scoped verdict.
-- Critical/Important нельзя deferred'ить. Findings исправляет implementer; после изменения candidate каждый обязательный reviewer выдаёт новый verdict на новый base/head/tree (глубина security re-review может быть delta-scoped).
+- Critical/Important нельзя deferred'ить. Findings исправляет implementer; после изменения candidate каждый обязательный reviewer выдаёт новый verdict на новый base/head/tree (глубина security re-review может быть delta-scoped). Сценарий в находке подкрепляй evidence достижимости (HAR, код APK, живой ответ, контракт HA); без него это вопрос, а не Critical/Important — `.agents/rules/diagnose-before-fix.md`, раздел «Достижимость сценария».
 
 ## Формат output
 

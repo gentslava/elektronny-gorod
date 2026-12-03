@@ -67,6 +67,10 @@ _MIME_HLS_CAMERA = "application/vnd.apple.mpegurl"
 _MIME_HLS_FRONTEND = "application/x-mpegURL"
 
 _CAMERA_SOURCES = ("intercom", "public")
+# Камера соседнего подъезда (#117) попадает в архив, только если оператор
+# разрешил скачивание записи (`videoDownloadAvailable`, APK 9.12.0): без него
+# приложение архив этой камеры не предлагает.
+_NEIGHBOR_SOURCE = "neighbor"
 
 _INTERCOM_RETENTION_DAYS = 14
 _OTHER_RETENTION_DAYS = 7
@@ -180,6 +184,14 @@ def _day_bounds(day: date) -> tuple[str, str]:
         .replace("+00:00", "Z")
     )
     return lower, upper
+
+
+def _has_archive(camera: dict[str, Any]) -> bool:
+    """Whether the camera archive is browsable through the media source."""
+    source = camera.get("source")
+    if source == _NEIGHBOR_SOURCE:
+        return camera.get("archive") is True
+    return source in _CAMERA_SOURCES
 
 
 def _uri(identifier: str = "") -> str:
@@ -669,7 +681,7 @@ class ElektronnyGorodMediaSource(MediaSource):
     def _place_cameras(self, coordinator: Any, place_id: str) -> list[dict]:
         cameras: list[dict] = []
         for camera in (coordinator.data or {}).get("cameras") or []:
-            if camera.get("source") not in _CAMERA_SOURCES:
+            if not _has_archive(camera):
                 continue
             if str(camera.get("place_id") or "") != place_id:
                 continue
@@ -731,7 +743,7 @@ class ElektronnyGorodMediaSource(MediaSource):
         if coordinator is None:
             return None
         for camera in (coordinator.data or {}).get("cameras") or []:
-            if camera.get("source") not in _CAMERA_SOURCES:
+            if not _has_archive(camera):
                 continue
             if str(camera.get("id") or "") != camera_id:
                 continue

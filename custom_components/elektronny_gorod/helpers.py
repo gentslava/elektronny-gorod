@@ -26,15 +26,24 @@ def append_unique(target_list, new_dict):
         target_list.append(new_dict)
 
 
-def dedupe_by_id(items: list[dict]) -> list[dict]:
-    seen_ids = set()
-    unique_by_id = []
+def dedupe_by_id(
+    items: list[dict], rank: Callable[[dict], int] | None = None
+) -> list[dict]:
+    """Keep one item per `id`, in the order of first appearance.
+
+    Without `rank` the first item wins. With `rank` the item with the lowest
+    rank wins and takes the place of the first one, so the winner does not
+    depend on which source or place listed the `id` first.
+    """
+    best: dict[str, dict] = {}
     for item in items:
         item_id = str(item.get("id"))
-        if item_id and item_id not in seen_ids:
-            unique_by_id.append(item)
-            seen_ids.add(item_id)
-    return unique_by_id
+        if not item_id:
+            continue
+        current = best.get(item_id)
+        if current is None or (rank is not None and rank(item) < rank(current)):
+            best[item_id] = item
+    return list(best.values())
 
 
 def normalize_login(typed: str) -> str:

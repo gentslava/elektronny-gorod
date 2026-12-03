@@ -80,6 +80,7 @@ def mock_api_class():
         instance.query_balance = AsyncMock(return_value={})
         instance.query_access_controls = AsyncMock(return_value=[])
         instance.query_cameras = AsyncMock(return_value=[])
+        instance.query_sections = AsyncMock(return_value=[])
         instance.query_public_cameras = AsyncMock(
             return_value=_make_public_cameras_response()
         )

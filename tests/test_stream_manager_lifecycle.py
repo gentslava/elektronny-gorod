@@ -53,6 +53,7 @@ def mock_api():
         api.query_balance = AsyncMock(return_value={})
         api.query_access_controls = AsyncMock(return_value=[])
         api.query_cameras = AsyncMock(return_value=[])
+        api.query_sections = AsyncMock(return_value=[])
         api.query_public_cameras = AsyncMock(
             return_value=[{
                 "id": int(CAMERA_ID),

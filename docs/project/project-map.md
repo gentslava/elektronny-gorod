@@ -1,4 +1,4 @@
-Status: Active Owner: Project Cartographer Agent Last reviewed: 2026-11-26 (A-92 HTTP, diagnostics and tests)
+Status: Active Owner: Project Cartographer Agent Last reviewed: 2026-12-01 (#117: response_schema.py, neighbor camera tests; 2026-11-26: A-92 HTTP, diagnostics and tests)
 
 Source files:
 - `custom_components/elektronny_gorod/**`
@@ -46,7 +46,7 @@ elektronny-gorod/
 ├── LICENSE                        ← MIT
 ├── README.md                      ← пользовательская документация (RU)
 ├── README.en_EN.md                ← пользовательская документация (EN)
-├── info.md                        ← краткая HACS feature/config card
+├── info.md                        ← краткий английский обзор (HACS его не показывает)
 ├── hacs.json                      ← HACS manifest
 ├── pyrightconfig.json             ← статический анализ: scope, подавления, интерпретатор
 │
@@ -92,6 +92,7 @@ elektronny-gorod/
 │   ├── device.py                  ← иерархия устройств: адрес как родитель (via_device_id)
 │   ├── entity_migration.py        ← стабильные unique_id + registry migration
 │   ├── diagnostics.py             ← redact-нутая diagnostics-выгрузка (S-08)
+│   ├── response_schema.py         ← обезличенная схема ответа оператора для diagnostics (#117)
 │   ├── helpers.py                 ← utils + auth crypto
 │   ├── user_agent.py              ← эмуляция Android-клиента
 │   ├── time.py                    ← timestamp helpers
@@ -144,7 +145,7 @@ elektronny-gorod/
 |---|---|---|
 | [`manifest.json`](../../custom_components/elektronny_gorod/manifest.json) | HA integration manifest: domain, version, iot_class, config_flow | поля JSON; версия обновляется release workflow |
 | [`hacs.json`](../../hacs.json) | HACS publishing: min HA version, zip release, country=RU | строки 1-7 |
-| [`info.md`](../../info.md) | краткий HACS feature/config overview, latest upgrade notice и ссылки на README/release notes | — |
+| [`info.md`](../../info.md) | краткий английский обзор возможностей и настройки со ссылками на README и release notes; текущий HACS его не показывает, карточка репозитория в HACS рендерит `README.md` | — |
 | [`README.md`](../../README.md) / [`README.en_EN.md`](../../README.en_EN.md) | полная пользовательская документация RU/EN | — |
 | [`website/`](../../website/) | статический продуктовый сайт; версия/release links синхронизируются по `website/docs/sync.md` | `index.html`, `src/data/project.ts` |
 | [`LICENSE`](../../LICENSE) | MIT | — |
@@ -167,7 +168,7 @@ elektronny-gorod/
 
 | Файл | Назначение | Особенности |
 |---|---|---|
-| [`coordinator.py`](../../custom_components/elektronny_gorod/coordinator.py) | `DataUpdateCoordinator` | `update_interval=5min`, `_async_update_data` → `{places, balances, cameras, locks}` (ADR-0002) |
+| [`coordinator.py`](../../custom_components/elektronny_gorod/coordinator.py) | `DataUpdateCoordinator` | `update_interval=5min`, `_async_update_data` → `{places, balances, cameras, locks}` (ADR-0002); камеры из домофонов, соседних подъездов (`screen-sections`, #117), `cameras` и `public/cameras` с рангом дублей intercom > place > public > neighbor |
 | [`api.py`](../../custom_components/elektronny_gorod/api.py) | REST endpoints: auth, profile, places, access controls, cameras, locks, balance, screens, finance, sanitized history DTO (`query_events`, `query_camera_events`), push-registration, SIP credentials, home invite (`create_home_invite`), temporary access `mh-temp-pass` (`query_temp_access_ttls`/`_controls`, `query_temp_passes`, `create_temp_pass`, `delete_temp_pass`, A-118) | использует shared `HTTP` (ADR-0008); history parsers не сохраняют backend `message`; ссылка временного доступа (`sharedLinkMessage`) под редакцией |
 | [`http.py`](../../custom_components/elektronny_gorod/http.py) | низкоуровневый HTTP | shared `async_get_clientsession(hass)` (ADR-0008); per-request copy headers; Bearer не шлётся на `/auth/*`; `redact_path()` в error log; распознавание ServicePipe/WAF block (`ServicePipeBlockError`, bounded read ≤64 KiB, `redact_request_id`, A-92) |
 | [`device.py`](../../custom_components/elektronny_gorod/device.py) | иерархия устройств | адрес регистрируется до forward-а платформ; `place_device_id` читает id из реестра со scope по entry; связь с адресом передаётся в конструктор `DeviceInfo` и пропускается вместо `None`, иначе связь стёрлась бы |
@@ -226,7 +227,8 @@ elektronny-gorod/
 | Файл | Назначение |
 |---|---|
 | [`_logging.py`](../../custom_components/elektronny_gorod/_logging.py) | `redact()` + `SENSITIVE_KEYS` + `redact_path()` (ADR-0004) |
-| [`diagnostics.py`](../../custom_components/elektronny_gorod/diagnostics.py) | `async_get_config_entry_diagnostics` + `TO_REDACT` (S-08/S-16); coordinator-снимок = только счётчики и redacted `last_waf_block` |
+| [`diagnostics.py`](../../custom_components/elektronny_gorod/diagnostics.py) | `async_get_config_entry_diagnostics` + `TO_REDACT` (S-08/S-16); coordinator-снимок = только счётчики, redacted `last_waf_block` и `screen_sections` (#117) |
+| [`response_schema.py`](../../custom_components/elektronny_gorod/response_schema.py) | обезличенная схема `screen-sections` и `settings/screens` по местам для diagnostics и debug-лога (#117): ключи, типы, длины, признак совпадения со своими id; значений нет, кроме `bool`/`null` и перечислений оператора |
 
 ### Утилиты
 
@@ -254,6 +256,9 @@ elektronny-gorod/
 | [`tests/test_camera_discovery.py`](../../tests/test_camera_discovery.py) | позднее появление camera ID: добавление без reload, привязка к Intercom, дедупликация обновлений, hidden/disabled policy и снятие listener при unload |
 | [`tests/test_entity_migration.py`](../../tests/test_entity_migration.py) | unit-тесты `_camera_new_uid`/`_lock_new_uid` + golden vector для `lock_unique_id` |
 | [`tests/test_logging_redact.py`](../../tests/test_logging_redact.py) | unit-тесты `_logging.redact()` + `redact_path()` |
+| [`tests/test_neighbor_cameras.py`](../../tests/test_neighbor_cameras.py) | камеры соседних подъездов (#117): сборка из `screen-sections`, фронт отказа, ранг дублей, скрытие, фоновая история, диагностика и сторож утечки значений |
+| [`tests/test_neighbor_camera_entities.py`](../../tests/test_neighbor_camera_entities.py) | устройство соседа под адресом без замка и событий, позднее появление, `hidden_by`, архив и resolve клипа |
+| [`tests/test_response_schema.py`](../../tests/test_response_schema.py) | края обезличенной схемы: дробные, ключи-номера, длинные перечисления, усечение списков, двойное совпадение id |
 | [`tests/test_diagnostics.py`](../../tests/test_diagnostics.py) | redaction secrets/options, non-sensitive preserved, coordinator counts-only, TO_REDACT ⊇ SENSITIVE_KEYS |
 | [`tests/test_http.py`](../../tests/test_http.py) | Bearer skip на auth + public device bootstrap, no-leak между запросами, PII redact в error log |
 | [`tests/test_visibility.py`](../../tests/test_visibility.py) | hidden_by sync (first_add, USER override, un-hide, re-add) |

@@ -39,10 +39,11 @@ kind: canonical-agent-role
 - 🔴 НЕ оставлять `print()` / реальный network.
 - 🔴 НЕ пропускать config_flow happy path (это обязательный Bronze blocker).
 - НЕ писать тесты только на existing behaviour без проверки спецификации.
+- 🔴 НЕ писать тесты под состояние без evidence достижимости: подставленное вручную невозможное значение закрепляет вымышленный контракт (`.agents/rules/diagnose-before-fix.md`, раздел «Достижимость сценария»).
 
 ## Final review mode
 
-При вызове как обязательный QA reviewer финального candidate не использовать `Edit`/`Write`: проверить base/head/tree read-only, соответствие тестов acceptance и отсутствие test anti-patterns. Зафиксировать identity, `Participated in implementation: no` и scoped verdict. Critical/Important нельзя deferred'ить. Findings исправляет implementer; после изменения candidate каждый обязательный reviewer выдаёт новый verdict на новый base/head/tree (глубина повторного review может быть delta-scoped).
+При вызове как обязательный QA reviewer финального candidate не использовать `Edit`/`Write`: проверить base/head/tree read-only, соответствие тестов acceptance и отсутствие test anti-patterns. Зафиксировать identity, `Participated in implementation: no` и scoped verdict. Critical/Important нельзя deferred'ить. Findings исправляет implementer; после изменения candidate каждый обязательный reviewer выдаёт новый verdict на новый base/head/tree (глубина повторного review может быть delta-scoped). Сценарий в находке подкрепляй evidence достижимости (HAR, код APK, живой ответ, контракт HA); без него это вопрос, а не Critical/Important — `.agents/rules/diagnose-before-fix.md`, раздел «Достижимость сценария».
 
 ## Формат output
 

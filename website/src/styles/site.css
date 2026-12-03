@@ -44,6 +44,29 @@ h2 {
   font-size: clamp(26px, 3.6vw, 40px);
 }
 
+/* Неразрывная группа заголовка («в Home Assistant» в H1): на строке целиком,
+   как с &nbsp;. На вьюпорте уже 348px группа (308px) шире колонки hero и
+   обрезалась его краем — там разрыв между Home и Assistant разрешён,
+   предлог «в» остаётся при слове через &nbsp;. */
+.nobr {
+  white-space: nowrap;
+}
+@media (max-width: 347px) {
+  .nobr {
+    white-space: normal;
+  }
+}
+
+/* «Поддерживается» в заголовке #compat (290px при 26px) шире колонки на
+   вьюпорте уже 356px и выталкивало страницу вбок. Только здесь и только для
+   этого заголовка включены переносы по слогам; остальные h2 не трогаем. */
+@media (max-width: 355px) {
+  #compat h2 {
+    -webkit-hyphens: auto;
+    hyphens: auto;
+  }
+}
+
 h3 {
   font-family: var(--font-text);
   font-weight: 700;
@@ -359,6 +382,20 @@ section {
   color: var(--deep-ink-2);
 }
 
+/* Чип-ссылка — переход на страницу оператора */
+a.chip {
+  text-decoration: none;
+  transition: border-color 0.18s ease, color 0.18s ease;
+}
+a.chip:hover {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+.deep a.chip:hover {
+  border-color: var(--deep-ink-2);
+  color: var(--deep-ink);
+}
+
 /* ============ Hero ============ */
 
 .hero {
@@ -384,8 +421,10 @@ section {
   align-items: center;
 }
 
+/* Заголовок несёт поисковый ключ и поэтому длинный: кегль ниже, чем был у
+   короткого слогана, чтобы на desktop он укладывался в 3–4 строки. */
 .hero h1 {
-  font-size: clamp(30px, 4.6vw, 54px);
+  font-size: clamp(28px, 3.7vw, 44px);
   font-weight: 700;
   margin-bottom: 20px;
   color: var(--deep-ink);
@@ -394,6 +433,12 @@ section {
 .hero .lead {
   color: var(--deep-ink-2);
   margin-bottom: 28px;
+}
+
+/* Слоган над заголовком: на глубокой сцене обычный акцент светлой темы
+   слишком тёмный для мелкого текста. */
+.hero .kicker {
+  color: var(--deep-accent);
 }
 
 .hero-ctas {
@@ -603,7 +648,8 @@ section {
   top: clamp(76px, calc(50svh - 330px), 40vh);
 }
 
-.sc-stage-col .stage {
+.sc-stage-col .stage,
+.sc-inline .stage {
   box-shadow: 0 18px 50px rgba(14, 16, 20, 0.24);
 }
 
@@ -635,20 +681,52 @@ section {
   color: var(--deep-ink);
 }
 
+/* Карточка под текстом шага — только для узкой раскладки (≤ 920px).
+   Высота зарезервирована по фазе до монтирования: в Safari нет scroll
+   anchoring, и выросшие карточки сдвинули бы страницу под читателем
+   (например, при переходе по якорю ниже секции). Значения сняты с
+   production-карточки: видео 16:9 (56.25cqw) + фиксированная часть, с запасом
+   2px. На контейнере уже 294px карточка переносит адрес и кнопки: idle выше
+   на ~35px, разговор — ещё на ряд кнопок. */
+.sc-inline {
+  display: none;
+  container-type: inline-size;
+}
+.sc-step[data-phase="ringing"] .sc-inline .stage {
+  min-height: calc(56.25cqw + 423px);
+}
+.sc-step[data-phase="active"] .sc-inline .stage,
+.sc-step[data-phase="ended"] .sc-inline .stage {
+  min-height: calc(56.25cqw + 411px);
+}
+@container (max-width: 293px) {
+  .sc-inline .stage {
+    min-height: 333px;
+  }
+  .sc-step[data-phase="active"] .sc-inline .stage {
+    min-height: calc(56.25cqw + 533px);
+  }
+}
+
 @media (max-width: 920px) {
   .scenario-grid {
     grid-template-columns: 1fr;
   }
+  /* Липкая сцена в потоке над шагами перекрывала текст, а её рост при смене
+     фазы сдвигал шаги и зацикливал выбор шага. Здесь у каждого шага своя
+     карточка, выбора по скроллу нет — все шаги читаемы сразу. */
   .sc-stage-col {
-    order: -1;
-    top: 68px;
-    z-index: 5;
-    max-width: 390px;
-    margin-inline: auto;
-    width: 100%;
+    display: none;
   }
   .sc-step {
-    min-height: 52vh;
+    min-height: 0;
+    opacity: 1;
+  }
+  .sc-inline {
+    display: block;
+    width: 100%;
+    max-width: 390px;
+    margin-top: 20px;
   }
 }
 
@@ -862,7 +940,9 @@ section {
 
 .hood-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  /* min(…, 100%): на узком экране колонка не шире контейнера (иначе
+     фиксированный минимум 300px выталкивал строки за край страницы). */
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
   gap: 0 clamp(24px, 4vw, 56px);
   margin: 0;
 }
@@ -899,6 +979,14 @@ section {
   padding: 1px 6px;
   border-radius: 5px;
   white-space: nowrap;
+}
+/* Неразрывные имена (camera.*_intercom_call, elektronny_gorod.answer) шире
+   колонки описания на самых узких экранах — там им разрешено переноситься. */
+@media (max-width: 480px) {
+  .hood-row dd code {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }
 
 /* ============ Автоматизации ============ */
@@ -1073,7 +1161,11 @@ section {
 
 @media (max-width: 860px) {
   .auto-hero-grid {
-    grid-template-columns: 1fr;
+    /* minmax(0, …), а не 1fr: у 1fr минимум — min-content содержимого, и
+       самая длинная строка YAML в <pre> (white-space: pre) растягивала трек
+       до 472px, а с ним пуш-сцену, разбор и табы — за край страницы. Сам
+       <pre> прокручивается по горизонтали, ширину ему даёт трек. */
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -1096,7 +1188,9 @@ section {
 
 @media (max-width: 840px) {
   .flow-row.has-viz {
-    grid-template-columns: 1fr;
+    /* minmax(0, …): иначе раскрытый YAML (<pre>, white-space: pre) задаёт
+       минимум трека и растягивает рецепт за край страницы. */
+    grid-template-columns: minmax(0, 1fr);
   }
   .flow-viz {
     max-width: 340px;
@@ -1855,6 +1949,12 @@ section {
 .faq-list .faq-a p:last-child {
   margin-bottom: 0;
 }
+/* Имена сервисов (elektronny_gorod.create_home_invite) — одно слово без точек
+   переноса; на 320px оно шире ответа и выталкивало страницу вбок. Рвётся
+   только то, что не помещается в строку целиком. */
+.faq-list .faq-a code {
+  overflow-wrap: anywhere;
+}
 
 .notworking {
   margin-top: 48px;
@@ -1914,6 +2014,78 @@ section {
   justify-content: center;
   gap: 12px;
   margin-top: 34px;
+}
+
+/* ============ Страницы операторов ============ */
+
+/* Тот же hero, но на высоту контента: живой сцены нет, вместо неё снимок. */
+.hero-sub {
+  min-height: 0;
+}
+
+.tablet > img {
+  border-radius: 12px;
+  width: 100%;
+}
+
+.crumbs ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  list-style: none;
+  margin: 0 0 22px;
+  padding: 0;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--deep-ink-2);
+}
+.crumbs li + li::before {
+  content: "/";
+  margin-right: 8px;
+  opacity: 0.6;
+}
+.crumbs a {
+  color: var(--deep-ink-2);
+}
+.crumbs a:hover {
+  color: var(--deep-ink);
+}
+
+.steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(20px, 3vw, 36px);
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+.steps li {
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+  counter-increment: step;
+}
+.steps li::before {
+  content: "0" counter(step);
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--ink-3);
+  margin-bottom: 6px;
+}
+.steps h3 {
+  font-size: 17.5px;
+  margin-bottom: 6px;
+}
+.steps p {
+  color: var(--ink-2);
+  font-size: 15px;
+}
+
+@media (max-width: 760px) {
+  .steps {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* ============ Футер ============ */
