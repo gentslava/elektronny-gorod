@@ -353,7 +353,7 @@ async def test_remove_entry_deletes_fcm_repair_issue(
     """Удаление config entry не оставляет orphan persistent issue.
 
     Issue привязан к записи (`config_entry_id`), и снимает его ядро при
-    удалении записи — своей уборки в `async_remove_entry` нет.
+    удалении записи; уборка в `async_remove_entry` — только для issue из 4.x.
     """
     entry = _entry_for_removal(hass)
     async_create_fcm_repair_issue(hass, entry)
@@ -366,6 +366,36 @@ async def test_remove_entry_deletes_fcm_repair_issue(
 
     assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
     mock_remove_entry_api.return_value.unregister_push_device.assert_awaited_once()
+
+
+async def test_remove_entry_deletes_unbound_fcm_repair_issue_from_4x(
+    hass: HomeAssistant, mock_remove_entry_api
+) -> None:
+    """Issue из 4.x без `config_entry_id` тоже снимается при удалении записи.
+
+    В 4.1.0 persistent issue создавался без привязки к записи, а ядро при
+    удалении снимает только issue с совпадающим `config_entry_id`.
+    """
+    entry = _entry_for_removal(hass)
+    issue_id = fcm_repair_issue_id(entry.entry_id)
+    # Ровно как в 4.1.0: те же id и translation_key, но без config_entry_id.
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        issue_id,
+        is_fixable=False,
+        is_persistent=True,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key="fcm_receiver_unavailable",
+        translation_placeholders={"entry_title": entry.title},
+    )
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
+    assert issue is not None
+    assert issue.config_entry_id is None
+
+    await hass.config_entries.async_remove(entry.entry_id)
+
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
 
 
 async def test_reload_keeps_live_fcm_repair_issue(hass: HomeAssistant) -> None:

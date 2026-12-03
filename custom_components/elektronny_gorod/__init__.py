@@ -1190,6 +1190,14 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         # dependency receiver whose shutdown was not confirmed.
         registry.pop(entry.entry_id)
 
+    # Уборка данных 4.x: там persistent FCM-issue создавался без
+    # `config_entry_id`, и ядро, снимающее при удалении только issue своей
+    # записи, такой не тронет. Он уходит сам лишь на здоровом тике приёмника
+    # или при пересоздании, а запись могут удалить раньше — например, после
+    # обновления в `ConfigEntryNotReady` или с отказом в токене. Вызов
+    # идемпотентен: привязанный issue к этому моменту уже может быть снят.
+    async_delete_fcm_repair_issue(hass, entry.entry_id)
+
     try:
         user_agent = UserAgent()
         user_agent.from_json(json.loads(entry.data[CONF_USER_AGENT]))
