@@ -57,14 +57,16 @@ const FAQ_ITEM =
 /**
  * Вопросы и ответы из видимых `<details>` страницы. Видимый FAQ — единственный
  * источник: JSON-LD повторяет его при каждой сборке, а не правится рядом.
- * Блок, не подходящий под разметку FAQ, роняет сборку, а не пропадает молча.
+ * Вопрос FAQ — голый `<details>` без атрибутов; раскрывающиеся блоки сайта
+ * (сценарии, «Не работает») всегда несут class и в FAQ не попадают. Голый
+ * блок, не подходящий под разметку FAQ, роняет сборку, а не пропадает молча.
  */
 export function extractFaq(html: string): FaqEntry[] {
   const entries = [...html.matchAll(FAQ_ITEM)].map((m) => ({
     question: htmlToText(m[1] ?? ""),
     answer: htmlToText(m[2] ?? ""),
   }));
-  const blocks = html.match(/<details[\s>]/g)?.length ?? 0;
+  const blocks = html.match(/<details>/g)?.length ?? 0;
 
   if (blocks !== entries.length) {
     throw new Error(

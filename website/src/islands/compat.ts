@@ -4,7 +4,9 @@ import {
   DEVICE_FEATURES,
   VERDICT_LABELS,
   checkCompatibility,
+  groupItems,
   type Device,
+  type FeatureId,
   type HaVersion,
 } from "../data/compatibility";
 import { project } from "../data/project";
@@ -15,6 +17,19 @@ const DEVICE_ICONS: Record<Device, IconName> = {
   camera: "cctv",
   lock: "gate",
 };
+
+const FEATURE_ICONS: Record<FeatureId, [IconName, string]> = {
+  video: ["video", "var(--accent)"],
+  "doorbell-event": ["bell", "var(--warn)"],
+  "open-door": ["key", "var(--success)"],
+  history: ["book", "var(--ink-2)"],
+  audio: ["volume", "var(--accent)"],
+  talk: ["mic", "var(--success)"],
+  rtsp: ["grid", "var(--ink-2)"],
+  "motion-history": ["image", "var(--ink-2)"],
+};
+
+const GROUP_ICONS = { ready: "zap", setup: "sliders" } as const;
 
 export function initCompat(): void {
   const form = document.getElementById("compat-form") as HTMLFormElement | null;
@@ -83,30 +98,45 @@ export function initCompat(): void {
     // Равенство операторов уже объяснено в lead секции.
     if (report.blocked || version.value === "unknown") result.appendChild(summary);
 
-    const list = document.createElement("div");
-    list.className = "verdicts";
-    for (const item of report.items) {
-      const row = document.createElement("details");
-      row.className = `v v-${item.verdict}`;
-      const head = document.createElement("summary");
-      head.className = "v-head";
-      const dot = document.createElement("i");
-      dot.className = "v-dot";
-      dot.setAttribute("aria-hidden", "true");
-      const name = document.createElement("span");
-      name.className = "v-label";
-      name.textContent = item.label;
-      const verdict = document.createElement("em");
-      verdict.className = "verdict";
-      verdict.textContent = VERDICT_LABELS[item.verdict];
-      const note = document.createElement("p");
-      note.className = "note";
-      note.textContent = item.note;
-      head.append(dot, name, verdict);
-      row.append(head, note);
-      list.appendChild(row);
+    for (const group of groupItems(report.items)) {
+      const block = document.createElement("div");
+      block.className = `v-group v-group-${group.group}`;
+      const title = document.createElement("h3");
+      title.className = "v-group-title";
+      title.innerHTML = icon(GROUP_ICONS[group.group]);
+      title.append(group.title);
+      const list = document.createElement("div");
+      list.className = "verdicts";
+      for (const item of group.items) {
+        const row = document.createElement("details");
+        row.className = `v v-${item.verdict}`;
+        const head = document.createElement("summary");
+        head.className = "v-head";
+        const [featureIcon, color] = FEATURE_ICONS[item.feature];
+        const mark = document.createElement("span");
+        mark.className = "ic v-ic";
+        mark.style.setProperty("--c", color);
+        mark.innerHTML = icon(featureIcon);
+        const name = document.createElement("span");
+        name.className = "v-label";
+        name.textContent = item.label;
+        head.append(mark, name);
+        const need = VERDICT_LABELS[item.verdict];
+        if (need) {
+          const verdict = document.createElement("span");
+          verdict.className = "verdict";
+          verdict.textContent = need;
+          head.appendChild(verdict);
+        }
+        const note = document.createElement("p");
+        note.className = "note";
+        note.textContent = item.note;
+        row.append(head, note);
+        list.appendChild(row);
+      }
+      block.append(title, list);
+      result.appendChild(block);
     }
-    result.appendChild(list);
   };
   version.addEventListener("change", render);
   render();

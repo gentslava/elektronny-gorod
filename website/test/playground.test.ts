@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildYaml, CALL_STEPS, initPlayground, STORY } from "../src/islands/playground";
+import { buildYaml, CALL_STEPS, DEVICE_WIDTH, deviceZoom, initPlayground, STORY } from "../src/islands/playground";
 import { readSite } from "./render";
 import { AUTOMATIONS } from "../src/data/automations";
 import { loadCardBundle } from "../src/demo/ha-stubs";
@@ -40,6 +40,19 @@ describe("общая карточка рассказа и конфигурато
       expect(recipe.yaml).toContain(text);
       expect(html).toContain(text);
     }
+  });
+});
+
+describe("устройства конфигуратора", () => {
+  it("рисуют карточку в настоящей ширине экрана и уменьшают её под колонку", () => {
+    // Раскладка карточки зависит от её ширины: телефон < 700 ≤ планшет < 1100 ≤ панель.
+    expect(DEVICE_WIDTH.phone).toBeLessThan(700);
+    expect(DEVICE_WIDTH.tablet).toBeGreaterThanOrEqual(760);
+    expect(DEVICE_WIDTH.tablet).toBeLessThan(1100);
+    expect(DEVICE_WIDTH.panel).toBeGreaterThanOrEqual(1100);
+    expect(deviceZoom("phone", 566)).toBe(1);
+    expect(deviceZoom("panel", 566)).toBeCloseTo(566 / 1280);
+    expect(deviceZoom("tablet", 0)).toBe(1);
   });
 });
 

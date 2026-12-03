@@ -1,5 +1,6 @@
 // На десктопе этап звонка выбирается скроллом; на телефоне — в конфигураторе.
 import { DemoHost } from "../demo/demo-host";
+import { fadeIn } from "../lib/motion";
 import { safe } from "../lib/page";
 import type { DemoPhase } from "../demo/scenario";
 
@@ -110,6 +111,7 @@ export async function initScenario(): Promise<void> {
   let ready = false;
   let current: HTMLElement | undefined;
   let revision = 0;
+  let pushOn = false;
   let mounting = 0;
   const apply = (step: HTMLElement): void => {
     if (!host || step === current) return;
@@ -117,10 +119,53 @@ export async function initScenario(): Promise<void> {
     steps.forEach((s) => s.classList.toggle("current", s === step));
     const view = stepView(step.dataset);
     const seq = ++revision;
-    void showStep(host, view, () => seq !== revision);
-    if (push) push.hidden = !view.push;
-    shell?.classList.toggle("push-on", view.push);
+    const stale = (): boolean => seq !== revision;
+    const card = host;
+    const showPush = (): void => {
+      pushOn = view.push;
+      shell?.classList.toggle("push-on", view.push);
+      if (!push) return;
+      if (view.push || push.hidden || !push.animate) {
+        push.hidden = !view.push;
+        return;
+      }
+      // Пуш уходит вверх и тает, пока под ним проявляется экран вызова.
+      const out = push.animate({ opacity: [1, 0], transform: ["none", "translateY(-12px)"] }, { duration: 240, easing: "ease-in", fill: "forwards" });
+      const hide = (): void => {
+        out.cancel();
+        if (!stale()) push.hidden = true;
+      };
+      out.onfinish = hide;
+      setTimeout(hide, 320);
+    };
+    // Сигнал по нити доходит до текущего шага.
+    const index = steps.indexOf(step);
+    const wrap = section.querySelector<HTMLElement>(".wrap");
+    if (wrap) {
+      const top = step.getBoundingClientRect().top - wrap.getBoundingClientRect().top;
+      wrap.style.setProperty("--signal", `${Math.round(top + 52)}px`);
+    }
+    steps.forEach((s, i) => s.classList.toggle("passed", i < index));
+    // Этапы звонка карточка меняет внутри себя. Когда звонок появляется
+    // (или уходит обратно в ожидание), прежний экран остаётся, пока новая
+    // карточка не нарисована, — затем за один кадр подменяется ею.
+    if ((card.getPhase() === "idle") === (view.phase === "idle")) {
+      showPush();
+      void showStep(card, view, stale);
+      return;
+    }
+    void (async () => {
+      await showStep(card, view, stale);
+      await card.rendered();
+      if (stale()) return;
+      // Под пушем экран приглушён: он сам разгорается CSS-переходом.
+      // Без пуша новая карточка проявляется из прозрачности.
+      const dimmed = pushOn;
+      showPush();
+      if (!dimmed && !view.push) fadeIn(stage);
+    })();
   };
+
   const pick = (): void => {
     if (!ready || mq.matches) return;
     const center = innerHeight / 2;

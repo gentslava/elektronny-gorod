@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 
 import { project } from "../src/data/project";
 import { PAGES, SITE_URL, VERIFICATION } from "../seo/config";
-import { htmlToText, seo } from "../seo/plugin";
+import { extractFaq, htmlToText, seo } from "../seo/plugin";
 import {
   configPlugins,
   findPlugin,
@@ -99,7 +99,8 @@ describe("JSON-LD", () => {
   it.each(rendered)("$page.file: FAQPage повторяет видимые вопросы", ({ source, html }) => {
     // Видимые вопросы читаются из исходника отдельно от плагина: так тест
     // ловит и потерю вопроса трансформацией, и её ручное дублирование.
-    const visible = [...source.matchAll(/<summary>([\s\S]*?)<\/summary>/g)].map(
+    // Вопрос — голый <details>; блоки с class (сценарии, «Не работает») — нет.
+    const visible = [...source.matchAll(/<details>\s*<summary>([\s\S]*?)<\/summary>/g)].map(
       (m) => htmlToText(m[1] ?? ""),
     );
     const [faq, ...rest] = byType(html, "FAQPage");
@@ -144,6 +145,12 @@ describe("JSON-LD", () => {
     expect(() =>
       hook("<head></head><details><summary>Вопрос</summary><p>ответ</p></details>"),
     ).toThrow(/FAQ/);
+  });
+
+  it("раскрывающиеся блоки с class не попадают в FAQ", () => {
+    const html = `<details><summary>Вопрос</summary><div class="faq-a"><p>Ответ</p></div></details>
+      <details class="row notworking"><summary>Не работает</summary><div class="body"><p>шаги</p></div></details>`;
+    expect(extractFaq(html)).toEqual([{ question: "Вопрос", answer: "Ответ" }]);
   });
 
   it.each(rendered.filter(({ page }) => page.path))(

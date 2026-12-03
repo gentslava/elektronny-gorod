@@ -1,6 +1,7 @@
 // Общая модель карточки: мобильный рассказ и десктопные настройки.
 import { DemoHost } from "../demo/demo-host";
 import { bindCopyButton, IC_CHECK, IC_COPY } from "../lib/code-block";
+import { fadeIn } from "../lib/motion";
 import { initSegments } from "../lib/segment";
 import { showStep, stepView } from "./scenario";
 
@@ -12,6 +13,18 @@ export const STORY: Record<CallStep, readonly [string, string, string]> = {
   door: ["Открываете дверь", "Сдвиньте ключ вправо. Отвечать не обязательно — например, если пришёл курьер.", "lock.unlock"],
   ended: ["Звонок закончился", "Он сохранился в истории звонков. Если вы настроили сценарии, они уже сработали.", "event: ended"],
 };
+/**
+ * Настоящая ширина экрана устройства. Карточка выбирает раскладку по своей
+ * ширине (container query), поэтому рисуем её в этой ширине и уменьшаем
+ * через zoom под колонку — иначе планшет и панель не отличить.
+ */
+export const DEVICE_WIDTH = { phone: 390, tablet: 820, panel: 1280 } as const;
+export type Device = keyof typeof DEVICE_WIDTH;
+/** Во сколько раз уменьшить экран устройства, чтобы он поместился в колонку. */
+export function deviceZoom(device: Device, available: number): number {
+  return available > 0 ? Math.min(1, available / DEVICE_WIDTH[device]) : 1;
+}
+
 export function buildYaml(layout: "full" | "compact"): string {
   return ["type: custom:eg-intercom-call-card", ...(layout === "compact" ? ["layout: compact"] : []),
     "camera: camera.YOUR_INTERCOM_intercom_call", "doorbells:",
@@ -31,6 +44,18 @@ export async function initPlayground(): Promise<void> {
   const copy = document.getElementById("pg-yaml-copy") as HTMLButtonElement | null;
   if (!stage || !frame || !reserve || !zone || !status || !story || !controls || !yamlCode || !copy) return;
   let layout: "full" | "compact" = "full";
+  let device: Device = "phone";
+  const mobile = matchMedia("(max-width: 720px)");
+  // На телефоне карточка всегда во всю ширину; zoom нужен только десктопу.
+  const fit = (): void => {
+    if (mobile.matches) {
+      frame.style.width = "";
+      frame.style.zoom = "";
+      return;
+    }
+    frame.style.width = `${DEVICE_WIDTH[device]}px`;
+    frame.style.zoom = String(deviceZoom(device, reserve.clientWidth));
+  };
   let step: CallStep = "ringing";
   let sequence = 0;
   let flow: number | undefined;
@@ -48,6 +73,7 @@ export async function initPlayground(): Promise<void> {
     controls.querySelector<HTMLInputElement>('input[name="pg-phase"]')?.closest(".seg")?.dispatchEvent(new Event("segment-sync"));
     yamlCode.textContent = buildYaml(layout);
   };
+  // Этапы звонка карточка меняет внутри себя: без мигания всей карточки.
   const apply = async (next: CallStep): Promise<void> => {
     clearTimeout(flow);
     step = next;
@@ -101,9 +127,12 @@ export async function initPlayground(): Promise<void> {
     let max = 0;
     try {
       await sample.mount();
-      const widths = matchMedia("(max-width: 720px)").matches ? [width] : [...new Set([Math.min(380, width), Math.min(600, width), width])];
-      for (const w of widths) {
+      const sizes = mobile.matches
+        ? [{ w: width, zoom: 1 }]
+        : (Object.keys(DEVICE_WIDTH) as Device[]).map((d) => ({ w: DEVICE_WIDTH[d], zoom: deviceZoom(d, width) }));
+      for (const { w, zoom } of sizes) {
         probe.style.width = `${w}px`;
+        probe.style.zoom = String(zoom);
         for (const l of ["full", "compact"] as const) {
           sample.setLayout(l);
           for (const next of CALL_STEPS) {
@@ -123,7 +152,12 @@ export async function initPlayground(): Promise<void> {
   controls.addEventListener("change", (e) => {
     const input = e.target as HTMLInputElement;
     if (input.name === "pg-phase") void apply(input.value as CallStep);
-    else if (input.name === "pg-device") frame.dataset.device = input.value;
+    else if (input.name === "pg-device") {
+      device = input.value as Device;
+      frame.dataset.device = device;
+      fit();
+      fadeIn(frame);
+    }
     else if (input.name === "pg-layout") {
       layout = input.value === "compact" ? "compact" : "full";
       // Новый экземпляр должен увидеть живой звонок перед ended: иначе
@@ -142,7 +176,8 @@ export async function initPlayground(): Promise<void> {
       });
     }
   });
-  new ResizeObserver(() => void measure()).observe(reserve);
+  new ResizeObserver(() => { fit(); void measure(); }).observe(reserve);
+  mobile.addEventListener("change", fit);
   await document.fonts.ready;
   await measure();
 }

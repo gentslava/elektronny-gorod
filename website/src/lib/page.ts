@@ -6,6 +6,7 @@ import { initTheme } from "./theme";
 import { initReveal } from "./reveal";
 import { track, type SiteEvent } from "./track";
 import { initSegments } from "./segment";
+import { initDisclosure } from "./motion";
 
 /** Сбой одной части не ломает страницу. */
 export function safe(name: string, fn: () => void | Promise<void>): void {
@@ -28,7 +29,8 @@ export function initPage(): void {
   safe("reveal", initReveal);
   safe("segments", initSegments);
   safe("menu", initMenu);
-  safe("accordions", initAccordions);
+  safe("disclosure", initDisclosure);
+  safe("faq", initFaqMore);
 
   // Продуктовые события: клики по элементам с data-track.
   document.addEventListener("click", (e) => {
@@ -88,15 +90,7 @@ function initMenu(): void {
   });
 }
 
-function initAccordions(): void {
-  document.querySelectorAll<HTMLButtonElement>(".accordion-head").forEach((button) => {
-    const body = document.getElementById(button.getAttribute("aria-controls") ?? "");
-    if (!body) return;
-    button.addEventListener("click", () => {
-      body.hidden = !body.hidden;
-      button.setAttribute("aria-expanded", String(!body.hidden));
-    });
-  });
+function initFaqMore(): void {
   const faq = document.querySelector(".faq-list");
   if (!faq) return;
   const questions = [...faq.querySelectorAll<HTMLDetailsElement>("details")];
@@ -116,7 +110,11 @@ function initAccordions(): void {
   more.setAttribute("aria-expanded", "false");
   more.addEventListener("click", () => {
     const show = more.getAttribute("aria-expanded") !== "true";
-    questions.slice(5).forEach((el) => (el.hidden = !show));
+    questions.slice(5).forEach((el, i) => {
+      el.hidden = !show;
+      if (show) el.style.setProperty("--i", String(i));
+      el.classList.toggle("appear", show);
+    });
     more.setAttribute("aria-expanded", String(show));
     more.textContent = show ? "Свернуть вопросы" : moreLabel;
   });
