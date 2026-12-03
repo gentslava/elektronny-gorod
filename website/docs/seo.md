@@ -55,6 +55,7 @@
 - `robots.txt` — разрешает обход и указывает `Sitemap: https://gentslava.github.io/elektronny-gorod/sitemap.xml`;
 - `yandex_bdee252d909ceab3.html` — подтверждение прав в Яндекс.Вебмастере на `gentslava.github.io`. **Удалять или переименовывать его нельзя**, по той же причине, что и файл Google;
 - `index.html` — страница проектов со ссылками на главную и обе страницы операторов, чтобы роботы находили их и с корня хоста.
+- `favicon.ico`, `icon-192.png`, `apple-touch-icon.png` и разметка `WebSite` с названием «Домофон в Home Assistant». **Иконку и название сайта в выдаче Google берёт только с главной хоста**, иконка из подпапки проекта не используется, SVG не поддерживается. Без них выдача показывала глобус и «GitHub Pages documentation». Иконки — растровые копии `public/favicon.svg`; `og:site_name` страниц проекта совпадает с названием.
 
 Поэтому `VERIFICATION.yandex` пуст — мета-тег не нужен. При смене адреса сайта ссылку на sitemap в `robots.txt` и ссылки в `index.html` корневого репозитория обновить вместе с `SITE_URL`.
 

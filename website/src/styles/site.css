@@ -108,8 +108,8 @@ section { padding-block: var(--sec) 0; scroll-margin-top: 84px; }
 .ntf { position: relative; z-index: 1; border-radius: 26px; padding: 14px 16px 6px; background: var(--notification); box-shadow: 0 20px 44px -18px rgba(0, 0, 0, 0.5); }
 .ntf-under { position: absolute; left: 16px; right: 16px; bottom: 0; height: 40px; border-radius: 0 0 22px 22px; background: var(--notification); opacity: 0.45; }
 .ntf-h { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-2); }
-.ntf-h .ha { width: 20px; height: 20px; border-radius: 50%; background: #18bcf2; display: grid; place-items: center; color: white; }
-.ntf-h .ha svg { width: 12px; height: 12px; }
+.ntf-h .ha, .push-app .ha { width: 20px; height: 20px; border-radius: 50%; background: #18bcf2; display: grid; place-items: center; color: white; }
+.ntf-h .ha svg, .push-app .ha svg { width: 12px; height: 12px; }
 .ntf-h .chv { margin-left: auto; color: var(--ink-3); }
 .ntf-t { margin-top: 10px; font-size: 15.5px; font-weight: 600; }
 .ntf-s { margin-top: 2px; font-size: 14.5px; color: var(--ink-2); }
