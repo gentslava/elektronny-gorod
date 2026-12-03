@@ -1,4 +1,4 @@
-Status: Active Owner: Lead Architect Agent Last reviewed: 2026-12-01 (#117: A-18 revised, PR #118 merged as `214ab9f`: A-152 resolved; 2026-11-30: PR #115 merged as `3b90d4f`: A-55, A-128..A-140, A-147..A-149 resolved; pre-release review 4.1.0..2d065a9: A-129..A-146, A-55/A-128 remediation in fix/pre-5.0-hardening, A-127 reconciled with master 2d065a9; review round 1: A-136 absolute session lifetime, A-138 test wait, A-129 answer past the window; CodeRabbit on PR #115: A-128 non-list answer, A-136 eviction of expired sessions; HA 2026.11/2026.12 compatibility: A-147..A-150)
+Status: Active Owner: Lead Architect Agent Last reviewed: 2026-12-03 (HA 2026.12 minimum slice B on `feat/ha-2026-12-minimum-r2`: A-150 and A-140 remainder REMEDIATION-IN-REVIEW; 2026-12-01: #117: A-18 revised, PR #118 merged as `214ab9f`: A-152 resolved; 2026-11-30: PR #115 merged as `3b90d4f`: A-55, A-128..A-140, A-147..A-149 resolved; pre-release review 4.1.0..2d065a9: A-129..A-146, A-55/A-128 remediation in fix/pre-5.0-hardening, A-127 reconciled with master 2d065a9; review round 1: A-136 absolute session lifetime, A-138 test wait, A-129 answer past the window; CodeRabbit on PR #115: A-128 non-list answer, A-136 eviction of expired sessions; HA 2026.11/2026.12 compatibility: A-147..A-150)
 
 Source files:
 - `custom_components/elektronny_gorod/**`
@@ -1518,12 +1518,13 @@ Quality gates:
 
 ### A-140. Current-плечо CI ставило бету HA, тесты remux пропускались
 
-- **Status:** ✅ **RESOLVED** — в `master` через [PR #115](https://github.com/gentslava/elektronny-gorod/pull/115) (merge `3b90d4f`; `6c063a3`, `4e5df4a`, `cf6d2da`, `5b69c04`).
+- **Status:** 🟡 **REMEDIATION-IN-REVIEW** (остаток) — основное в `master` через [PR #115](https://github.com/gentslava/elektronny-gorod/pull/115) (merge `3b90d4f`; `6c063a3`, `4e5df4a`, `cf6d2da`, `5b69c04`); CI-only стаб `typings/voluptuous` удалён и проверяемое ядро переведено на выпущенный HA 2026.12.0 в `85d1319` (ветка `feat/ha-2026-12-minimum-r2`, pending merge).
 - **Severity:** **P2** — gate «current HA» проверял не выпущенное ядро, а часть архива не проверялась вовсе.
 - **Area:** `.github/workflows/python-tests.yaml`, `tests/test_device_hierarchy.py`, `tests/test_archive_hls.py`.
 - **Evidence:** пин PHC current-плеча фактически ставил HA 2026.9.0b6 (бету). PyAV в CI не ставилась, и remux-тесты `test_archive_hls.py` уходили в `importorskip`. На HA 2026.10 падали два теста: сверка владельца устройства через `primary_config_entry` и гонка в `test_async_ensure_archive_pyav_paths` (ожидание через `sleep(0)` вместо самой пробы PyAV). pyright-job на HA 2026.10 ломался: ядро подменяет `voluptuous` на `probatio`, а pyright подмены не видит.
 - **Как исправлено:** current-плечо — PHC с выпущенным HA 2026.10.4 (`cf6d2da`); под HA 2026.11 совместимого PHC нет — сочетание с ним не запускает pytest. PyAV ставится в оба плеча по пину `av==` из manifest интеграции `stream` установленного ядра (`5b69c04`); на current это отозванная на PyPI версия, но ставит её именно HA 2026.10.4, поэтому CI проверяет то, что получит пользователь. Тесты: `config_entry_id` вместо `primary_config_entry` (`6c063a3`), ожидание самой пробы PyAV (`4e5df4a`). Для pyright шаг CI кладёт стаб `typings/voluptuous/__init__.pyi` с `from probatio import *` — CI-only обход до подъёма минимальной HA до 2026.10, когда интеграция сама перейдёт на `probatio`.
 - **Проверка:** зелёный suite на обоих плечах с PyAV и без skip в `test_archive_hls.py` — evidence даёт CI-прогон кандидата (ADR-0015 §7).
+- **Revised 2026-12-03 (slice B подъёма минимума, `85d1319`):** с минимумом HA 2026.12.0 интеграция импортирует `probatio` сама, и стаб `typings/voluptuous/__init__.pyi` удалён из job-а pyright вместе с записью в `.gitignore`; pyright против 2026.12.0 зелёный без него. Матрицы min/current больше нет: CI проверяет одно выпущенное ядро 2026.12.0, поставленное поверх PHC 0.13.375 (PHC под 2026.12 нет), PyAV — по пину `stream` этого ядра. Правило «проверяемое ядро — выпущенное, не бета» сохраняется.
 
 ### A-141. Ответ на отзыв временного доступа не освобождается
 
@@ -1611,8 +1612,8 @@ Quality gates:
 
 ### A-150. Изменения ядра 2026.11 и 2026.12, отложенные до подъёма минимума
 
-- **Status:** 🟡 **REMEDIATION-IN-REVIEW** для кода (slice A) — ветка `feat/ha-2026-12-minimum`, pending merge, проверено на HA 2026.12.0b2; остаток ниже открыт до выхода HA 2026.12.0 (slice B: `hacs.json`, CI-матрица, стаб `typings/voluptuous`, публичные документы — план [`2026-11-30-ha-2026-12-minimum.md`](../plans/2026-11-30-ha-2026-12-minimum.md)).
-- **Severity:** **P3** — сегодня ничего не ломают; часть требует минимальной HA выше 2026.8.1, часть — решения.
+- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — ветка `feat/ha-2026-12-minimum-r2` (перебазирована на `master` после PR #118), pending merge: slice A — код без совместимого legacy (`21de7fd`..`4264819`, `b3f4212`), slice B — минимум `2026.12.0` в `hacs.json` и публичных документах (`2851410`), CI на одном ядре HA 2026.12.0 поверх PHC с обходом импорта (`85d1319`), событие реестра в тесте в форме ядра (`295cd3d`). Проверено на финальном HA 2026.12.0; сверка исходников 2026.12.0b3 → 2026.12.0 изменений, касающихся интеграции, не нашла ([`ha-compatibility.md`](../architecture/ha-compatibility.md#устаревшие-api-ядра)). Открытыми остаются два пункта ниже (two-way audio ядра, `category` в manifest) и предупреждения моков FCM; план — [`2026-11-30-ha-2026-12-minimum.md`](../plans/2026-11-30-ha-2026-12-minimum.md).
+- **Severity:** **P3** — сегодня ничего не ломают; часть требовала минимальной HA 2026.12 (поднят в slice B), часть — решения.
 - **Evidence и что сделать:**
   - unload, вернувший `False`, с 2026.11 ядро поднимает как `ConfigEntryError` с общим текстом — 🟡 REMEDIATION-IN-REVIEW (`0a36644`): неподтверждённая остановка FCM-приёмника поднимает `ConfigEntryError` с переведённой причиной `fcm_listener_not_stopped`, платформы выгружаются через `async_unload_platforms_or_raise`, методы записи возвращают `None` (`4264819`). Регрессия `test_unload_blocked_when_fcm_stop_raises` через штатную выгрузку;
   - `ir.async_create_issue(config_entry_id=…)` для FCM-issue — 🟡 REMEDIATION-IN-REVIEW (`a071a78`): issue привязан к записи, при удалении его снимает ядро (`IssueRegistry.async_clear_config_entry` — только удаление, не выгрузка), ручная уборка в `async_remove_entry` удалена. Регрессии `test_remove_entry_deletes_fcm_repair_issue` (штатное удаление) и `test_reload_keeps_live_fcm_repair_issue`;
@@ -1620,7 +1621,7 @@ Quality gates:
   - `UpdateFailedUnreachable` (2026.12) — 🟡 REMEDIATION-IN-REVIEW (`2421401`): таймаут и обрыв сети при запросе списка адресов — недоступность, переход пишется на `info` («is unavailable»); ответ оператора с ошибкой и блокировка ServicePipe остаются `UpdateFailed`. Состояние сущностей и фронты жалоб по подзапросам не меняются;
   - `category` в manifest — 🔴 OPEN: новое поле; выбрать категорию при следующем изменении manifest;
   - около 600 предупреждений `coroutine ... MagicMock can't be awaited` в `fcm.py:298`, когда в окружении тестов установлен настоящий `firebase-messaging` — 🔴 OPEN: артефакт моков в тестах, не дефект кода; убрать при следующей правке тестов FCM;
-  - совместимый с ядрами до 2026.12 код — 🟡 REMEDIATION-IN-REVIEW: `import probatio` вместо `voluptuous` (`21de7fd`), `DeviceInfo` атрибутами без обхода для `TypedDict` и фикстуры `device_info_fields` (`10e09c8`, [A-147](#a-147-deviceinfo-стал-dataclass-в-ha-202611-доступ-ключом-устарел-в-202612)), `dr.BaseDeviceEntry` вместо голых `identifiers` и `None` из `async_setup_entry`/`async_migrate_entry` (`4264819`). Миграции данных (`async_migrate_entry` 1→2→3, `entity_migration.py`) остаются;
+  - совместимый с ядрами до 2026.12 код — 🟡 REMEDIATION-IN-REVIEW: `import probatio` вместо `voluptuous` (`21de7fd`), `DeviceInfo` атрибутами без обхода для `TypedDict` и фикстуры `device_info_fields` (`10e09c8`, [A-147](#a-147-deviceinfo-стал-dataclass-в-ha-202611-доступ-ключом-устарел-в-202612)), `dr.BaseDeviceEntry` вместо голых `identifiers` и `None` из `async_setup_entry`/`async_migrate_entry` (`4264819`). После rebase на `master` то же сделано для устройства камеры соседнего подъезда из PR #118 (`neighbor_camera_device_info`, в `10e09c8`): auto-merge оставил там вызов удалённого `_place_link`. Миграции данных (`async_migrate_entry` 1→2→3, `entity_migration.py`) остаются;
   - устаревшая ветка повторного добавления аккаунта в обход reauth — 🟡 REMEDIATION-IN-REVIEW (`75a9e09`, закрывает остаток [S-14](security.md#s-14-uuid-не-привязан-к-ha-install_id)): тот же токен или тот же счёт и абонент — abort `already_configured`, запись не меняется; локальный перевод `reauth_successful` удалён — с 2026.10 его переводит ядро;
   - вторая половина условия `auth_failed` закреплена тестом (`7d5fefd`, открытый Minor PR #115): после отказа в токене и успешного опроса смена политики go2rtc не перезагружает запись.
 
@@ -1677,7 +1678,7 @@ Quality gates:
 | A-27..A-36, A-39..A-41, A-53 | по мере touch / документирование |
 | A-42, A-46 | информация (не задача) |
 | 🟡 A-55, 🟡 A-128 (остаток), 🟡 A-129..A-140, 🟡 A-147..A-149 (`fix/pre-5.0-hardening`); 🔴 A-141..A-146 | доводка перед 5.0 ([план](../plans/2026-11-30-pre-5.0-hardening.md)); открытые — после релиза, по мере touch |
-| 🟡 A-150 (slice A, `feat/ha-2026-12-minimum`; остаток — slice B после HA 2026.12.0) | подъём минимальной HA до 2026.12.0 в 5.0 отдельным PR ([roadmap](../roadmap.md), [план](../plans/2026-11-30-ha-2026-12-minimum.md)) |
+| 🟡 A-150, 🟡 A-140 (остаток) (slices A и B, `feat/ha-2026-12-minimum-r2`) | подъём минимальной HA до 2026.12.0 в 5.0 отдельным PR ([roadmap](../roadmap.md), [план](../plans/2026-11-30-ha-2026-12-minimum.md)) |
 | ✅ A-152 | камеры соседних подъездов (#117) в 5.0, PR #118; follow-up — тип раздела соседей в `settings/screens` после файла диагностики автора |
 
 ## Next reading
