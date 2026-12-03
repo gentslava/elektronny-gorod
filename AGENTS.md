@@ -11,8 +11,8 @@ Home Assistant **custom integration** `elektronny_gorod` (домен) — инт
 ## Стек
 
 - Python 3.14+ (по HA core)
-- HomeAssistant ≥ 2026.8.1 (см. `hacs.json` + [`ha-compatibility.md`](docs/architecture/ha-compatibility.md))
-- `aiohttp`, `voluptuous`, `yarl`
+- HomeAssistant ≥ 2026.12.0 (см. `hacs.json` + [`ha-compatibility.md`](docs/architecture/ha-compatibility.md))
+- `aiohttp`, `probatio`, `yarl`
 - Тесты: `pytest` + `pytest-homeassistant-custom-component` (`requirements_test.txt`)
 
 ## Setup commands

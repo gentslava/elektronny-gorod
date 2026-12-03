@@ -324,7 +324,7 @@ Backend, integration frontend и website checks настроены; состав
 **Python-зависимости:**
 - из HA core (`aiohttp`, `voluptuous`, `yarl`);
 - `manifest.json:requirements` — `firebase-messaging>=0.4.5` (FCM-приём события вызова, ADR-0011; проверенный minimum для shared `aiohttp` session; новые версии разрешены при следующей установке или повторном разрешении зависимости, но существующая `0.4.5` проактивно не обновляется; тянет protobuf / http_ece / cryptography);
-- HA core предоставляет `audioop-lts` уже в минимальной HA 2026.8.1; `sip/audio.py` использует его для G.711-транскода (A-81). В manifest интеграции он не повторяется: hassfest запрещает дублировать зависимости ядра (PR #99 / A-125).
+- HA core предоставляет `audioop-lts` уже в минимальной HA 2026.12.0; `sip/audio.py` использует его для G.711-транскода (A-81). В manifest интеграции он не повторяется: hassfest запрещает дублировать зависимости ядра (PR #99 / A-125).
 
 ## Maintenance rules
 
