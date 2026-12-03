@@ -24,6 +24,7 @@ from custom_components.elektronny_gorod.helpers import (
     find,
     hash_password,
     hash_password_timestamp,
+    normalize_login,
 )
 
 
@@ -130,3 +131,32 @@ def test_capped_exponential_backoff_avoids_overflow() -> None:
     assert capped_exponential_backoff(2, 15.0, 300.0) == 60.0
     assert capped_exponential_backoff(100_000, 15.0, 300.0) == 300.0
     assert capped_exponential_backoff(100_000, 30.0, 1800.0, max_exponent=6) == 1800.0
+
+
+# --- normalize_login: граница «телефон или договор» (#116) ----------------- #
+#
+# Приложение (static 9.12.0, `r67.p`) считает телефоном 10 цифр без ведущих
+# 7/8 и 11 цифр с ведущей 7 или 8 и шлёт последние 10. Поле формы общее с
+# номером договора, поэтому всё прочее уходит как введено.
+
+
+@pytest.mark.parametrize(
+    ("typed", "expected"),
+    [
+        pytest.param("+7 (999) 000-00-01", "9990000001", id="plus7-mask"),
+        pytest.param("8 999 000 00 01", "9990000001", id="8-spaces"),
+        pytest.param("79990000001", "9990000001", id="11-leading-7"),
+        pytest.param("9990000001", "9990000001", id="10-digits"),
+        pytest.param("\t999-000-00-01 ", "9990000001", id="tab-and-dashes"),
+        pytest.param("12345678901", "12345678901", id="11-not-7-8"),
+        pytest.param("7 (999) 000-00-0", "7 (999) 000-00-0", id="10-leading-7"),
+        pytest.param("8-999-000-00-0", "8-999-000-00-0", id="10-leading-8"),
+        pytest.param("abc9990000001", "abc9990000001", id="letters"),
+        pytest.param("999.000.00.01", "999.000.00.01", id="dots-not-phone"),
+        pytest.param(" 1000001 ", "1000001", id="contract-7-digits"),
+        pytest.param("+7 999 000", "+7 999 000", id="too-short"),
+        pytest.param("", "", id="empty"),
+    ],
+)
+def test_normalize_login(typed: str, expected: str) -> None:
+    assert normalize_login(typed) == expected

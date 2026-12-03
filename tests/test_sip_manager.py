@@ -242,21 +242,37 @@ _MGR = "custom_components.elektronny_gorod.sip.manager"
 
 
 async def test_end_resends_answer_while_waiting_for_ack() -> None:
-    """Потерянный `200 OK` повторяется, пока нет ACK: иначе панель звонит до таймаута."""
+    """Потерянный `200 OK` повторяется, пока нет ACK: иначе панель звонит до таймаута.
+
+    Повтор ждём по событию, а не `sleep(0.05)` по часам: под нагрузкой
+    синхронная часть `async_end` успевала занять больше 0,04 с, таймер теста
+    срабатывал раньше таймера T1, и тест падал, оставляя задачу висеть до
+    `ACK_TIMEOUT`. Повтор обязан прийти раньше, чем `async_end` сдастся и
+    уйдёт в BYE, — это и проверяется.
+    """
     loop = asyncio.get_running_loop()
     acked = loop.create_future()
     mgr, held, parent = _end_manager(acked)
     parent.attach_mock(held.sip.resend_answer, "resend_answer")
+    resent_event = asyncio.Event()
+    held.sip.resend_answer.side_effect = resent_event.set
 
     with patch(f"{_MGR}.ANSWER_RETRANSMIT_T1", 0.01), patch(f"{_MGR}.ACK_TIMEOUT", 5.0):
         task = loop.create_task(mgr.async_end())
-        await asyncio.sleep(0.05)
-        assert held.sip.resend_answer.called, "200 OK не повторён после T1"
-        held.sip.send_bye.assert_not_called()
-        resent = held.sip.resend_answer.call_count
+        waiter = loop.create_task(resent_event.wait())
+        try:
+            done, _pending = await asyncio.wait(
+                {task, waiter}, return_when=asyncio.FIRST_COMPLETED
+            )
+            assert waiter in done and not task.done(), "200 OK не повторён до BYE"
+            held.sip.send_bye.assert_not_called()
+            resent = held.sip.resend_answer.call_count
 
-        acked.set_result(None)
-        await task
+            acked.set_result(None)
+            await task
+        finally:
+            waiter.cancel()
+            task.cancel()
 
     assert held.sip.resend_answer.call_count == resent, "повтор после ACK"
     names = [c[0] for c in parent.mock_calls]
