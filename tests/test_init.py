@@ -485,6 +485,21 @@ async def test_unload_blocked_when_fcm_stop_raises(
     assert "RuntimeError" in logged, "тип исключения нужен для диагностики"
 
 
+def test_fcm_listener_not_stopped_is_translated() -> None:
+    """У причины неудачной выгрузки есть текст во всех трёх файлах переводов.
+
+    Ключ уходит в карточку записи через `ConfigEntryError`; без перевода
+    там была бы пустая причина вместо совета перезапустить Home Assistant.
+    """
+    import pathlib
+
+    base = pathlib.Path(__file__).resolve().parent.parent / "custom_components/elektronny_gorod"
+    for name in ("strings.json", "translations/ru.json", "translations/en.json"):
+        data = json.loads((base / name).read_text(encoding="utf-8"))
+        message = data.get("exceptions", {}).get("fcm_listener_not_stopped", {}).get("message")
+        assert message, f"{name}: fcm_listener_not_stopped"
+
+
 async def test_removal_keeps_ownership_when_stop_is_unconfirmed(
     hass: HomeAssistant,
 ) -> None:
