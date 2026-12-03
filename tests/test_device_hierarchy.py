@@ -35,6 +35,7 @@ from custom_components.elektronny_gorod.const import DOMAIN
 from custom_components.elektronny_gorod.device import (
     dedupe_access_controls,
     intercom_device_info,
+    neighbor_camera_device_info,
     place_device_id,
     place_display_name,
 )
@@ -277,17 +278,35 @@ async def test_place_device_id_absent_place(hass, mock_api) -> None:
     assert place_device_id(hass, entry.entry_id, "") is None
 
 
-def test_intercom_device_omits_via_device_id_when_unknown() -> None:
+@pytest.mark.parametrize(
+    "build",
+    [
+        pytest.param(
+            lambda via: intercom_device_info(
+                _PLACE_A, _AC_A, _ENTRANCE_A, "Домофон", via
+            ),
+            id="intercom",
+        ),
+        pytest.param(
+            lambda via: neighbor_camera_device_info(
+                _INTERCOM_CAMERA, "Соседний подъезд", via
+            ),
+            id="neighbor_camera",
+        ),
+    ],
+)
+def test_device_omits_via_device_id_when_unknown(build) -> None:
     """Без известного адреса поле не задано, а не равно None.
 
     Явный `None` ядро понимает как «отвязать» и стёрло бы существующую связь.
+    Оба построителя устройств под адресом обязаны держать это одинаково.
     """
-    info = intercom_device_info(_PLACE_A, _AC_A, _ENTRANCE_A, "Домофон", None)
+    info = build(None)
 
     assert info.via_device_id is Undefined
     assert "via_device_id" not in info.as_dict()
 
-    linked = intercom_device_info(_PLACE_A, _AC_A, _ENTRANCE_A, "Домофон", "abc")
+    linked = build("abc")
 
     assert linked.via_device_id == "abc"
 
