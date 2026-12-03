@@ -176,6 +176,8 @@
         // mic-баннер: форсируем состояние «нет доступа» (denied) — красная кнопка
         // «Нет доступа» + баннер «Доступ запрещён»/«Повторить». Детерминированно.
         if (state === "mic") card._micPerm = "denied";
+        // ?mic=granted — кадр разговора без баннера разрешения (витрина сайта).
+        if (p.get("mic") === "granted") { card._micPerm = "granted"; card._micActive = true; }
         card.requestUpdate();
       } catch (e) { /* noop */ }
     }, 350);

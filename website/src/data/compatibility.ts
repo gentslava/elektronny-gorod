@@ -49,11 +49,14 @@ export const DEVICES: Record<Device, string> = {
   lock: "Калитка",
 };
 
-/** Начальный список для каждого устройства, как в утверждённом макете. */
+/**
+ * Что показывать для устройства: только то, что у него есть. Перечислять,
+ * чего у камеры нет (двери, звонка), пользователю незачем.
+ */
 export const DEVICE_FEATURES: Record<Device, FeatureId[]> = {
   intercom: ["video", "doorbell-event", "open-door", "history", "audio", "talk", "rtsp"],
-  camera: ["video", "audio", "rtsp", "motion-history", "doorbell-event", "open-door"],
-  lock: ["open-door", "video", "doorbell-event"],
+  camera: ["video", "audio", "rtsp", "motion-history"],
+  lock: ["open-door"],
 };
 
 export const FEATURES: Record<FeatureId, { label: string; devices: Device[] }> = {
@@ -179,11 +182,34 @@ export function checkCompatibility(input: CompatInput): CompatReport {
   return { blocked: false, summary, items };
 }
 
+/**
+ * Что нужно, чтобы функция заработала. У «сразу» подписи нет: группа уже
+ * говорит, что настраивать ничего не надо.
+ */
 export const VERDICT_LABELS: Record<Verdict, string> = {
-  ok: "работает",
-  "ok-go2rtc": "нужен go2rtc",
-  "needs-https": "нужен https://",
-  experimental: "пока в тесте",
-  unsupported: "нет",
+  ok: "",
+  "ok-go2rtc": "через go2rtc",
+  "needs-https": "по https://",
+  experimental: "включить в настройках",
+  unsupported: "",
   unknown: "пока не знаем",
 };
+
+export type VerdictGroup = "ready" | "setup";
+
+/** Группы отчёта: что работает сразу и что заработает после настройки. */
+export const VERDICT_GROUPS: Record<VerdictGroup, { title: string; verdicts: Verdict[] }> = {
+  ready: { title: "Работает сразу", verdicts: ["ok"] },
+  setup: { title: "Нужна настройка", verdicts: ["ok-go2rtc", "needs-https", "experimental", "unknown"] },
+};
+
+/** Функции устройства по группам; то, чего у устройства нет, не показываем. */
+export function groupItems(items: CompatItem[]): { group: VerdictGroup; title: string; items: CompatItem[] }[] {
+  return (Object.keys(VERDICT_GROUPS) as VerdictGroup[])
+    .map((group) => ({
+      group,
+      title: VERDICT_GROUPS[group].title,
+      items: items.filter((i) => VERDICT_GROUPS[group].verdicts.includes(i.verdict)),
+    }))
+    .filter((g) => g.items.length > 0);
+}

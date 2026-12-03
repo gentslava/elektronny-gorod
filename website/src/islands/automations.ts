@@ -1,4 +1,5 @@
-// Все рецепты используют один аккордеон: сначала пять, остальные — по кнопке.
+// На телефоне сценарии — аккордеон (сначала пять); на десктопе — список
+// слева и открытый сценарий справа.
 import {
   AUTOMATIONS,
   DIFFICULTY_LABELS,
@@ -27,6 +28,11 @@ const RECIPE_ICONS: Record<string, [IconName, string]> = {
   "evening-snapshot": ["image", "var(--ink-2)"],
 };
 
+/** С этой ширины сценарии — список слева и открытый сценарий справа. */
+export const SPLIT_QUERY = "(min-width: 961px)";
+const VISIBLE = 5;
+const VISIBLE_SPLIT = 8;
+
 export function initAutomations(): void {
   const root = document.getElementById("auto-rows");
   if (!root) return;
@@ -36,28 +42,121 @@ export function initAutomations(): void {
   const station = recipes.findIndex((r) => r.id === "yandex-station");
   if (station > 4) recipes.splice(4, 0, ...recipes.splice(station, 1));
 
+  const split = matchMedia(SPLIT_QUERY);
+  const layout = document.createElement("div");
+  layout.className = "auto-split";
+  const list = document.createElement("div");
+  list.className = "auto-list";
+  const view = document.createElement("div");
+  view.className = "auto-view";
+  view.setAttribute("aria-live", "polite");
+  root.before(layout);
+  list.appendChild(root);
+  layout.append(list, view);
+
   const rows = recipes.map(renderRow);
-  rows.forEach((row, index) => {
-    row.hidden = index >= 5;
-    root.appendChild(row);
-  });
+  rows.forEach((row) => root.appendChild(row));
+  let selected = 0;
+  let expanded = false;
 
   const more = document.createElement("button");
   more.type = "button";
   more.className = "more auto-more";
-  more.textContent = `Все сценарии — ${recipes.length}`;
-  more.setAttribute("aria-expanded", "false");
   more.setAttribute("aria-controls", root.id);
-  more.addEventListener("click", () => {
-    const expanded = more.getAttribute("aria-expanded") !== "true";
-    rows.forEach((row, index) => {
-      row.hidden = !expanded && index >= 5;
-      if (row.hidden) row.open = false;
+  list.appendChild(more);
+
+  // Карточку пересоздаём только при смене сценария: смена списка не должна
+  // сбрасывать прокрутку YAML и заново проигрывать появление.
+  let rendered = -1;
+  const select = (index: number): void => {
+    selected = index;
+    rows.forEach((row, i) => {
+      const summary = row.querySelector("summary");
+      if (i === index) summary?.setAttribute("aria-current", "true");
+      else summary?.removeAttribute("aria-current");
+      row.classList.toggle("current", i === index);
     });
+    const recipe = recipes[index];
+    if (recipe && rendered !== index) {
+      view.replaceChildren(renderView(recipe));
+      rendered = index;
+    }
+  };
+
+  const paint = (): void => {
+    const visible = split.matches ? VISIBLE_SPLIT : VISIBLE;
+    rows.forEach((row, index) => {
+      row.hidden = !expanded && index >= visible;
+      if (row.hidden || split.matches) row.open = false;
+    });
+    more.hidden = recipes.length <= visible;
     more.setAttribute("aria-expanded", String(expanded));
     more.textContent = expanded ? "Показать меньше" : `Все сценарии — ${recipes.length}`;
+    layout.classList.toggle("is-split", split.matches);
+    if (split.matches) select(selected);
+  };
+
+  // На десктопе строка выбирает сценарий, а не раскрывается.
+  rows.forEach((row, index) => {
+    row.querySelector("summary")?.addEventListener("click", (e) => {
+      if (!split.matches) return;
+      e.preventDefault();
+      select(index);
+    });
   });
-  root.after(more);
+  more.addEventListener("click", () => {
+    expanded = !expanded;
+    if (!expanded && selected >= (split.matches ? VISIBLE_SPLIT : VISIBLE)) selected = 0;
+    paint();
+  });
+  split.addEventListener("change", paint);
+  paint();
+}
+
+function recipeIcon(recipe: AutomationRecipe, large = false): HTMLElement {
+  const [iconName, color] = RECIPE_ICONS[recipe.id] ?? ["wand", "var(--accent)"];
+  const anchor = document.createElement("span");
+  anchor.className = large ? "ic lg" : "ic";
+  anchor.style.setProperty("--c", color);
+  anchor.innerHTML = icon(iconName);
+  return anchor;
+}
+
+function recipeBody(recipe: AutomationRecipe): HTMLElement[] {
+  const story = document.createElement("p");
+  story.textContent = recipe.story;
+  const out: HTMLElement[] = [story];
+  if (recipe.requires.length) {
+    const requires = document.createElement("p");
+    requires.className = "flow-req";
+    requires.textContent = `Понадобится: ${recipe.requires.join("; ")}.`;
+    out.push(requires);
+  }
+  if (recipe.kind === "dashboard") {
+    const hint = document.createElement("p");
+    hint.className = "flow-req";
+    hint.textContent = "Это код вкладки панели Home Assistant, а не автоматизации.";
+    out.push(hint);
+  }
+  out.push(codeBlock(recipe.yaml, recipe.id));
+  return out;
+}
+
+function renderView(recipe: AutomationRecipe): HTMLElement {
+  const card = document.createElement("article");
+  card.className = "auto-card";
+  const head = document.createElement("div");
+  head.className = "auto-card-head";
+  const title = document.createElement("h3");
+  title.textContent = recipe.title;
+  const diff = document.createElement("span");
+  diff.className = `badge diff-${recipe.difficulty}`;
+  diff.textContent = DIFFICULTY_LABELS[recipe.difficulty];
+  const titles = document.createElement("div");
+  titles.append(title, diff);
+  head.append(recipeIcon(recipe, true), titles);
+  card.append(head, ...recipeBody(recipe));
+  return card;
 }
 
 function renderRow(recipe: AutomationRecipe): HTMLDetailsElement {
@@ -66,11 +165,6 @@ function renderRow(recipe: AutomationRecipe): HTMLDetailsElement {
   row.name = "automations";
   row.id = `recipe-${recipe.id}`;
   const summary = document.createElement("summary");
-  const [iconName, color] = RECIPE_ICONS[recipe.id] ?? ["wand", "var(--accent)"];
-  const anchor = document.createElement("span");
-  anchor.className = "ic";
-  anchor.style.setProperty("--c", color);
-  anchor.innerHTML = icon(iconName);
   const title = document.createElement("span");
   title.className = "auto-title";
   title.textContent = recipe.title;
@@ -80,25 +174,11 @@ function renderRow(recipe: AutomationRecipe): HTMLDetailsElement {
   const chevron = document.createElement("span");
   chevron.className = "chev";
   chevron.innerHTML = icon("chev");
-  summary.append(anchor, title, diff, chevron);
+  summary.append(recipeIcon(recipe), title, diff, chevron);
 
   const body = document.createElement("div");
   body.className = "body";
-  const story = document.createElement("p");
-  story.textContent = recipe.story;
-  body.appendChild(story);
-  if (recipe.requires.length) {
-    const requires = document.createElement("p");
-    requires.className = "flow-req";
-    requires.textContent = `Понадобится: ${recipe.requires.join("; ")}.`;
-    body.appendChild(requires);
-  }
-  if (recipe.kind === "dashboard") {
-    const hint = document.createElement("p");
-    hint.textContent = "Это код вкладки панели Home Assistant, а не автоматизации.";
-    body.appendChild(hint);
-  }
-  body.appendChild(codeBlock(recipe.yaml, recipe.id));
+  body.append(...recipeBody(recipe));
   row.append(summary, body);
   return row;
 }

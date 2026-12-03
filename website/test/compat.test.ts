@@ -5,7 +5,9 @@ import {
   DEVICES,
   DEVICE_FEATURES,
   FEATURES,
+  VERDICT_LABELS,
   checkCompatibility,
+  groupItems,
   type Device,
   type FeatureId,
 } from "../src/data/compatibility";
@@ -23,6 +25,29 @@ describe("compatibility engine", () => {
       const report = checkCompatibility({ device, haVersion: "ok", features: shown });
       expect(report.items.map((item) => item.feature)).toEqual(shown);
     }
+  });
+
+  it("отчёт делит функции устройства на «сразу» и «нужна настройка», ничего не теряя", () => {
+    for (const device of Object.keys(DEVICES) as Device[]) {
+      const report = checkCompatibility({ device, haVersion: "ok", features: DEVICE_FEATURES[device] });
+      // Устройству показываем только его функции: строк «нет» в отчёте не бывает.
+      expect(report.items.filter((i) => i.verdict === "unsupported"), device).toEqual([]);
+      const groups = groupItems(report.items);
+      expect(groups.flatMap((g) => g.items).length).toBe(report.items.length);
+      for (const g of groups) {
+        // Подпись говорит, что нужно настроить; у «сразу» её нет.
+        for (const item of g.items) {
+          expect(Boolean(VERDICT_LABELS[item.verdict]), `${device}/${item.feature}`).toBe(g.group === "setup");
+        }
+      }
+    }
+    const intercom = groupItems(
+      checkCompatibility({ device: "intercom", haVersion: "ok", features: DEVICE_FEATURES.intercom }).items,
+    );
+    expect(intercom.map((g) => [g.group, g.items.map((i) => i.feature)])).toEqual([
+      ["ready", ["video", "doorbell-event", "open-door", "history"]],
+      ["setup", ["audio", "talk", "rtsp"]],
+    ]);
   });
 
   it("блокирует старый Home Assistant с честным сообщением", () => {

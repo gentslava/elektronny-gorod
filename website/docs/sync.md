@@ -31,13 +31,12 @@
 - JSON-LD: `url`, `image`, `screenshot` у `SoftwareApplication` и `item` в `BreadcrumbList` страниц операторов;
 - `sitemap.xml` и ссылки на страницы в `llms.txt`.
 
-Править разметку при этом не нужно. После смены домена: заново подтвердить права в Google Search Console и Яндекс.Вебмастере для нового адреса и отправить новый `sitemap.xml` (см. [`seo.md`](seo.md)).
+Править разметку при этом не нужно. После смены домена: заново подтвердить права в Google Search Console и Яндекс.Вебмастере для нового адреса и отправить новый `sitemap.xml`, обновить `robots.txt` и ссылки в корневом репозитории `gentslava.github.io` (см. [`seo.md`](seo.md#кабинеты-поисковиков)).
 
 ## Демо-контент
 
 - Фото гостя: `public/assets/guest.jpg` ← `pencil/images/generated-*.png` (сгенерировано, PII нет). Название дома/адрес в демо — «Подъезд 2, ул. Примерная, 1» (как в `frontend/demo`). Реальные адреса и договоры в демо запрещены (см. memory: api-docs-universal-tone).
-- История: `public/assets/history.png` ← `docs/features/**/screenshots/`.
-- Панель: `public/assets/wall-panel.jpg` — снимок production-карточки из demo harness сайта, фаза разговора, 1280×793, тёмная тема. Реальный микрофон не запрашивается, баннер разрешения отсутствует. Переснимать через Orca browser при изменении интерфейса карточки.
+- Скриншоты карточек — по паре на тему, 1280×704: `wall-panel.jpg` / `wall-panel-light.jpg` (экран звонка, фаза разговора) и `history.png` / `history-light.png` (история событий). Сайт показывает вариант под свою тему классами `shot-d` / `shot-l`. Снимаются с production-бандла через `frontend/demo` headless-браузером: `python3 -m http.server 8777` из корня репозитория, затем `index.html?state=active&mic=granted&w=1280&h=704` (окно 1280×704) и `history.html?w=880&bg=card` (окно 880×484, масштаб 2, затем уменьшение до 1280×704), для светлой темы — `&theme=light`. `mic=granted` убирает баннер разрешения микрофона, реальный микрофон не запрашивается. Переснимать при изменении интерфейса карточек.
 
 ## Проверка после синхронизации
 
