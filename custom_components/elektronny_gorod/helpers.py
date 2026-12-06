@@ -12,13 +12,6 @@ def contains(items: list, condition: Callable) -> bool:
     return any(condition(item) for item in items)
 
 
-def find(items: list, condition: Callable) -> dict | None:
-    for item in items:
-        if condition(item):
-            return item
-    return None
-
-
 def append_unique(target_list, new_dict):
     existing_ids = [d['id'] for d in target_list]
 

@@ -79,7 +79,7 @@ custom_components/elektronny_gorod/
 ├── go2rtc.py              # validation/audio helpers + PATCH-only Go2RtcClient
 ├── diagnostics.py         # redact-нутая diagnostics-выгрузка (TO_REDACT)
 ├── entity_migration.py    # стабильные unique_id + registry migration
-├── helpers.py             # find, dedupe, hash_password (SHA1+MD5)
+├── helpers.py             # dedupe, hash_password (SHA1+MD5), normalize_login
 ├── user_agent.py          # эмуляция Android-клиента (Pixel 6-10)
 ├── time.py                # таймстемпы для auth
 ├── const.py               # ключи конфигов, дефолты go2rtc, APP_VERSION

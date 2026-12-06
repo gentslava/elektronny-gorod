@@ -294,7 +294,7 @@ Quality gates:
 
 ### A-39. `helpers.py` переизобретает stdlib
 
-- `find` ≈ `next((x for x in items if cond(x)), None)`.
+- `find` ≈ `next((x for x in items if cond(x)), None)` — удалён в `feat/ha-2026-12-minimum`: последний вызов ушёл из `config_flow.py` с A-151.
 - `contains` ≈ `any(cond(x) for x in items)`.
 
 ### A-40. `ANDROID_DEVICES_CSV` закомментирован

@@ -180,7 +180,7 @@ Quality gates:
 - [x] **A-31** UTC в `time.py` — метка входа была локальным временем с приписанным `Z` (у новосибирского абонента +7 часов к настоящему UTC). Приложение шлёт UTC, проверено по трём HAR-снимкам с устройств в разных зонах.
 - [x] **A-32** Заменить f-string в `LOGGER.*` на `%`-форматирование во всех местах.
 - [ ] **A-33** Magic strings → const.
-- [ ] **A-39** Избавиться от reinvented `find/contains/append_unique` в helpers.
+- [ ] **A-39** Избавиться от reinvented `contains/append_unique` в helpers (`find` удалён).
 - [ ] **A-40** Удалить мёртвый `ANDROID_DEVICES_CSV` или включить.
 
 #### AIDD Full

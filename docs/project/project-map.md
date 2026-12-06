@@ -234,7 +234,7 @@ elektronny-gorod/
 
 | Файл | Назначение | Особенности |
 |---|---|---|
-| [`helpers.py`](../../custom_components/elektronny_gorod/helpers.py) | `find`, `dedupe_by_id`, `hash_password` (SHA1+base64), `hash_password_timestamp` (MD5 с reverse-engineered prefix/secret) | ⚠️ hardcoded «соль» |
+| [`helpers.py`](../../custom_components/elektronny_gorod/helpers.py) | `dedupe_by_id`, `hash_password` (SHA1+base64), `hash_password_timestamp` (MD5 с reverse-engineered prefix/secret) | ⚠️ hardcoded «соль» |
 | [`user_agent.py`](../../custom_components/elektronny_gorod/user_agent.py) | эмуляция Android (Pixel 6-10) — выбирается случайно | ⚠️ ToS-зона серого |
 | [`time.py`](../../custom_components/elektronny_gorod/time.py) | timestamp для auth | UTC (A-31/A-117) |
 | [`const.py`](../../custom_components/elektronny_gorod/const.py) | константы, APP_VERSION, ANDROID_DEVICES | — |
