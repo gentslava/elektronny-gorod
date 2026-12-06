@@ -28,7 +28,6 @@
       "no_contracts": "No contract found",
       "unregistered": "This account is not registered",
       "invalid_password": "Invalid password",
-      "invalid_format": "Invalid data format",
       "limit_exceeded": "Request limit exceeded. Please try again later.",
       "invalid_code": "Wrong code. Check the code from the SMS and try again.",
       "planned_work": "The operator is doing maintenance. Please try again later.",
