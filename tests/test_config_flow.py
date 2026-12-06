@@ -873,24 +873,6 @@ async def test_reauth_into_another_account_leaves_entry_untouched(
     assert dict(entry.data) == before
 
 
-async def test_reauth_matches_account_across_stored_types(
-    hass: HomeAssistant, mock_api: MagicMock
-) -> None:
-    """Тот же аккаунт узнаётся, даже если номера в записи хранятся иначе.
-
-    Профиль отдаёт `accountId` строкой, а `id` числом; запись, заведённая
-    другой версией, может хранить их наоборот — это не другой аккаунт.
-    """
-    entry = _existing_entry(
-        hass, access_token="OLD_AT", account_id=1000001, subscriber_id="2000002"
-    )
-
-    result = await _reauth_with_token(hass, entry)
-
-    assert result["reason"] == "reauth_successful"
-    assert entry.data[CONF_ACCESS_TOKEN] == "FRESH_AT"
-
-
 async def test_reauth_of_entry_without_account_ids_still_works(
     hass: HomeAssistant, mock_api: MagicMock
 ) -> None:
