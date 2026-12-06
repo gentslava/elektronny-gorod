@@ -51,7 +51,7 @@ Quality gates:
 | go2rtc config (runtime) | `entry.options` и `entry.data` | OptionsFlow → entry | `go2rtc.py:read_go2rtc_entry_settings` для публикации потоков, `go2rtc.py:read_go2rtc_call_settings` для камеры вызова и SIP |
 | UI-строки (source) | [`strings.json`](../../custom_components/elektronny_gorod/strings.json) | разработчик | HA, переводы |
 | Переводы | [`translations/*.json`](../../custom_components/elektronny_gorod/translations/) | разработчик / переводчик | HA UI |
-| Crypto-«соль» auth | [`helpers.py:43-44`](../../custom_components/elektronny_gorod/helpers.py#L43-L44) | reverse engineering | API verify_password |
+| Crypto-«соль» auth | [`helpers.py:hash_password_timestamp`](../../custom_components/elektronny_gorod/helpers.py) | reverse engineering | API verify_password |
 | HACS-публикация | [`hacs.json`](../../hacs.json) + GitHub Releases | release workflow | HACS |
 | Release pipeline | [`.github/workflows/release.yaml`](../../.github/workflows/release.yaml) | разработчик | GitHub Actions |
 | Brand assets | brands.home-assistant.io/elektronny_gorod/ | разработчик (через PR в brands repo) | HA UI, README badge |

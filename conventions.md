@@ -67,7 +67,7 @@
 ## Secrets policy
 
 - Никогда не коммитить `.env`, токены, пароли.
-- Hardcoded crypto-«соль» в `helpers.py:44` — наследие reverse engineering; не наша секретная информация, но обращаться с этим участком как с legacy: не модифицировать без понимания серверного API.
+- Hardcoded crypto-«соль» в `helpers.py:hash_password_timestamp` — наследие reverse engineering; не наша секретная информация, но обращаться с этим участком как с legacy: не модифицировать без понимания серверного API.
 
 ## Testing expectations
 

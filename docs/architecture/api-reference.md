@@ -165,7 +165,7 @@ POST /auth/v2/auth/{phone}/password
 Body: {"login": "<phone>", "timestamp": "<ISO>", "hash1": "<sha1-b64>", "hash2": "<md5>"}
 ```
 
-Crypto — см. [`helpers.py:35-47`](../../custom_components/elektronny_gorod/helpers.py#L35-L47).
+Crypto — см. `hash_password` и `hash_password_timestamp` в [`helpers.py`](../../custom_components/elektronny_gorod/helpers.py).
 
 Response shape:
 ```json

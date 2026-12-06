@@ -211,10 +211,13 @@ Mocked tests prove policy and orchestration, not end-to-end playback. Before mer
 
 ### 8. Helpers (`test_helpers.py`)
 
-- `test_hash_password_matches_known_vector`.
-- `test_hash_password_timestamp_matches_known_vector`.
-- `test_find_returns_first_match`.
-- `test_dedupe_by_id_keeps_first`.
+- `test_hash_password_golden`, `test_hash_password_matches_reference_algorithm`.
+- `test_hash_password_timestamp_golden`, `test_hash_password_timestamp_varies_with_time`.
+- `test_contains`.
+- `test_dedupe_by_id_keeps_first_occurrence`, `test_dedupe_by_id_with_rank_keeps_the_best_at_the_first_position`.
+- `test_append_unique_skips_existing_id`.
+- `test_capped_exponential_backoff_avoids_overflow`.
+- `test_normalize_login` — таблица границ.
 
 ### 9. Realtime intercom (`test_fcm.py`, `test_sip_*.py`, `test_call_camera.py`)
 
