@@ -4,14 +4,16 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Дом.ру в Home Assistant — домофон, камеры и звонок | Умный Дом.ру</title>
-  <meta name="description" content="Как подключить домофон Дом.ру к Home Assistant: камеры, открытие двери, звонок и разговор с гостем, история вызовов и баланс. Вход тем же аккаунтом, что в «Умном Дом.ру» (ЭР-Телеком), установка через HACS." />
+  <meta name="description" content="Домофон Дом.ру в Home Assistant: звонок и разговор с гостем, открытие двери, камеры, история вызовов. Вход аккаунтом «Умного Дом.ру», установка через HACS." />
   <link rel="canonical" href="%SITE_URL%domru/" />
   <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
+  <link rel="icon" type="image/png" href="../icon-192.png" sizes="192x192" />
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png" />
   <meta name="theme-color" content="#0e1014" />
 
   <meta property="og:type" content="website" />
   <meta property="og:locale" content="ru_RU" />
-  <meta property="og:site_name" content="Электронный город и Дом.ру для Home Assistant" />
+  <meta property="og:site_name" content="Домофон в Home Assistant" />
   <meta property="og:title" content="Домофон Дом.ру в Home Assistant" />
   <meta property="og:description" content="Домофоны, камеры и замки из приложения «Умный Дом.ру» — в Home Assistant: звонок в реальном времени, разговор с гостем, открытие двери. Установка через HACS." />
   <meta property="og:url" content="%SITE_URL%domru/" />
@@ -50,49 +52,59 @@
         <a href="#account">Аккаунт</a>
         <a href="#features">Возможности</a>
         <a href="#install">Установка</a>
-        <a href="#faq">FAQ</a>
+        <a href="#faq">Вопросы</a>
         <a href="../elektronny-gorod/">Электронный город</a>
         <a class="gh-link" href="https://github.com/gentslava/elektronny-gorod" data-track="open_github" rel="noopener"><svg class="gh-mark" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>GitHub</a>
       </nav>
       <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Переключить светлую и тёмную тему">
-        <span class="sun" aria-hidden="true">☀️</span><span class="moon" aria-hidden="true">🌙</span>
+        <span class="sun" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg></span><span class="moon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg></span>
       </button>
+      <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Открыть меню" aria-expanded="false" aria-controls="site-menu"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h16M4 16h16"/></svg></button>
     </div>
   </header>
+
+  <div class="site-menu" id="site-menu" hidden>
+    <div class="menu-head">
+      <a class="wordmark" href="../">домофон<span class="dim">·в·</span>home assistant</a>
+      <button class="menu-toggle" id="menu-close" type="button" aria-label="Закрыть меню"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+    <nav class="menu-links" aria-label="Меню">
+      <a href="#account">Что понадобится</a>
+      <a href="#features">Что можно делать</a>
+      <a href="#install">Как установить</a>
+      <a href="#faq">Вопросы</a>
+      <a href="../#scenario">Как проходит звонок</a>
+    </nav>
+    <div class="menu-ops">
+      <div><a href="../domru/">Дом.ру</a><a href="../elektronny-gorod/">Электронный город</a><a href="https://github.com/gentslava/elektronny-gorod" rel="noopener">GitHub</a></div>
+      <a class="btn btn-primary" data-track="cta_hacs" href="https://my.home-assistant.io/redirect/hacs_repository/?owner=gentslava&repository=elektronny-gorod&category=integration" rel="noopener">Установить через HACS</a>
+    </div>
+  </div>
 
   <main id="main">
 
     <!-- ============ Hero ============ -->
     <section class="hero hero-sub deep" id="hero" aria-label="Главное">
       <div class="wrap hero-grid">
-        <div>
+        <div class="hero-copy">
           <nav class="crumbs" aria-label="Навигационная цепочка">
             <ol>
               <li><a href="../">Домофон в Home Assistant</a></li>
               <li><span aria-current="page">Дом.ру</span></li>
             </ol>
           </nav>
-          <p class="kicker">для абонентов Дом.ру</p>
           <h1>Домофон Дом.ру <span class="nobr">в&nbsp;Home Assistant</span></h1>
-          <p class="lead">Домофоны, камеры и замки из приложения «Умный Дом.ру» — в вашем
-            Home Assistant. Гость звонит: вы видите видео, отвечаете голосом и открываете
-            дверь из Home Assistant, даже когда вы не дома.</p>
-          <div class="hero-ctas">
+          <p class="lead">Домофон, камеры и замки из «Умного Дом.ру» — в Home Assistant. Видите, кто звонит, говорите с гостем и открываете дверь с телефона, планшета или панели на стене. Даже когда вас нет дома.</p>
+          <a class="pushbox" href="../#scenario" aria-label="Пример уведомления о звонке — посмотреть, как работает"><div class="ntf"><div class="ntf-h"><span class="ha"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z" fill="currentColor" stroke="none"/></svg></span><span>Home Assistant</span><span class="ntf-dot">·</span><span>сейчас</span><span class="chv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span></div><div class="ntf-t">🔔 Звонок в домофон</div><div class="ntf-s">Подъезд 2</div><div class="ntf-img"><img src="../assets/guest.jpg" alt="Сгенерированный гость у домофона" width="1280" height="720" /></div><div class="ntf-a"><span>🔓 Открыть дверь</span></div></div><div class="ntf-under" aria-hidden="true"></div></a><div class="hero-ctas">
             <a class="btn btn-primary" data-track="cta_hacs" href="https://my.home-assistant.io/redirect/hacs_repository/?owner=gentslava&repository=elektronny-gorod&category=integration" rel="noopener">Установить через HACS</a>
             <a class="btn btn-ghost" href="#install">Как подключить</a>
           </div>
           <div class="hero-badges">
             <span class="chip">Умный Дом.ру · ЭР-Телеком</span>
-            <span class="chip">Home Assistant %MIN_HA%+</span>
-            <span class="chip">версия %APP_VERSION%</span>
-            <span class="chip">Open source · MIT</span>
+            <span class="chip">Home Assistant %MIN_HA% и новее</span>
+            <span class="chip">бесплатно</span>
+            <span class="chip">Открытый код · MIT</span>
           </div>
-        </div>
-        <div class="hero-stage-col">
-          <figure class="tablet">
-            <i class="tablet-cam" aria-hidden="true"></i>
-            <img src="../assets/wall-panel.jpg" width="1280" height="793" alt="Экран вызова интеграции на настенной панели: видео гостя у домофона, кнопки «Открыть», «Микрофон», «Завершить» (демонстрация)" />
-          </figure>
         </div>
       </div>
     </section>
@@ -101,36 +113,18 @@
     <section class="station" id="account" aria-label="Аккаунт Дом.ру">
       <div class="wrap" data-reveal>
         <i class="node" aria-hidden="true"></i>
-        <p class="kicker">что понадобится</p>
         <h2>Тот же аккаунт, что в «Умном Дом.ру»</h2>
-        <p class="lead">Отдельной регистрации нет: Home Assistant входит в ваш аккаунт Дом.ру
-          так же, как это делает приложение на телефоне.</p>
+        <p class="lead">Новая регистрация не нужна. Home Assistant входит в ваш аккаунт Дом.ру так же, как приложение на телефоне.</p>
 
         <div class="trust-grid">
-          <div class="trust-item">
-            <h3>Приложение «Умный Дом.ру»</h3>
-            <p>Официальное приложение Дом.ру (ЭР-Телеком) для домофона и камер,
-              <a href="https://play.google.com/store/apps/details?id=com.ertelecom.smarthome" rel="noopener">в Google Play</a>
-              оно значится как <code>com.ertelecom.smarthome</code>. Интеграция воспроизводит
-              его API (myhome.proptech.ru) и видит те же домофоны, камеры и замки.</p>
-          </div>
-          <div class="trust-item">
-            <h3>Вход по SMS или паролю</h3>
-            <p>Номер телефона или договора, привязанный к аккаунту Дом.ру, затем выбор договора
-              и код из SMS — четыре цифры. Если у оператора для аккаунта задан пароль, вместо
-              договора и SMS спросят его. Для опытных есть вход готовым токеном доступа.</p>
-          </div>
-          <div class="trust-item">
-            <h3>Оператора выбирать не нужно</h3>
-            <p>У Дом.ру и Электронного города одно API, поэтому это одна интеграция: в списке
-              Home Assistant она называется «Электронный город». Договоры находятся по номеру,
-              оператор определяется при входе.</p>
-          </div>
-          <div class="trust-item">
-            <h3>Данные аккаунта остаются у вас</h3>
-            <p>Номер, код и пароль вводятся только в вашем Home Assistant и хранятся там же.
-              Этот сайт их не запрашивает и не видит.</p>
-          </div>
+          <div class="trust-item"><span class="ic" style="--c:var(--accent)" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2"/><circle cx="12" cy="7" r="2"/><path d="M9.5 13h.01M12 13h.01M14.5 13h.01M9.5 16.5h.01M12 16.5h.01M14.5 16.5h.01"/></svg></span><div><h3>Приложение «Умный Дом.ру»</h3>
+            <p>«Умный Дом.ру» — приложение Дом.ру (ЭР-Телеком) для домофона и камер. В <a href="https://play.google.com/store/apps/details?id=com.ertelecom.smarthome" rel="noopener">Google Play</a> его код — <code>com.ertelecom.smarthome</code>. Интеграция обращается к тому же серверу myhome.proptech.ru и показывает те же домофоны, камеры и замки.</p></div></div>
+          <div class="trust-item"><span class="ic" style="--c:var(--success)" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></svg></span><div><h3>Вход по SMS или паролю</h3>
+            <p>Введите номер телефона или договора Дом.ру, выберите договор и подтвердите вход четырьмя цифрами из SMS. Если у аккаунта есть пароль, после номера спросят его — выбирать договор и ждать SMS не нужно. Ещё можно войти с готовым токеном доступа.</p></div></div>
+          <div class="trust-item"><span class="ic" style="--c:var(--accent)" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span><div><h3>Оператора выбирать не нужно</h3>
+            <p>У Дом.ру и Электронного города общий сервер. Поэтому интеграция одна и в Home Assistant называется «Электронный город». Она найдёт договоры по вашему номеру и определит оператора при входе.</p></div></div>
+          <div class="trust-item"><span class="ic" style="--c:var(--success)" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg></span><div><h3>Ваши данные — только у вас</h3>
+            <p>Номер, код из SMS и пароль вы вводите в своём Home Assistant. Там же они хранятся. Этот сайт их не запрашивает и не видит.</p></div></div>
         </div>
       </div>
     </section>
@@ -139,18 +133,18 @@
     <section class="station" id="features" aria-label="Что появится в Home Assistant">
       <div class="wrap" data-reveal>
         <i class="node" aria-hidden="true"></i>
-        <p class="kicker">что появится в Home Assistant</p>
-        <h2>Домофон Дом.ру как часть умного дома</h2>
+        <h2>Что можно делать</h2>
 
-        <div class="feat-cols">
-          <article class="feat"><p class="idx">01</p><h3>Камеры домофона и двора</h3><p>Превью и живой поток с камер Дом.ру — и с камер соседних подъездов, как в «Умном Дом.ру». Через go2rtc камеры получают звук и меньшую задержку.</p></article>
-          <article class="feat"><p class="idx">02</p><h3>Открытие двери</h3><p>Замок домофона — сущность <code>lock</code>: открывайте из карточки, пуш-уведомления или автоматизации.</p></article>
-          <article class="feat"><p class="idx">03</p><h3>Звонок в реальном времени</h3><p>Событие <code>ring</code> / <code>ended</code> приходит push-сообщением — тем же каналом, что в «Умный Дом.ру».</p></article>
-          <article class="feat"><p class="idx">04</p><h3>Разговор с гостем</h3><p>Примите вызов, смотрите видео и слышите гостя, говорите через микрофон браузера. Для микрофона нужен HTTPS-доступ к Home Assistant.</p></article>
-          <article class="feat"><p class="idx">05</p><h3>История вызовов</h3><p>Принятые и пропущенные звонки: сущности событий и готовая карточка с фильтрами по датам и устройствам.</p></article>
-          <article class="feat"><p class="idx">06</p><h3>Архив камер</h3><p>Записи событий движения — в разделе «Мультимедиа» Home Assistant, по дням и камерам, в пределах срока хранения у оператора.</p></article>
-          <article class="feat"><p class="idx">07</p><h3>Баланс договора</h3><p>Баланс, дни до блокировки и признак блокировки — сенсоры, на которые легко повесить уведомление.</p></article>
-          <article class="feat"><p class="idx">08</p><h3>«Не беспокоить»</h3><p>Переключатели для домофонных и управляющих звонков — по кнопке или по расписанию.</p></article>
+        <div class="show" data-reveal data-stagger><figure><img class="shot-d" src="../assets/wall-panel.jpg" alt="Экран звонка интеграции: видео гостя у домофона, кнопки «Открыть», «Микрофон», «Звук», «Завершить» (демонстрация)" loading="lazy" width="1280" height="704" /><img class="shot-l" src="../assets/wall-panel-light.jpg" alt="Экран звонка интеграции: видео гостя у домофона, кнопки «Открыть», «Микрофон», «Звук», «Завершить» (демонстрация)" loading="lazy" width="1280" height="704" /><figcaption><h3>Экран звонка</h3><p>Видео гостя, разговор и открытие двери — на телефоне, планшете или панели в прихожей.</p></figcaption></figure><figure><img class="shot-d" src="../assets/history.png" alt="Карточка истории событий: принятые и пропущенные звонки домофона по дням (демонстрация)" loading="lazy" width="1280" height="704" /><img class="shot-l" src="../assets/history-light.png" alt="Карточка истории событий: принятые и пропущенные звонки домофона по дням (демонстрация)" loading="lazy" width="1280" height="704" /><figcaption><h3>История звонков</h3><p>Кто звонил и когда — даже если вас не было дома.</p></figcaption></figure></div>
+        <div class="feat-cols" data-reveal data-stagger>
+          <article class="feat"><span class="ic" style="--c:var(--accent)" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/></svg></span><h3>Видео с домофона и двора</h3><p>Смотрите видео с домофона, камер двора и соседних подъездов, как в «Умном Дом.ру». go2rtc добавляет звук и уменьшает задержку.</p></article>
+          <article class="feat"><span class="ic" style="--c:var(--success)" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></svg></span><h3>Открывать дверь</h3><p>Открывайте дверь подъезда и калитку из карточки, уведомления или сценария. В Home Assistant замки доступны как <code>lock</code>.</p></article>
+          <article class="feat"><span class="ic" style="--c:var(--warn)" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></svg></span><h3>Сразу узнавать о звонке</h3><p>Звонок приходит сразу, тем же push-каналом, что и в «Умный Дом.ру». События <code>ring</code> и <code>ended</code> сообщают о начале и конце звонка.</p></article>
+          <article class="feat"><span class="ic" style="--c:var(--success)" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg></span><h3>Разговор с гостем</h3><p>Отвечайте на звонок: видите и слышите гостя, говорите через микрофон браузера. Для микрофона Home Assistant должен открываться по https://.</p></article>
+          <article class="feat"><span class="ic" style="--c:var(--ink-2)" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 6h4"/><path d="M2 10h4"/><path d="M2 14h4"/><path d="M2 18h4"/><rect width="16" height="20" x="4" y="2" rx="2"/><path d="M16 2v20"/></svg></span><h3>История звонков</h3><p>Принятые и пропущенные звонки по дням, с фильтром по устройствам. Несколько адресов собираются в одну ленту.</p></article>
+          <article class="feat"><span class="ic" style="--c:var(--accent)" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg></span><h3>Записи камер</h3><p>Записи движения — в разделе «Мультимедиа» Home Assistant, по камерам и дням. Видео можно смотреть в браузере и перематывать. Они доступны, пока хранятся у оператора.</p></article>
+          <article class="feat"><span class="ic" style="--c:var(--warn)" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></svg></span><h3>Баланс и «Не беспокоить»</h3><p>Баланс и дни до отключения — датчики для напоминаний. «Не беспокоить» выключает домофонные звонки и звонки управляющей компании.</p></article>
+          <article class="feat"><span class="ic" style="--c:var(--accent)" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span><h3>Несколько адресов</h3><p>Квартира, дача, дом родителей — каждый договор добавляется отдельной записью интеграции.</p></article>
         </div>
       </div>
     </section>
@@ -159,28 +153,21 @@
     <section class="station" id="install" aria-label="Установка">
       <div class="wrap" data-reveal>
         <i class="node" aria-hidden="true"></i>
-        <p class="kicker">установка</p>
-        <h2>Как подключить домофон Дом.ру за три шага</h2>
-        <p class="lead">Понадобятся Home Assistant %MIN_HA% или новее и HACS. Если HACS ещё нет —
-          <a href="../#install">мастер установки на главной</a> подскажет, с чего начать.</p>
+        <h2>Как установить</h2>
+        <p class="lead">Нужны Home Assistant %MIN_HA% или новее и HACS. Если HACS ещё нет, <a href="../#install">опросник на главной</a> подскажет, с чего начать.</p>
 
         <ol class="steps">
           <li>
-            <h3>Откройте репозиторий в HACS</h3>
-            <p>Кнопка откроет ваш Home Assistant с уже подставленным репозиторием —
-              <a data-track="cta_hacs" href="https://my.home-assistant.io/redirect/hacs_repository/?owner=gentslava&repository=elektronny-gorod&category=integration" rel="noopener">открыть в HACS</a>.
-              Скачайте интеграцию.</p>
+            <h3>Скачайте интеграцию через HACS</h3>
+            <p>Нажмите <a data-track="cta_hacs" href="https://my.home-assistant.io/redirect/hacs_repository/?owner=gentslava&repository=elektronny-gorod&category=integration" rel="noopener">«Открыть в HACS»</a>. В вашем Home Assistant откроется страница интеграции. Скачайте её.</p>
           </li>
           <li>
             <h3>Перезапустите Home Assistant</h3>
-            <p>После перезапуска интеграция появится в списке доступных.</p>
+            <p>После перезапуска интеграция появится в списке.</p>
           </li>
           <li>
             <h3>Войдите в аккаунт Дом.ру</h3>
-            <p>«Настройки → Устройства и службы → Добавить интеграцию → «Электронный город»»
-              или <a href="https://my.home-assistant.io/redirect/config_flow_start/?domain=elektronny_gorod" rel="noopener">кнопкой</a>.
-              Введите номер телефона или договора, выберите договор и введите код из SMS —
-              или пароль, если он задан у оператора.</p>
+            <p>Откройте «Настройки → Устройства и службы → Добавить интеграцию → Электронный город» или <a href="https://my.home-assistant.io/redirect/config_flow_start/?domain=elektronny_gorod" rel="noopener">нажмите эту ссылку</a>. Введите номер телефона или договора, выберите договор и подтвердите вход кодом из SMS. Если у оператора задан пароль, введите его.</p>
           </li>
         </ol>
       </div>
@@ -190,52 +177,36 @@
     <section class="station" id="faq" aria-label="Вопросы и ответы">
       <div class="wrap" data-reveal>
         <i class="node" aria-hidden="true"></i>
-        <p class="kicker">вопросы и ответы</p>
-        <h2>Дом.ру и Home Assistant: частые вопросы</h2>
+        <h2>Вопросы</h2>
 
         <div class="faq-list">
           <details>
             <summary>Как подключить домофон Дом.ру к Home Assistant?</summary>
-            <div class="faq-a"><p>Установите интеграцию через HACS, перезапустите Home Assistant
-              и добавьте интеграцию «Электронный город». Введите номер телефона или договора
-              Дом.ру, выберите договор и подтвердите вход кодом из SMS (или паролем, если он
-              задан у оператора) — домофоны, камеры и замки появятся сами.</p></div>
+            <div class="faq-a"><p>Установите интеграцию через HACS и перезапустите Home Assistant. Затем добавьте «Электронный город». Введите номер телефона или договора Дом.ру, выберите договор и подтвердите вход кодом из SMS. Если у оператора для аккаунта задан пароль, введите его. Домофоны, камеры и замки появятся сами.</p></div>
           </details>
           <details>
             <summary>Почему интеграция называется «Электронный город», если у меня Дом.ру?</summary>
-            <div class="faq-a"><p>Дом.ру и Электронный город используют одно API мобильных
-              приложений, поэтому интеграция одна на оба оператора. Выбирать оператора не нужно:
-              достаточно войти с номером телефона или договора Дом.ру.</p></div>
+            <div class="faq-a"><p>У Дом.ру и Электронного города общее API мобильных приложений, поэтому интеграция одна на два оператора. Выбирать оператора не нужно: войдите с номером телефона или договора Дом.ру.</p></div>
           </details>
           <details>
             <summary>Работает ли с аккаунтом «Умного Дом.ру»?</summary>
-            <div class="faq-a"><p>Да, это тот же аккаунт. Интеграция воспроизводит API приложения
-              «Умный Дом.ру» и показывает те же устройства: если домофон виден в приложении, он
-              появится и в Home Assistant.</p></div>
+            <div class="faq-a"><p>Да. Вы входите в тот же аккаунт, что и в «Умном Дом.ру». Интеграция использует API этого приложения и показывает те же устройства. Если домофон виден в приложении, он появится и в Home Assistant.</p></div>
           </details>
           <details>
             <summary>Нужен пароль или хватит SMS?</summary>
-            <div class="faq-a"><p>Обычно хватит SMS: введите номер, привязанный к аккаунту,
-              выберите договор и введите четырёхзначный код из сообщения оператора. Если для
-              аккаунта задан пароль, после номера спросят его — без выбора договора и SMS.</p></div>
+            <div class="faq-a"><p>Обычно достаточно SMS. Введите номер, привязанный к аккаунту, выберите договор и подтвердите вход четырьмя цифрами из сообщения оператора. Если у аккаунта есть пароль, после номера спросят его. Тогда выбирать договор и ждать SMS не нужно.</p></div>
           </details>
           <details>
             <summary>Можно ли подключить несколько договоров или адресов Дом.ру?</summary>
-            <div class="faq-a"><p>Да. Каждый договор добавляется отдельной записью интеграции,
-              можно подключить и несколько аккаунтов. Карточка истории объединяет вызовы всех
-              мест в одну ленту.</p></div>
+            <div class="faq-a"><p>Да. Добавьте каждый договор отдельной записью интеграции. Можно подключить и несколько аккаунтов. Карточка истории соберёт звонки со всех адресов в одну ленту.</p></div>
           </details>
           <details>
             <summary>Работает ли приглашение в дом для Дом.ру?</summary>
-            <div class="faq-a"><p>Пока нет: код бренда Дом.ру для приглашения не подтверждён на
-              живом запросе, и наугад интеграция его не подставляет. Камеры, замки, звонок,
-              история и баланс работают так же, как у Электронного города.</p></div>
+            <div class="faq-a"><p>Пока нет. Для приглашения нужен код бренда Дом.ру, а его ещё не подтвердили запросом к серверу оператора. Интеграция не подставляет код наугад. Камеры, замки, звонок, история и баланс работают так же, как у Электронного города.</p></div>
           </details>
           <details>
             <summary>Это официальная интеграция Дом.ру?</summary>
-            <div class="faq-a"><p>Нет. Это бесплатный проект сообщества с открытым кодом (MIT),
-              он не аффилирован с ЭР-Телеком. API неофициальное: если оператор его изменит,
-              понадобится обновление интеграции через HACS.</p></div>
+            <div class="faq-a"><p>Нет. Это бесплатный проект сообщества с открытым кодом под лицензией MIT. Он не связан с ЭР-Телеком. API неофициальное: если оператор его изменит, понадобится обновление интеграции через HACS.</p></div>
           </details>
         </div>
       </div>
@@ -244,15 +215,13 @@
     <!-- ============ Финал ============ -->
     <section class="final deep" id="cta" aria-label="Установить интеграцию">
       <div class="wrap" data-reveal>
-        <div class="lock-mark" aria-hidden="true">🔓</div>
-        <h2>Подключите домофон Дом.ру к умному дому</h2>
-        <p class="lead">Звонок в дверь станет событием Home Assistant: свет в прихожей, пуш с
-          кадром камеры, открытие двери одной кнопкой.</p>
+        <div class="lock-mark seal" aria-hidden="true"><svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg></div>
+        <h2>Установите за пять минут</h2>
+        <p class="lead">Бесплатно. Нужен Home Assistant и аккаунт Дом.ру или Электронного города.</p>
         <div class="final-ctas">
           <a class="btn btn-primary" data-track="cta_hacs" href="https://my.home-assistant.io/redirect/hacs_repository/?owner=gentslava&repository=elektronny-gorod&category=integration" rel="noopener">Установить через HACS</a>
-          <a class="btn btn-ghost" href="../">Все возможности</a>
-          <a class="btn btn-ghost" href="https://github.com/gentslava/elektronny-gorod#readme" rel="noopener">Документация</a>
         </div>
+        <div class="links"><a href="https://github.com/gentslava/elektronny-gorod" rel="noopener">GitHub</a><a href="https://github.com/gentslava/elektronny-gorod#readme" rel="noopener">Инструкция</a><a href="https://boosty.to/gentslava" data-track="open_support" rel="noopener">Поддержать автора</a></div>
       </div>
     </section>
   </main>
@@ -269,11 +238,7 @@
           <a href="https://github.com/gentslava/elektronny-gorod/issues" rel="noopener">Issues</a>
         </nav>
       </div>
-      <p class="legal">Неофициальный проект сообщества. Не является продуктом и не
-        аффилирован с АО «ЭР-Телеком Холдинг» («Дом.ру»), ООО «Новотелеком»
-        («Электронный город») и Nabu Casa (Home Assistant). Названия операторов использованы
-        для обозначения совместимости. Снимок экрана вызова — демонстрация без подключения к
-        реальному аккаунту; изображение гостя сгенерировано.</p>
+      <p class="legal">Неофициальный проект сообщества. Он не связан с ООО «Новотелеком» («Электронный город»), АО «ЭР-Телеком Холдинг» («Дом.ру») и Nabu Casa (Home Assistant). Названия операторов нужны, чтобы показать совместимость. Снимок экрана звонка — демонстрация без подключения к реальному аккаунту. Изображение гостя сгенерировано.</p>
     </div>
   </footer>
 

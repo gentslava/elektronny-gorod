@@ -43,8 +43,8 @@ from .const import (
     DEFAULT_GO2RTC_KEEP_WARM,
     DEFAULT_GO2RTC_KEEP_WARM_HIDDEN,
 )
-from .api import ElektronnyGorodAPI
-from .helpers import find, hash_password, hash_password_timestamp
+from .api import ElektronnyGorodAPI, OperatorMessageError
+from .helpers import hash_password, hash_password_timestamp, normalize_login
 from .user_agent import UserAgent
 from .time import Time
 from .go2rtc import entry_option_or_data, normalize_base_url, validate_go2rtc
@@ -66,6 +66,18 @@ def _is_same_account(stored: Mapping[str, Any], fresh: Mapping[str, Any]) -> boo
         for key in (CONF_ACCOUNT_ID, CONF_SUBSCRIBER_ID)
         if stored.get(key) is not None
     )
+
+
+def _form_error(err: ValueError, placeholders: dict[str, str]) -> str:
+    """Ключ ошибки формы; текст оператора, если он есть, — в подстановку."""
+    if isinstance(err, OperatorMessageError):
+        placeholders["message"] = err.message
+    return str(err)
+
+
+def _as_id(value: object) -> str | None:
+    """Номер абонента строкой для сверки; null — не известен."""
+    return None if value is None else str(value)
 
 
 class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -107,11 +119,12 @@ class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Collect phone or access token and start the authentication flow."""
         errors: dict[str, str] = {}
+        placeholders: dict[str, str] = {}
 
         if user_input:
             advanced = user_input.get(CONF_ADVANCED) or {}
             token = str(advanced.get(CONF_ACCESS_TOKEN) or "").strip()
-            phone = str(user_input.get(CONF_PHONE) or "").strip()
+            phone = normalize_login(str(user_input.get(CONF_PHONE) or ""))
 
             # Токен вперёд: если человек его вставил, он знает, что делает, и
             # проходить SMS ему незачем.
@@ -121,7 +134,7 @@ class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
                 try:
                     return await self.get_account()
                 except ValueError as e:
-                    errors[CONF_PHONE] = str(e)
+                    errors[CONF_PHONE] = _form_error(e, placeholders)
             elif not phone:
                 errors[CONF_PHONE] = "invalid_phone"
             else:
@@ -140,16 +153,23 @@ class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
                     contracts = res.get("contracts")
                     if not contracts:
                         errors[CONF_PHONE] = "no_contracts"
+                    elif res.get("single"):
+                        # Ответ 307: договор один, выбирать нечего — как в
+                        # приложении, сразу SMS по нему.
+                        await self.api.request_sms_code(contracts[0])
+                        self.contract = contracts[0]
+                        return await self.async_step_sms()
                     else:
                         self.contracts = contracts
                         return await self.async_step_contract()
                 except ValueError as e:
-                    errors[CONF_PHONE] = str(e)
+                    errors[CONF_PHONE] = _form_error(e, placeholders)
 
         return self.async_show_form(
             step_id="user",
             data_schema=self._credentials_schema(),
             errors=errors,
+            description_placeholders=placeholders,
         )
 
     @callback
@@ -215,6 +235,7 @@ class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_password(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Ask for password and complete password-based authentication."""
         errors: dict[str, str] = {}
+        placeholders: dict[str, str] = {}
 
         # Password authentication
         if user_input:
@@ -243,26 +264,36 @@ class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
                 # Authentication failed
                 errors[CONF_PASSWORD] = "invalid_password"
             except ValueError as e:
-                errors[CONF_PASSWORD] = str(e)
+                errors[CONF_PASSWORD] = _form_error(e, placeholders)
 
         return self.async_show_form(
             step_id="password",
             data_schema=vol.Schema({vol.Required(CONF_PASSWORD): str}),
             errors=errors,
+            description_placeholders=placeholders,
         )
 
     async def async_step_contract(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Ask the user to select a contract and request an SMS code."""
         errors: dict[str, str] = {}
+        placeholders: dict[str, str] = {}
 
         contracts = self.contracts
         if not contracts:
             return self.async_abort(reason="no_contracts")
 
         # Build contract choices for the UI
+        # Ключ — номер абонента договора; он и `accountId` в модели
+        # приложения допускают null, тогда ключ — позиция в списке.
+        by_key = {
+            _as_id(contract.get("subscriberId")) or f"#{index}": contract
+            for index, contract in enumerate(contracts)
+        }
         contract_choices = {
-            str(contract["subscriberId"]): f'{contract["address"]} (Account ID: {contract["accountId"]})'
-            for contract in contracts
+            key: f'{contract["address"]} (Account ID: {contract["accountId"]})'
+            if contract.get("accountId") is not None
+            else str(contract["address"])
+            for key, contract in by_key.items()
         }
 
         if user_input is not None:
@@ -271,10 +302,7 @@ class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
             if not isinstance(selected_id, str) or not selected_id:
                 errors[CONF_CONTRACT] = "invalid_contract"
             else:
-                contract = find(
-                    contracts,
-                    lambda c: str(c["subscriberId"]) == selected_id,
-                )
+                contract = by_key.get(selected_id)
 
                 if contract is None:
                     errors[CONF_CONTRACT] = "invalid_contract"
@@ -287,17 +315,19 @@ class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
                         await self.api.request_sms_code(contract)
                         return await self.async_step_sms()
                     except ValueError as e:
-                        errors[CONF_CONTRACT] = str(e)
+                        errors[CONF_CONTRACT] = _form_error(e, placeholders)
 
         return self.async_show_form(
             step_id="contract",
             data_schema=vol.Schema({vol.Required(CONF_CONTRACT): vol.In(contract_choices)}),
             errors=errors,
+            description_placeholders=placeholders,
         )
 
     async def async_step_sms(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Ask for an SMS code and complete SMS-based authentication."""
         errors: dict[str, str] = {}
+        placeholders: dict[str, str] = {}
 
         contract = self.contract
         if contract is None:
@@ -322,29 +352,94 @@ class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
                 # Authentication failed
                 errors[CONF_SMS] = "invalid_code"
             except ValueError as e:
-                errors[CONF_SMS] = str(e)
+                errors[CONF_SMS] = _form_error(e, placeholders)
 
         return self.async_show_form(
             step_id="sms",
             data_schema=vol.Schema({vol.Required(CONF_SMS): str}),
             errors=errors,
+            description_placeholders=placeholders,
+        )
+
+    def _known_subscriber(self) -> tuple[str | None, Any] | None:
+        """Что вход уже знает об абоненте: `(id, accountId)` или `None`.
+
+        Вход по SMS знает абонента и номер счёта выбранного договора (так и
+        приложение — из `/auth/v2/login`); у договора оба могут быть null
+        (модель приложения). Повторный вход знает то, что сохранила запись.
+        Вход паролем или токеном в новую запись не знает ничего.
+        """
+        if self.contract is not None:
+            return _as_id(self.contract.get("subscriberId")), self.contract.get("accountId")
+        if self.source == SOURCE_REAUTH:
+            # Номера абонента и счёта запись хранит только вместе (с
+            # 1d2fdac); записи старше не хранят ни одного — для них абонент
+            # входа, как у новой записи, — абонент токена.
+            stored = self._get_reauth_entry().data
+            if stored.get(CONF_SUBSCRIBER_ID) is not None:
+                return _as_id(stored[CONF_SUBSCRIBER_ID]), stored.get(CONF_ACCOUNT_ID)
+        return None
+
+    async def _login_subscriber(self) -> dict[str, Any] | None:
+        """`{id, name, accountId}` абонента токена; `None` — токен не его.
+
+        Токен выдаётся на одного абонента (SMS — по выбранному договору,
+        пароль — по одному договору), и `subscriber-places` без фильтра
+        отдаёт его места. Если вход абонента уже знает (SMS, повторный вход),
+        он сверяется с абонентом токена.
+        """
+        found = await self.api.query_login_subscriber()
+        known = self._known_subscriber()
+        if known is None:
+            return found
+        subscriber_id, known_account = known
+        if subscriber_id is not None and str(found.get("id")) != subscriber_id:
+            return None
+        # SMS — номер счёта договора, а если там null — из ответа; повторный
+        # вход — из ответа, а если там null (гость), то из записи.
+        if self.contract is not None:
+            account = known_account or found.get("accountId")
+        else:
+            account = found.get("accountId") or known_account
+        return {**found, "accountId": account}
+
+    def _abort_wrong_account(self) -> ConfigFlowResult:
+        return self.async_abort(
+            reason="wrong_account",
+            description_placeholders={"account": self._get_reauth_entry().title},
         )
 
     async def get_account(self) -> ConfigFlowResult:
-        """Fetch the user profile and finalize entry data (entry is created after go2rtc choice)."""
+        """Fetch the subscriber and finalize entry data (entry is created after go2rtc choice)."""
         token = self.access_token
         if not token:
             return self.async_abort(reason="missing_access_token")
 
         self.api.http.access_token = token
-        profile = await self.api.query_profile()
-        subscriber = profile["subscriber"]
-        self.user_agent.account_id = subscriber["accountId"]
+        subscriber = await self._login_subscriber()
+        if subscriber is None:
+            if self.source == SOURCE_REAUTH:
+                return self._abort_wrong_account()
+            raise ValueError("no_contracts")
+        name, account_id = subscriber.get("name"), subscriber.get("accountId")
+        subscriber_id = subscriber.get("id")
+        # Имя, номер счёта и абонент уходят в заголовок, данные записи и
+        # User-Agent: `None` там становится строкой "None" и ломает историю и
+        # проверку повторного входа, а без `id` запись не собрать вовсе.
+        # Лучше понятная ошибка, чем тихая запись или «Unknown error».
+        if (
+            not isinstance(name, str)
+            or not name
+            or account_id in (None, "")
+            or subscriber_id in (None, "")
+        ):
+            raise ValueError("unknown_account")
+        self.user_agent.account_id = account_id
 
         data: dict[str, Any] = {
-            CONF_NAME: f'{subscriber["name"]} ({subscriber["accountId"]})',
-            CONF_ACCOUNT_ID: subscriber["accountId"],
-            CONF_SUBSCRIBER_ID: subscriber["id"],
+            CONF_NAME: f"{name} ({account_id})",
+            CONF_ACCOUNT_ID: account_id,
+            CONF_SUBSCRIBER_ID: subscriber_id,
             CONF_ACCESS_TOKEN: self.access_token,
             CONF_REFRESH_TOKEN: self.refresh_token,
             CONF_OPERATOR_ID: self.operator_id,
@@ -359,10 +454,7 @@ class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
         if self.source == SOURCE_REAUTH:
             reauth_entry = self._get_reauth_entry()
             if not _is_same_account(reauth_entry.data, data):
-                return self.async_abort(
-                    reason="wrong_account",
-                    description_placeholders={"account": reauth_entry.title},
-                )
+                return self._abort_wrong_account()
             return self._async_update_and_reload(reauth_entry, data)
 
         # Тот же аккаунт уже настроен: тот же токен либо тот же счёт и

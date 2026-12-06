@@ -67,7 +67,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ".claude/hooks/post-edit-redaction-check.sh"
+            "command": "cd \"${CLAUDE_PROJECT_DIR:?}\" && \"${CLAUDE_PROJECT_DIR}/.claude/hooks/post-edit-redaction-check.sh\""
           }
         ]
       },
@@ -76,7 +76,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ".claude/hooks/post-edit-markdown-wrap.sh"
+            "command": "cd \"${CLAUDE_PROJECT_DIR:?}\" && \"${CLAUDE_PROJECT_DIR}/.claude/hooks/post-edit-markdown-wrap.sh\""
           }
         ]
       }
@@ -86,11 +86,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": ".claude/hooks/check-audit-reconciliation.sh"
+            "command": "cd \"${CLAUDE_PROJECT_DIR:?}\" && \"${CLAUDE_PROJECT_DIR}/.claude/hooks/check-audit-reconciliation.sh\""
           },
           {
             "type": "command",
-            "command": ".claude/hooks/git-tidy.sh --quiet"
+            "command": "cd \"${CLAUDE_PROJECT_DIR:?}\" && \"${CLAUDE_PROJECT_DIR}/.claude/hooks/git-tidy.sh\" --quiet"
           }
         ]
       }

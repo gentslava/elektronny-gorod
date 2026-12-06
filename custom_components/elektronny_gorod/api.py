@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, NoReturn
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
-from aiohttp import ClientError, ClientResponse
+from aiohttp import ClientError, ClientResponse, ClientResponseError
 
 from homeassistant.core import HomeAssistant
 
+from ._logging import redact_path
+from .const import LOGGER
 from .http import error_status, HTTP, is_service_pipe_block, ServicePipeBlockError
 from .user_agent import UserAgent
 
@@ -20,6 +23,7 @@ _DEVICE_INSTALLATIONS = (
     "/api/mh-customer-device/mobile/public/v1/customers/device-installations"
 )
 _SUBSCRIBER_NOTIFICATIONS = "/rest/v1/subscriberNotifications"
+_SUBSCRIBER_PLACES = "/rest/v3/subscriber-places"
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +81,85 @@ class ForpostDownloadError(Exception):
         self.error_code = error_code
 
 
+def _login_segment(login: str) -> str:
+    """Логин как один сегмент пути: `/`, `?` и `#` экранируются.
+
+    Retrofit приложения кодирует параметр пути так же. Без этого логин с
+    такими символами менял путь, а `redact_path` маскирует только первый
+    сегмент — остаток попадал в журнал.
+    """
+    return quote(login, safe="")
+
+
+def _is_contract(contract: object) -> bool:
+    """Договор ответа `auth/v2/login`, который приложение принимает.
+
+    `ContractAddressRawJsonAdapter` (static 9.12.0) требует только
+    `operatorId` (число) и `address` (строка); `accountId`, `profileId`,
+    `subscriberId` и `placeId` допускают null. Без обязательного поля
+    приложение весь ответ считает неизвестной ошибкой — так и здесь.
+    """
+    return (
+        isinstance(contract, dict)
+        and isinstance(contract.get("operatorId"), int)
+        and not isinstance(contract.get("operatorId"), bool)
+        and isinstance(contract.get("address"), str)
+    )
+
+
+def _contract_shape(contract: object) -> str:
+    """Форма одного договора без значений: оператор, ключи, null, `profileId`.
+
+    `operatorId` — номер оператора (1 — Новотелеком, 2–74 — филиалы Дом.ру),
+    не PII. У `profileId` — только тип и длина. Номера счёта, абонента,
+    места и адрес не выводятся.
+    """
+    if not isinstance(contract, dict):
+        return f"[{type(contract).__name__}]"
+    operator_id = contract.get("operatorId")
+    op = operator_id if isinstance(operator_id, int) else type(operator_id).__name__
+    profile_id = contract.get("profileId")
+    if profile_id is None:
+        profile = "null"
+    elif isinstance(profile_id, str):
+        profile = f"str({len(profile_id)})"
+    else:
+        profile = type(profile_id).__name__
+    keys = ",".join(sorted(str(key) for key in contract))
+    nulls = ",".join(sorted(str(key) for key, value in contract.items() if value is None))
+    return f"[op={op} keys={keys} nulls={nulls or '-'} profileId={profile}]"
+
+
+def _log_contracts_shape(contracts: object) -> None:
+    """Одна строка о форме списка договоров — видна без debug.
+
+    По ней разбираются отказы входа у абонентов других операторов (#116),
+    не раскрывая ни номеров, ни адресов. Уровень — как у `_log_refusal`.
+    """
+    items = contracts if isinstance(contracts, list) else [contracts]
+    LOGGER.warning(
+        "Login contracts n=%d: %s",
+        len(items),
+        " ".join(_contract_shape(contract) for contract in items),
+    )
+
+
+def _as_text(value: object) -> str | None:
+    """Номер строкой, как в теле приложения; отсутствующий остаётся `None`."""
+    return None if value is None else str(value)
+
+
+def _app_body(*fields: tuple[str, object]) -> str:
+    """Тело запроса входа как у приложения: поля его модели по порядку.
+
+    Приложение сериализует модель Moshi, а он поля со значением null не
+    пишет (static «Мой Дом» и «Умный Дом.ру» 9.12.0: `ContractAddressRaw`,
+    `LoginPhoneRaw`). Так и здесь: `None` в тело не попадает, в том числе
+    `profileId`, которого во всех HAR входа нет (`null`).
+    """
+    return json.dumps({name: value for name, value in fields if value is not None})
+
+
 def _device_id(installation_id: str) -> str:
     """Стабильный 16-hex deviceId, производный от installationId (UA.uuid)."""
     return uuid.uuid5(uuid.NAMESPACE_DNS, f"eg-fcm-{installation_id}").hex[:16]
@@ -89,21 +172,142 @@ def _require_client_response(response: Any) -> ClientResponse:
     return response
 
 
-def _raise_auth_error(
+# Отказ оператора на шагах входа разбирается так же, как в приложении 9.12.0
+# (static: обработчики ответа `confirmation`, `password` и запроса SMS; таблица
+# в docs/architecture/api-reference.md, «Ошибки подтверждения кода»). Общие
+# для всех шагов статусы — здесь, а то, что у шагов различается (400, 406,
+# `errorCode`), каждый метод передаёт сам.
+_PLANNED_WORK_STATUSES = range(502, 505)
+_COMMON_REFUSALS: dict[int, str] = {
+    401: "unauthorized",
+    403: "operator_refused",
+    409: "contract_problem",
+    429: "limit_exceeded",
+}
+# Причину этих отказов знает только оператор, поэтому приложение показывает
+# его текст. Без текста форма говорит общую фразу своего ключа.
+_OPERATOR_TEXT_KEYS = frozenset({"operator_refused", "contract_problem"})
+_OPERATOR_TEXT_LIMIT = 200
+_ERROR_CODE_LOG_LIMIT = 32
+
+
+class OperatorMessageError(ValueError):
+    """Отказ, который объясняет текст оператора (`errorMessage`).
+
+    Как и прочие отказы входа, это `ValueError` с ключом формы: config flow
+    показывает текст через `description_placeholders`.
+    """
+
+    def __init__(self, message: str) -> None:
+        super().__init__("operator_message")
+        self.message = message
+
+
+@dataclass(frozen=True, slots=True)
+class _Refusal:
+    """Разобранный отказ: тело `{errorCode, errorTitle?, errorMessage?}`."""
+
+    status: int
+    error_code: str
+    message: str | None
+
+
+def _operator_text(raw: object) -> str | None:
+    """Текст оператора для формы: одна строка, без управляющих символов."""
+    if not isinstance(raw, str):
+        return None
+    printable = "".join(ch if ch.isprintable() else " " for ch in raw)
+    return " ".join(printable.split())[:_OPERATOR_TEXT_LIMIT] or None
+
+
+async def _read_refusal(err: BaseException, status: int) -> _Refusal:
+    """Прочитать тело отказа. Не JSON — `errorCode` "unknown", как в приложении."""
+    response = err.args[0] if err.args else None
+    body: object = None
+    if isinstance(response, ClientResponse):
+        try:
+            body = await response.json(content_type=None)
+        except Exception:  # noqa: BLE001 - тело ошибки необязательно
+            body = None
+        finally:
+            response.release()
+    if not isinstance(body, dict):
+        return _Refusal(status, "unknown", None)
+    code = body.get("errorCode")
+    return _Refusal(
+        status,
+        str(code) if code is not None else "unknown",
+        _operator_text(body.get("errorMessage")),
+    )
+
+
+def _refusal_key(
+    refusal: _Refusal,
+    statuses: Mapping[int, str],
+    error_codes: Mapping[str, str],
+) -> str:
+    """Ключ формы в порядке проверок приложения: работы, `errorCode`, статус."""
+    if refusal.status in _PLANNED_WORK_STATUSES:
+        return "planned_work"
+    if refusal.error_code in error_codes:
+        return error_codes[refusal.error_code]
+    return statuses.get(refusal.status) or _COMMON_REFUSALS.get(
+        refusal.status, "unknown_status"
+    )
+
+
+def _log_refusal(step: str, path: str, status: int | None, error_code: str) -> None:
+    """Одна строка в журнал без debug: по ней видно, что ответил оператор.
+
+    Без тела, токенов, кода и номера: путь маскируется, `errorCode` проходит
+    ту же проверку символов, что и в сообщениях исключений.
+    """
+    safe_code = error_code if _is_safe_error_code(error_code) else "unknown"
+    LOGGER.warning(
+        "Login step %s refused by operator: %s [%s] errorCode=%s",
+        step,
+        redact_path(path),
+        status,
+        safe_code[:_ERROR_CODE_LOG_LIMIT],
+    )
+
+
+async def _raise_auth_error(
     err: Exception,
     *,
-    status_code: int,
-    error_key: str,
+    step: str,
+    path: str,
+    statuses: Mapping[int, str] | None = None,
+    error_codes: Mapping[str, str] | None = None,
     preserve_value_error: bool = False,
 ) -> NoReturn:
-    """Map WAF/status transport exceptions into flow-level error codes."""
-    if is_service_pipe_block(err):
-        raise ValueError("waf_blocked") from err
-    if error_status(err) == status_code:
-        raise ValueError(error_key)
+    """Превратить сбой шага входа в ключ ошибки формы и записать его в журнал."""
     if preserve_value_error and isinstance(err, ValueError):
         raise err
-    raise ValueError("unknown_status")
+    status = error_status(err)
+    if is_service_pipe_block(err):
+        _log_refusal(step, path, status, "servicepipe")
+        raise ValueError("waf_blocked") from err
+    if status is None:
+        # Ответа нет: таймаут или сеть. `ClientResponseError` — это ответ,
+        # который не удалось разобрать, а не сетевой сбой.
+        if isinstance(err, (TimeoutError, OSError, ClientError)) and not isinstance(
+            err, ClientResponseError
+        ):
+            LOGGER.warning(
+                "Login step %s failed: %s (%s)",
+                step,
+                redact_path(path),
+                type(err).__name__,
+            )
+            raise ValueError("cannot_connect") from err
+        raise ValueError("unknown_status") from err
+    refusal = await _read_refusal(err, status)
+    _log_refusal(step, path, status, refusal.error_code)
+    key = _refusal_key(refusal, statuses or {}, error_codes or {})
+    if key in _OPERATOR_TEXT_KEYS and refusal.message:
+        raise OperatorMessageError(refusal.message) from err
+    raise ValueError(key) from err
 
 
 async def _parse_forpost_error_code(err: ClientError) -> str | None:
@@ -155,14 +359,31 @@ class ElektronnyGorodAPI:
     async def query_contracts(self, phone: str) -> dict[str, Any]:
         """Query the list of contracts for the given phone number."""
         self._phone = phone
-        api_url = f"/auth/v2/login/{phone}"
+        api_url = f"/auth/v2/login/{_login_segment(phone)}"
 
         try:
             response = _require_client_response(await self.http.get(api_url))
 
             if response.status == 300:
                 contracts = await response.json()
+                _log_contracts_shape(contracts)
+                if not isinstance(contracts, list) or not all(
+                    _is_contract(contract) for contract in contracts
+                ):
+                    raise ValueError("unknown_status")
                 return {"password": False, "contracts": contracts}
+
+            # Один договор: приложение 9.12.0 (static, разбор ответа
+            # `auth/v2/login`) берёт из тела один `ContractAddressRaw` и сразу
+            # запрашивает SMS по нему, без экрана выбора. Как редирект 307 не
+            # следуется ни там, ни здесь: OkHttp и aiohttp идут по 307 только
+            # при заголовке `Location`, а без него отдают ответ как есть.
+            if response.status == 307:
+                contract = await response.json()
+                _log_contracts_shape([contract])
+                if not _is_contract(contract):
+                    raise ValueError("unknown_status")
+                return {"password": False, "contracts": [contract], "single": True}
 
             if response.status == 200:
                 return {"password": True, "contracts": []}
@@ -173,17 +394,18 @@ class ElektronnyGorodAPI:
             raise ValueError("unknown_status")
 
         except Exception as e:
-            _raise_auth_error(
+            await _raise_auth_error(
                 e,
-                status_code=400,
-                error_key="invalid_login",
+                step="login",
+                path=api_url,
+                statuses={400: "invalid_login"},
                 preserve_value_error=True,
             )
 
     async def verify_password(self, timestamp: str, hash1: str, hash2: str) -> dict[str, Any]:
         """Authenticate using password."""
         phone = self._ensure_phone()
-        api_url = f"/auth/v2/auth/{phone}/password"
+        api_url = f"/auth/v2/auth/{_login_segment(phone)}/password"
 
         payload = {
             "login": phone,
@@ -199,27 +421,36 @@ class ElektronnyGorodAPI:
             return await response.json()
 
         except Exception as e:
-            _raise_auth_error(e, status_code=400, error_key="invalid_password")
+            # 400 у приложения — «ошибка входа», 406 — «неверно введено»: для
+            # шага пароля оба значат, что пароль не подошёл.
+            await _raise_auth_error(
+                e,
+                step="password",
+                path=api_url,
+                statuses={400: "invalid_password", 406: "invalid_password"},
+            )
 
     async def request_sms_code(self, contract: dict[str, Any]) -> None:
         """Request SMS code for the selected contract."""
         phone = self._ensure_phone()
-        api_url = f"/auth/v2/confirmation/{phone}"
+        api_url = f"/auth/v2/confirmation/{_login_segment(phone)}"
 
-        payload = {
-            "accountId": contract["accountId"],
-            "address": contract["address"],
-            "operatorId": contract["operatorId"],
-            "subscriberId": str(contract["subscriberId"]),
-            "placeId": contract["placeId"],
-        }
+        # Модель приложения `ContractAddressRaw` (static 9.12.0) в её порядке.
+        payload = _app_body(
+            ("operatorId", contract.get("operatorId")),
+            ("accountId", contract.get("accountId")),
+            ("address", contract.get("address")),
+            ("profileId", contract.get("profileId")),
+            ("subscriberId", _as_text(contract.get("subscriberId"))),
+            ("placeId", contract.get("placeId")),
+        )
 
         try:
             response = _require_client_response(
-                await self.http.post(api_url, json.dumps(payload))
+                await self.http.post(api_url, payload)
             )
         except Exception as e:
-            _raise_auth_error(e, status_code=429, error_key="limit_exceeded")
+            await _raise_auth_error(e, step="sms_request", path=api_url)
 
         # A-55: тело ответа не нужно, но без освобождения соединение общей
         # сессии HA остаётся занятым до сборки мусора. `release()`, а не
@@ -230,37 +461,70 @@ class ElektronnyGorodAPI:
     async def verify_sms_code(self, contract: dict[str, Any], code: str) -> dict[str, Any]:
         """Verify the SMS code."""
         phone = self._ensure_phone()
-        api_url = f"/auth/v3/auth/{phone}/confirmation"
+        api_url = f"/auth/v3/auth/{_login_segment(phone)}/confirmation"
 
-        payload = {
-            "accountId": contract["accountId"],
-            "confirm1": code,
-            "confirm2": code,
-            "login": phone,
-            "operatorId": contract["operatorId"],
-            "subscriberId": str(contract["subscriberId"]),
-        }
+        # Модель приложения `LoginPhoneRaw` (static 9.12.0) в её порядке.
+        payload = _app_body(
+            ("operatorId", contract.get("operatorId")),
+            ("login", phone),
+            ("accountId", contract.get("accountId")),
+            ("profileId", contract.get("profileId")),
+            ("confirm1", code),
+            ("confirm2", code),
+            ("subscriberId", _as_text(contract.get("subscriberId"))),
+        )
 
         try:
             response = _require_client_response(
-                await self.http.post(api_url, json.dumps(payload))
+                await self.http.post(api_url, payload)
             )
             return await response.json()
 
         except Exception as e:
-            _raise_auth_error(e, status_code=406, error_key="invalid_format")
+            # HAR 2026-12-01: неверный код — 406 с `errorCode` "3001"; приложение
+            # узнаёт его по статусу, а `errorCode` "3002" проверяет до статуса.
+            await _raise_auth_error(
+                e,
+                step="sms_confirm",
+                path=api_url,
+                statuses={400: "invalid_login", 406: "invalid_code"},
+                error_codes={"3002": "invalid_code"},
+            )
 
-    async def query_profile(self) -> dict[str, Any]:
-        """Query the subscriber profile."""
-        api_url = "/rest/v1/subscribers/profiles"
+    async def query_login_subscriber(self) -> dict[str, Any]:
+        """Абонент токена из `subscriber-places` без фильтра.
 
+        Приложение профиль после входа не запрашивает: оно вызывает
+        `subscriber-places`, где у места есть `subscriber{id, name,
+        accountId}` (HAR 2026-07-15); тот же запрос делает координатор.
+        Токен выдаётся на одного абонента: SMS-подтверждение несёт
+        `subscriberId` выбранного договора (static 9.12.0, `LoginPhoneRaw`),
+        вход паролем — по одному договору. Ответ без фильтра в HAR — всегда
+        места одного абонента (25 ответов из 25); несколько абонентов
+        приходят только на `?placeId=` — участники одного места. Поэтому
+        больше одного абонента здесь — дрейф формы ответа, а не сценарий:
+        одна строка в журнал и безопасный отказ.
+        """
         try:
-            response = _require_client_response(await self.http.get(api_url))
-            profile = await response.json()
-            return profile.get("data") if profile else {}
-
+            places = await self.query_places()
         except Exception as e:
-            _raise_auth_error(e, status_code=401, error_key="unauthorized")
+            await _raise_auth_error(e, step="subscriber", path=_SUBSCRIBER_PLACES)
+
+        subscribers: dict[str, dict[str, Any]] = {}
+        for place in places if isinstance(places, list) else []:
+            subscriber = place.get("subscriber") if isinstance(place, dict) else None
+            if isinstance(subscriber, dict):
+                subscribers.setdefault(str(subscriber.get("id")), subscriber)
+        if not subscribers:
+            raise ValueError("no_contracts")
+        if len(subscribers) > 1:
+            LOGGER.warning(
+                "Login step subscriber: %s returned %d subscribers, expected one",
+                _SUBSCRIBER_PLACES,
+                len(subscribers),
+            )
+            raise ValueError("unknown_account")
+        return next(iter(subscribers.values()))
 
     async def query_balance(self, place_id: str) -> dict[str, Any]:
         """Query the balance/finance info for a place."""
@@ -274,7 +538,7 @@ class ElektronnyGorodAPI:
     async def query_places(self, place_id: str = "") -> list[dict[str, Any]]:
         """Query the list of places for the subscriber."""
         suffix = f"?placeId={place_id}" if place_id else ""
-        api_url = f"/rest/v3/subscriber-places{suffix}"
+        api_url = f"{_SUBSCRIBER_PLACES}{suffix}"
 
         response = _require_client_response(await self.http.get(api_url))
 

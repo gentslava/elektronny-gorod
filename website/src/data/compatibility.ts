@@ -45,18 +45,28 @@ export interface CompatReport {
 
 export const DEVICES: Record<Device, string> = {
   intercom: "Домофон",
-  camera: "Камера двора / подъезда",
-  lock: "Замок / калитка",
+  camera: "Камера",
+  lock: "Калитка",
+};
+
+/**
+ * Что показывать для устройства: только то, что у него есть. Перечислять,
+ * чего у камеры нет (двери, звонка), пользователю незачем.
+ */
+export const DEVICE_FEATURES: Record<Device, FeatureId[]> = {
+  intercom: ["video", "doorbell-event", "open-door", "history", "audio", "talk", "rtsp"],
+  camera: ["video", "audio", "rtsp", "motion-history"],
+  lock: ["open-door"],
 };
 
 export const FEATURES: Record<FeatureId, { label: string; devices: Device[] }> = {
-  video: { label: "Видео в Home Assistant", devices: ["intercom", "camera"] },
-  audio: { label: "Звук с камеры", devices: ["intercom", "camera"] },
-  "doorbell-event": { label: "Событие звонка в реальном времени", devices: ["intercom"] },
-  talk: { label: "Ответить и говорить с гостем", devices: ["intercom"] },
+  video: { label: "Видео", devices: ["intercom", "camera"] },
+  audio: { label: "Звук", devices: ["intercom", "camera"] },
+  "doorbell-event": { label: "Уведомление о звонке", devices: ["intercom"] },
+  talk: { label: "Разговор с гостем", devices: ["intercom"] },
   "open-door": { label: "Открытие двери", devices: ["intercom", "lock"] },
-  history: { label: "История вызовов", devices: ["intercom"] },
-  rtsp: { label: "Внешний RTSP для NVR / плеера", devices: ["intercom", "camera"] },
+  history: { label: "История звонков", devices: ["intercom"] },
+  rtsp: { label: "Камеры в других программах", devices: ["intercom", "camera"] },
   "motion-history": { label: "История движения камеры", devices: ["camera"] },
 };
 
@@ -91,55 +101,55 @@ function itemFor(feature: FeatureId, device: Device): CompatItem {
         ...base,
         verdict: "ok",
         note:
-          "Превью и live-поток работают из коробки. Операторская ссылка живёт ~30 минут — для долгого просмотра рекомендуем go2rtc.",
+          "Снимки и прямое видео работают сразу. Ссылка оператора живёт около 30 минут. Для долгого просмотра подключите go2rtc.",
       };
     case "audio":
       return {
         ...base,
         verdict: "ok-go2rtc",
         note:
-          "Звук и низкая задержка появляются при подключении потока через go2rtc (в Home Assistant 2024.11+ он уже встроен).",
+          "Подключите поток через go2rtc — появится звук, видео будет меньше задерживаться. В Home Assistant 2024.11 и новее go2rtc уже встроен.",
       };
     case "doorbell-event":
       return {
         ...base,
         verdict: "ok",
         note:
-          "Звонок приходит FCM-пушем, как в мобильном приложении, — без облачного опроса.",
+          "Звонок приходит через FCM, как в приложении оператора. Проверять сервер по таймеру не нужно.",
       };
     case "talk":
       return {
         ...base,
         verdict: "needs-https",
         note:
-          "Приём вызова и звук гостя работают из коробки; для микрофона браузеру нужен HTTPS-доступ к Home Assistant. Продвинутая функция.",
+          "Ответить и услышать гостя можно сразу. Чтобы гость услышал вас, откройте Home Assistant по https:// и разрешите микрофон. Эта функция требует дополнительной настройки.",
       };
     case "open-door":
       return {
         ...base,
         verdict: "ok",
-        note: "Сущность lock открывает дверь из интерфейса, автоматизаций и пушей.",
+        note: "Дверь можно открыть из карточки, уведомления или сценария. В Home Assistant за это отвечает lock.",
       };
     case "history":
       return {
         ...base,
         verdict: "ok",
         note:
-          "Принятые и пропущенные вызовы: сущности событий + готовая карточка с фильтрами.",
+          "Принятые и пропущенные звонки сохраняются в истории. Есть готовая карточка с фильтрами.",
       };
     case "rtsp":
       return {
         ...base,
         verdict: "ok-go2rtc",
         note:
-          "Опция публикации выключена по умолчанию; включённые камеры получают стабильные RTSP-адреса. Сетевой доступ и firewall — на вашей стороне.",
+          "Включите публикацию камер в настройках — у них появятся постоянные RTSP-адреса для плеера или видеорегистратора. По умолчанию она выключена. Доступ к сети и её защиту настраиваете вы.",
       };
     case "motion-history":
       return {
         ...base,
         verdict: "experimental",
         note:
-          "Отдельная сущность, отключена по умолчанию: её включение запускает опрос выбранной камеры. У камер соседних подъездов её нет.",
+          "Включается отдельно и по умолчанию скрыта. После включения Home Assistant регулярно проверяет историю выбранной камеры. У камер соседних подъездов этой функции нет.",
       };
   }
 }
@@ -166,17 +176,40 @@ export function checkCompatibility(input: CompatInput): CompatReport {
 
   const summary =
     supported === 0
-      ? `Для выбранного устройства эти функции не применимы — посмотрите другой тип устройства. Если считаете это ошибкой, откройте issue.${versionNote}`
-      : `Работает и с «Электронным городом», и с Дом.ру — у них одно API, выбирать оператора не нужно.${versionNote}`;
+      ? `У этого устройства нет выбранных функций. Проверьте тип устройства. Если это ошибка, напишите на GitHub.${versionNote}`
+      : `Работает с Дом.ру и Электронным городом: у них одно API, выбирать оператора не нужно.${versionNote}`;
 
   return { blocked: false, summary, items };
 }
 
+/**
+ * Что нужно, чтобы функция заработала. У «сразу» подписи нет: группа уже
+ * говорит, что настраивать ничего не надо.
+ */
 export const VERDICT_LABELS: Record<Verdict, string> = {
-  ok: "Поддерживается",
-  "ok-go2rtc": "Поддерживается с go2rtc",
-  "needs-https": "Нужен HTTPS",
-  experimental: "Экспериментальная возможность",
-  unsupported: "Не применимо",
-  unknown: "Недостаточно данных — откройте issue",
+  ok: "",
+  "ok-go2rtc": "через go2rtc",
+  "needs-https": "по https://",
+  experimental: "включить в настройках",
+  unsupported: "",
+  unknown: "пока не знаем",
 };
+
+export type VerdictGroup = "ready" | "setup";
+
+/** Группы отчёта: что работает сразу и что заработает после настройки. */
+export const VERDICT_GROUPS: Record<VerdictGroup, { title: string; verdicts: Verdict[] }> = {
+  ready: { title: "Работает сразу", verdicts: ["ok"] },
+  setup: { title: "Нужна настройка", verdicts: ["ok-go2rtc", "needs-https", "experimental", "unknown"] },
+};
+
+/** Функции устройства по группам; то, чего у устройства нет, не показываем. */
+export function groupItems(items: CompatItem[]): { group: VerdictGroup; title: string; items: CompatItem[] }[] {
+  return (Object.keys(VERDICT_GROUPS) as VerdictGroup[])
+    .map((group) => ({
+      group,
+      title: VERDICT_GROUPS[group].title,
+      items: items.filter((i) => VERDICT_GROUPS[group].verdicts.includes(i.verdict)),
+    }))
+    .filter((g) => g.items.length > 0);
+}

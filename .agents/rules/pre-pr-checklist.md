@@ -53,7 +53,7 @@ Docs sync проверить по таблице:
 
 | Файл | Когда обновлять |
 |---|---|
-| `CHANGELOG.md` `[Unreleased]` | Candidate-bound user-facing описание входит в PR; release/merged-state только после merge (ADR-0015) |
+| `CHANGELOG.md` `[Unreleased]` | Candidate-bound user-facing описание входит в PR; release/merged-state только после merge (ADR-0015). User-facing — для пользователей интеграции: изменения сайта `website/**` в CHANGELOG не пишутся, сайт нужен тем, кто интеграцией ещё не пользуется |
 | `docs/audit/project-audit.md` | Новые A-NN; до merge — `OPEN` / `remediation-in-review` / допустимый `resolved-in-branch` |
 | `docs/roadmap.md` | Iteration progress / переоценка задач |
 | `docs/project/project-map.md` | Новые/удалённые файлы в `custom_components/` или `tests/` |

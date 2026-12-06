@@ -8,10 +8,16 @@ export async function initHero(): Promise<void> {
   const stage = document.getElementById("hero-stage");
   if (!stage) return;
 
-  const host = new DemoHost(stage, {
-    layout: "full",
-    phase: "active",
-    talkSec: 24,
-  });
-  await host.mount();
+  const mq = matchMedia("(max-width: 720px)");
+  let host: DemoHost | undefined;
+  const sync = async (): Promise<void> => {
+    host?.destroy();
+    host = undefined;
+    if (mq.matches) return;
+    const next = new DemoHost(stage, { layout: "full", phase: "active", talkSec: 24 });
+    host = next;
+    await next.mount();
+  };
+  mq.addEventListener("change", () => void sync().catch(() => {}));
+  await sync();
 }

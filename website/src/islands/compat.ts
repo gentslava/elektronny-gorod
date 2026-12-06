@@ -1,161 +1,143 @@
-// Проверка совместимости: форма + отчёт из единого движка
-// src/data/compatibility.ts. Рендер формы — один раз, отчёт — на изменение.
-
+// Плитки устройств и отчёт: все правила совместимости остаются в data.
 import {
   DEVICES,
-  FEATURES,
+  DEVICE_FEATURES,
   VERDICT_LABELS,
   checkCompatibility,
-  type CompatInput,
+  groupItems,
   type Device,
   type FeatureId,
   type HaVersion,
 } from "../data/compatibility";
 import { project } from "../data/project";
+import { icon, type IconName } from "../lib/icons";
 
-const HA_OPTIONS: { value: HaVersion; label: string }[] = [
-  { value: "ok", label: `${project.minHomeAssistant} или новее` },
-  { value: "old", label: "Старее" },
-  { value: "unknown", label: "Не знаю" },
-];
+const DEVICE_ICONS: Record<Device, IconName> = {
+  intercom: "intercom",
+  camera: "cctv",
+  lock: "gate",
+};
 
-const DEFAULT_FEATURES: FeatureId[] = ["video", "doorbell-event", "open-door", "talk"];
+const FEATURE_ICONS: Record<FeatureId, [IconName, string]> = {
+  video: ["video", "var(--accent)"],
+  "doorbell-event": ["bell", "var(--warn)"],
+  "open-door": ["key", "var(--success)"],
+  history: ["book", "var(--ink-2)"],
+  audio: ["volume", "var(--accent)"],
+  talk: ["mic", "var(--success)"],
+  rtsp: ["grid", "var(--ink-2)"],
+  "motion-history": ["image", "var(--ink-2)"],
+};
+
+const GROUP_ICONS = { ready: "zap", setup: "sliders" } as const;
 
 export function initCompat(): void {
   const form = document.getElementById("compat-form") as HTMLFormElement | null;
   const result = document.getElementById("compat-result");
   if (!form || !result) return;
+  let device: Device = "intercom";
 
-  form.appendChild(group("Устройство", radios("c-dev", Object.entries(DEVICES), "intercom")));
-  form.appendChild(
-    group(
-      "Версия Home Assistant",
-      radios("c-ha", HA_OPTIONS.map((o) => [o.value, o.label]), "ok"),
-    ),
-  );
-  form.appendChild(
-    group(
-      "Какие функции нужны",
-      checks(
-        "c-feat",
-        (Object.entries(FEATURES) as [FeatureId, { label: string }][]).map(
-          ([id, f]) => [id, f.label],
-        ),
-        DEFAULT_FEATURES,
-      ),
-    ),
-  );
+  const devices = document.createElement("div");
+  devices.className = "devs";
+  devices.setAttribute("role", "group");
+  devices.setAttribute("aria-label", "Ваше устройство");
+  const buttons = new Map<Device, HTMLButtonElement>();
+  for (const key of Object.keys(DEVICES) as Device[]) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "dev";
+    button.innerHTML = `<span class="ic lg">${icon(DEVICE_ICONS[key])}</span>`;
+    button.append(DEVICES[key]);
+    button.addEventListener("click", () => {
+      device = key;
+      render();
+    });
+    buttons.set(key, button);
+    devices.appendChild(button);
+  }
+  form.appendChild(devices);
 
-  const read = (): CompatInput => {
-    const fd = new FormData(form);
-    return {
-      device: (fd.get("c-dev") as Device) ?? "intercom",
-      haVersion: (fd.get("c-ha") as HaVersion) ?? "unknown",
-      features: fd.getAll("c-feat") as FeatureId[],
-    };
-  };
+  const options = document.createElement("details");
+  options.className = "compat-options";
+  const summary = document.createElement("summary");
+  summary.textContent = "Проверить версию Home Assistant";
+  const label = document.createElement("label");
+  label.textContent = "Версия Home Assistant ";
+  const version = document.createElement("select");
+  version.name = "c-ha";
+  for (const [value, title] of [
+    ["ok", `${project.minHomeAssistant} или новее`],
+    ["old", "Старее"],
+    ["unknown", "Не знаю"],
+  ] as const) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = title ?? "";
+    version.appendChild(option);
+  }
+  label.appendChild(version);
+  options.append(summary, label);
+  form.appendChild(options);
+  result.setAttribute("aria-live", "polite");
 
   const render = (): void => {
-    const report = checkCompatibility(read());
-    result.textContent = "";
-
-    const h = document.createElement("h3");
-    h.textContent = "Результат";
-    result.appendChild(h);
-
+    buttons.forEach((button, key) => {
+      const active = key === device;
+      button.classList.toggle("on", active);
+      button.setAttribute("aria-pressed", String(active));
+    });
+    const report = checkCompatibility({
+      device,
+      haVersion: version.value as HaVersion,
+      features: DEVICE_FEATURES[device],
+    });
+    result.replaceChildren();
     const summary = document.createElement("p");
     summary.className = "compat-summary";
     summary.textContent = report.summary;
-    result.appendChild(summary);
+    // Равенство операторов уже объяснено в lead секции.
+    if (report.blocked || version.value === "unknown") result.appendChild(summary);
 
-    if (report.items.length) {
-      const ul = document.createElement("ul");
-      ul.className = "verdicts";
-      for (const item of report.items) {
-        const li = document.createElement("li");
-        const head = document.createElement("div");
+    for (const group of groupItems(report.items)) {
+      const block = document.createElement("div");
+      block.className = `v-group v-group-${group.group}`;
+      const title = document.createElement("h3");
+      title.className = "v-group-title";
+      title.innerHTML = icon(GROUP_ICONS[group.group]);
+      title.append(group.title);
+      const list = document.createElement("div");
+      list.className = "verdicts";
+      for (const item of group.items) {
+        const row = document.createElement("details");
+        row.className = `v v-${item.verdict}`;
+        const head = document.createElement("summary");
         head.className = "v-head";
-        const b = document.createElement("b");
-        b.textContent = item.label;
-        const badge = document.createElement("span");
-        badge.className = `verdict v-${item.verdict}`;
-        badge.textContent = VERDICT_LABELS[item.verdict];
-        head.append(b, badge);
+        const [featureIcon, color] = FEATURE_ICONS[item.feature];
+        const mark = document.createElement("span");
+        mark.className = "ic v-ic";
+        mark.style.setProperty("--c", color);
+        mark.innerHTML = icon(featureIcon);
+        const name = document.createElement("span");
+        name.className = "v-label";
+        name.textContent = item.label;
+        head.append(mark, name);
+        const need = VERDICT_LABELS[item.verdict];
+        if (need) {
+          const verdict = document.createElement("span");
+          verdict.className = "verdict";
+          verdict.textContent = need;
+          head.appendChild(verdict);
+        }
         const note = document.createElement("p");
         note.className = "note";
         note.textContent = item.note;
-        li.append(head, note);
-        ul.appendChild(li);
+        row.append(head, note);
+        list.appendChild(row);
       }
-      result.appendChild(ul);
+      block.append(title, list);
+      result.appendChild(block);
     }
-
-    const issue = document.createElement("p");
-    issue.className = "compat-summary";
-    const a = document.createElement("a");
-    a.href = project.issues;
-    a.rel = "noopener";
-    a.textContent = "откройте issue";
-    issue.append("Сомневаетесь или устройство ведёт себя иначе — ", a, ".");
-    result.appendChild(issue);
   };
-
-  form.addEventListener("change", render);
+  version.addEventListener("change", render);
   render();
 }
-
-/* ---------- мелкие фабрики разметки ---------- */
-
-function group(title: string, seg: HTMLElement): HTMLFieldSetElement {
-  const fs = document.createElement("fieldset");
-  fs.className = "pg-group";
-  const legend = document.createElement("legend");
-  legend.textContent = title;
-  fs.append(legend, seg);
-  return fs;
-}
-
-function radios(
-  name: string,
-  options: [string, string][],
-  checked: string,
-): HTMLDivElement {
-  const seg = document.createElement("div");
-  seg.className = "seg";
-  for (const [value, label] of options) {
-    const l = document.createElement("label");
-    const input = document.createElement("input");
-    input.type = "radio";
-    input.name = name;
-    input.value = value;
-    input.checked = value === checked;
-    const span = document.createElement("span");
-    span.textContent = label;
-    l.append(input, span);
-    seg.appendChild(l);
-  }
-  return seg;
-}
-
-function checks(
-  name: string,
-  options: [string, string][],
-  checked: string[],
-): HTMLDivElement {
-  const seg = document.createElement("div");
-  seg.className = "seg";
-  for (const [value, label] of options) {
-    const l = document.createElement("label");
-    const input = document.createElement("input");
-    input.type = "checkbox";
-    input.name = name;
-    input.value = value;
-    input.checked = checked.includes(value);
-    const span = document.createElement("span");
-    span.textContent = label;
-    l.append(input, span);
-    seg.appendChild(l);
-  }
-  return seg;
-}
-

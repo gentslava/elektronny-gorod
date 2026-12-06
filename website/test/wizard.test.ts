@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildPlan,
   isComplete,
+  progressQuestions,
   visibleQuestions,
   type WizardAnswers,
 } from "../src/data/wizard";
@@ -34,6 +35,23 @@ describe("wizard: видимость вопросов", () => {
     expect(isComplete(BASE)).toBe(true);
     expect(isComplete({ ...BASE, wantTalk: "yes" })).toBe(false);
     expect(isComplete({ ...BASE, wantTalk: "yes", hasHTTPS: "yes" })).toBe(true);
+  });
+
+  it("прогресс начинается с шести возможных вопросов и исключает отвергнутые ветки", () => {
+    expect(progressQuestions({})).toHaveLength(6);
+    const withoutHa = progressQuestions({ hasHA: "no" }).map((q) => q.id);
+    expect(withoutHa).toHaveLength(5);
+    expect(withoutHa[1]).toBe("wantAudio");
+    expect(progressQuestions({ hasHA: "no", wantTalk: "no" })).toHaveLength(4);
+  });
+
+  it("для выбранного маршрута прогресс совпадает с реальными вопросами", () => {
+    for (const hasHA of ["yes", "no"] as const) {
+      for (const wantTalk of ["yes", "no"] as const) {
+        const answers = { hasHA, wantTalk };
+        expect(progressQuestions(answers)).toEqual(visibleQuestions(answers));
+      }
+    }
   });
 });
 

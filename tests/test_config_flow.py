@@ -42,7 +42,7 @@ from custom_components.elektronny_gorod.config_flow import ElektronnyGorodConfig
 from custom_components.elektronny_gorod.go2rtc import Go2RtcValidationResult
 
 
-_PROFILE = {"subscriber": {"name": "Ivan", "accountId": "1000001", "id": 2000002}}
+_SUBSCRIBER = {"name": "Ivan", "accountId": "1000001", "id": 2000002}
 _AUTH = {"accessToken": "AT", "refreshToken": "RT", "operatorId": 1}
 _CONTRACT = {"subscriberId": 2000002, "address": "Some St 1", "accountId": "1000001"}
 
@@ -71,7 +71,7 @@ def mock_api() -> Generator[MagicMock, None, None]:
         api.verify_password = AsyncMock(return_value=_AUTH)
         api.verify_sms_code = AsyncMock(return_value=_AUTH)
         api.request_sms_code = AsyncMock(return_value=None)
-        api.query_profile = AsyncMock(return_value=_PROFILE)
+        api.query_login_subscriber = AsyncMock(return_value=_SUBSCRIBER)
         yield api
 
 
@@ -345,7 +345,7 @@ async def test_profile_failure_after_token_shows_error(
     hass: HomeAssistant, mock_api: MagicMock
 ) -> None:
     """Токен принят, но профиль не отдался — сообщение вместо трассировки."""
-    mock_api.query_profile = AsyncMock(side_effect=ValueError("unauthorized"))
+    mock_api.query_login_subscriber = AsyncMock(side_effect=ValueError("unauthorized"))
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER, "show_advanced_options": True}
@@ -813,10 +813,8 @@ async def test_reauth_fixes_entry_even_if_operator_renamed_account(
     Home Assistant же знает, какую именно запись он послал чинить.
     """
     entry = _existing_entry(hass, access_token="OLD_AT")
-    mock_api.query_profile = AsyncMock(
-        return_value={
-            "subscriber": {"name": "Иван Петров", "accountId": "1000001", "id": 2000002}
-        }
+    mock_api.query_login_subscriber = AsyncMock(
+        return_value={"name": "Иван Петров", "accountId": "1000001", "id": 2000002}
     )
 
     result = await entry.start_reauth_flow(hass)
@@ -865,7 +863,7 @@ async def test_reauth_into_another_account_leaves_entry_untouched(
     """
     entry = _existing_entry(hass, access_token="OLD_AT")
     before = dict(entry.data)
-    mock_api.query_profile = AsyncMock(return_value={"subscriber": subscriber})
+    mock_api.query_login_subscriber = AsyncMock(return_value=subscriber)
 
     result = await _reauth_with_token(hass, entry)
 
@@ -1001,8 +999,8 @@ async def test_waf_blocked_shown_on_login_phone(
 async def test_waf_blocked_shown_on_access_token(
     hass: HomeAssistant, mock_api: MagicMock
 ) -> None:
-    """WAF на вводе токена (query_profile) показывает ошибку waf_blocked."""
-    mock_api.query_profile = AsyncMock(side_effect=ValueError("waf_blocked"))
+    """WAF на вводе токена (query_login_subscriber) показывает ошибку waf_blocked."""
+    mock_api.query_login_subscriber = AsyncMock(side_effect=ValueError("waf_blocked"))
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER, "show_advanced_options": True}

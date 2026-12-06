@@ -1,4 +1,4 @@
-Status: Active Owner: QA / Testing Agent Last reviewed: 2026-12-03 (минимум HA 2026.12.0: одно ядро вместо матрицы, ядро поверх PHC с обходом импорта до выхода PHC под 2026.12, стаб `typings/` удалён; 2026-11-30: регрессии доводки перед 5.0, current-плечо на выпущенном ядре, PyAV в обоих плечах CI; совместимость с HA 2026.11/2026.12; F-06 — защита A-147 только на 2026.12)
+Status: Active Owner: QA / Testing Agent Last reviewed: 2026-12-03 (минимум HA 2026.12.0: одно ядро вместо матрицы, ядро поверх PHC с обходом импорта до выхода PHC под 2026.12, стаб `typings/` удалён; 2026-12-01: A-151 — отказы входа через штатный config flow; 2026-11-30: регрессии доводки перед 5.0, current-плечо на выпущенном ядре, PyAV в обоих плечах CI; совместимость с HA 2026.11/2026.12; F-06 — защита A-147 только на 2026.12)
 
 Source files:
 - `tests/**` (test-модули + `conftest.py`)
@@ -65,6 +65,8 @@ Quality gates:
 `test_operator_failures.py` проверяет, что повреждённая строка в ответе оператора оставляет доступными исправные камеры всех источников адреса. Параметризованные случаи A-128 покрывают и `null` среди домофонов и подъездов, и `{"data": null}` вместо списка: камеры и замки адреса остаются, а домофон без единого разобранного подъезда не превращается в дверь уровня домофона. Не-список вместо всего ответа домофонов, личных или общедомовых камер — отказ своего вида данных: одна жалоба, повтор её не дублирует, исправный ответ даёт одну строку о возвращении, остальные данные адреса целы.
 `test_event.py` проверяет, что камера, появившаяся на обновлении координатора, получает выключенную по умолчанию сущность истории движения (A-139).
 `test_api_auth.py` проверяет, что ответ на запрос SMS-кода освобождается (A-55).
+`test_config_flow_operator_refusals.py` проходит вход штатным config flow с подменой только сессии aiohttp, поэтому настоящий ответ оператора идёт через `api.py` и `http.py` (A-151, #116). Каждый класс отказа на подтверждении кода, запросе SMS, пароле и данных абонента получает свою причину в форме: неверный код по HAR — `406` с `errorCode` 3001, `errorCode` 3002 при любом статусе, кроме плановых работ 502–504 (они проверяются раньше), 400/401/403/409/429, сетевой сбой, `ClientResponseError` без статуса, тело не JSON и нечитаемое тело (освобождается). Тот же набор проверяет текст оператора в форме (одна строка, до 200 символов), варианты записи номера (в путь и тело уходят 10 цифр), номер договора без изменений, логин с `/?#` одним экранированным сегментом пути, выбор абонента (гость с `accountId: null` по SMS и при повторном входе, второй договор, повторный вход за чужим абонентом, вход паролем — абонент токена, без запроса профиля, два абонента в ответе без фильтра — дрейф: `unknown_account` и строка WARNING без PII, `unknown_account` вместо записи с `None`) и строку WARNING со статусом и безопасным `errorCode`. Утечки номера, кода, пароля и токена проверяются по записям логгеров интеграции, а не по всему `caplog.text`: короткий маркер совпадал с цифрами в чужих строках (F-08). Границы `normalize_login` — таблица в `test_helpers.py`. `test_config_flow_error_translations.py` собирает ключи ошибок формы из исходников `api.py` и шагов config flow и требует перевод каждого в `strings.json`, `en.json` и `ru.json` (F-13).
+`test_media_source.py::test_unload_during_archive_lock_wait_raises_unresolvable_without_live` проверяет границу 0.25 с по самой быстрой из трёх попыток: одна остановка цикла событий под нагрузкой CI перешагивала её на одной попытке (F-14, тот же класс, что F-04). Тот же класс закрыт ещё в двух тестах синхронизацией по событию: `test_sip_manager.py::test_end_resends_answer_while_waiting_for_ack` ждёт повтора `200 OK` по событию из `resend_answer` раньше завершения `async_end`, а не `sleep(0.05)`; `test_archive_hls.py::test_async_ensure_archive_pyav_paths` в шагах 4 и 5 ждёт входа потребителей в `asyncio.shield` общего bootstrap, а не записи пробы импорта в потоке executor-а.
 
 Остающиеся gap-и: нет полностью автоматизированного live-теста против оператора и физического домофона; часть широкого REST API покрыта точечными контрактными тестами. Live/PCAP evidence хранится отдельно в `research/intercom-call-probe/`. Sentinel ссылки временного доступа проверяется с замоканным API и не проходит через настоящий `http.py` (S-34). Освобождение ответа `delete_temp_pass` не проверяется — сам дефект открыт (A-141). Обработка отказа `answer`/`hangup` в карточке вызова не покрыта frontend-тестами — дефект открыт (A-146). Защита A-147 (поля `DeviceInfo` задаются в конструкторе, а не ключом) теперь в CI: job pytest идёт на HA 2026.12.0, где запись ключом в dataclass ядро отмечает как устаревшую, и это ловит `test_setup_reports_no_core_usage_of_integration` (прежний gap QA F-06 закрыт подъёмом минимума).
 
@@ -110,6 +112,7 @@ website/test/                       # Vitest: compat/wizard/scenario/automations
 - `test_invalid_password` → errors `invalid_password`.
 - `test_invalid_sms_code` → errors `invalid_code`.
 - `test_sms_rate_limit` — 429 → errors `limit_exceeded`.
+- `test_config_flow_operator_refusals.py` — отказы оператора через настоящий `api.py`: `invalid_code` (406/3001 и 3002), `planned_work`, `operator_refused`, `contract_problem`, `operator_message`, `cannot_connect`, `unknown_status`, `unknown_account`; ответ 307 с одним договором — сразу шаг SMS, отказ запроса SMS в форме телефона; тела запроса SMS и подтверждения по моделям приложения (порядок ключей, `profileId` только непустой, без null) и строка формы договоров без значений; договор без `operatorId`/`address` или тело не того вида — `unknown_status`, номера договора null не уходят в тела и не мешают входу (A-151).
 - `test_invalid_contract` — несуществующий subscriber_id.
 - `test_go2rtc_unreachable` → errors `go2rtc_unreachable`.
 - `test_go2rtc_streams_api_failed` → errors `go2rtc_streams_api_failed`.
@@ -162,8 +165,8 @@ External RTSP options (`test_config_flow_keep_warm.py`): both flags default fals
 - `test_verify_password_success`.
 - `test_verify_password_400_invalid`.
 - `test_request_sms_code_429_limit_exceeded`.
-- `test_verify_sms_code_406_invalid_format`.
-- `test_query_profile_401_unauthorized`.
+- `test_wrong_sms_code` (406 → `invalid_code`).
+- `test_expired_token_on_subscriber` (401 на `subscriber-places` → `unauthorized`).
 - `test_query_balance_returns_data`.
 - Без тела `content-type` не объявляется (POST, DELETE); с телом POST и DELETE объявляют JSON (как Retrofit; HAR `guests/link`, отписка push).
 - History contract: exact `/events/search` POST body/sort encoding and exact forpost camera-event query; typed DTO intentionally excludes backend message and preserves requested camera identity separately from internal `CameraID`.

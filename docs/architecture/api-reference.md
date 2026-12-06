@@ -153,6 +153,8 @@ GET /auth/v2/login/{phone}
 Возможные ответы:
 - **200** — password-flow требуется.
 - **300** — список контрактов в теле: `[{accountId, subscriberId, operatorId, placeId, address}, ...]`.
+- Договор (300 и 307) — модель приложения `ContractAddressRaw`: обязательны только `operatorId` (число) и `address` (строка), `accountId`, `profileId`, `subscriberId` и `placeId` допускают null (static 9.12.0, `ContractAddressRawJsonAdapter`). Без обязательного поля приложение считает весь ответ неизвестной ошибкой; интеграция так же отвечает `unknown_status`.
+- **307** — один договор в теле: `{accountId, subscriberId, operatorId, placeId, address}` (static-only, «Мой Дом» 9.12.0, разбор ответа `yv6`: тело — один `ContractAddressRaw`, действие `InsertSMSCodeAction` без экрана выбора адреса; SMS запрашивается тем же `POST /auth/v2/confirmation/{phone}`, что после выбора). Как редирект не следуется: interceptor приложения (`lid`) — application interceptor OkHttp без `followRedirects(false)`, а OkHttp идёт по 307 только при `Location`, значит, приложение видит 307 без `Location`; aiohttp без `Location` тоже отдаёт ответ как есть. Заголовок `login` ответа приложение сохраняет, но не использует. В HAR не наблюдался (8 ответов `login`, 3 логина).
 - **204** — `unregistered`.
 - **400** — `invalid_login`.
 
@@ -184,8 +186,10 @@ Response shape:
 
 ```
 POST /auth/v2/confirmation/{phone}
-Body: {accountId, address, operatorId, subscriberId, placeId}
+Body: {operatorId, accountId, address, profileId?, subscriberId, placeId}
 ```
+
+Тело — модель приложения `ContractAddressRaw{operatorId, accountId, address, profileId, subscriberId, placeId}` (static «Мой Дом» и «Умный Дом.ру» 9.12.0: `gj2`, значения из договора ответа `auth/v2/login` через `o6e.T`). Приложение сериализует её Moshi, а он поля со значением null не пишет: `profileId` уходит, только если в договоре он есть; во всех HAR входа `profileId: null`, поэтому в HAR его в теле нет. Интеграция повторяет это: поля в порядке модели, null и отсутствующие поля не отправляются.
 
 Возможные ответы: 200 (SMS отправлен), 429 (`limit_exceeded`).
 
@@ -193,8 +197,12 @@ HAR 9.11.0, 2026-12-01 (`sms-wrong-code`): первый запрос и повт
 
 ```
 POST /auth/v3/auth/{phone}/confirmation
-Body: {accountId, confirm1, confirm2 (оба = code), login, operatorId, subscriberId}
+Body: {operatorId, login, accountId, profileId?, confirm1, confirm2 (оба = code), subscriberId}
 ```
+
+Тело — модель приложения `LoginPhoneRaw{operatorId, login, accountId, profileId, confirm1, confirm2, subscriberId}` (static 9.12.0: `sf0`); `profileId` — тот же, что в запросе SMS, null не пишется.
+
+Справочник `operatorId`: 1 — Новотелеком («Электронный город»), 2–74 — филиалы Дом.ру с биллингом RIAS. Во всех HAR входа `operatorId = 1`. На ответ 300 (и 307) `GET /auth/v2/login/{phone}` интеграция пишет в журнал одну строку WARNING о форме договоров: `operatorId`, набор ключей, какие из них null, тип и длина `profileId` — без номеров счёта, абонента, места, адреса и телефона.
 
 Response shape:
 ```json
@@ -246,7 +254,7 @@ Content-Type: application/json
 
 Строка `"3001"` в dex приложения 9.12.0 не встречается: приложение распознаёт неверный код по статусу 406, а не по `errorCode`. Код `3002` проверяется до статуса; на этом аккаунте сервер его ни разу не вернул, при каких условиях он приходит — **не проверено**. У «Умный Дом.ру» 9.12.0 этот обработчик и нормализация номера (`[^0-9]`) те же самые, static-only ([`umnydom-9.12.0-analysis.md`](../../research/apk/umnydom-9.12.0-analysis.md)).
 
-🔴 **Отклонение интеграции:** `api.py:verify_sms_code` отображает 406 в `invalid_format` («Некорректный формат данных»), хотя по HAR 406 + `3001` — неверный код.
+🟡 **Отклонение интеграции ([A-151](../audit/project-audit.md#a-151-вход-по-sms-отказ-оператора-показывался-как-неизвестный-ответ-неверный-код--как-некорректный-формат), исправление в PR #119):** `api.py:verify_sms_code` отображал 406 в `invalid_format` («Некорректный формат данных»), хотя по HAR 406 + `3001` — неверный код. В ветке отказы всех шагов входа разбираются по этой таблице: 406 и 3002 на подтверждении — `invalid_code`.
 
 ### Refresh access_token
 
@@ -440,7 +448,7 @@ Response shape:
 { "data": { "subscriber": { "id, accountId, name, ... } } }
 ```
 
-Используется в [`api.py:query_profile`](../../custom_components/elektronny_gorod/api.py#L162).
+Интеграция до 5.0 вызывала его после каждого входа. С [A-151](../audit/project-audit.md#a-151-вход-по-sms-отказ-оператора-показывался-как-неизвестный-ответ-неверный-код--как-некорректный-формат) абонент берётся из выбранного договора или из записи, имя — из `subscriber-places` без фильтра (`api.py:query_login_subscriber`), как у приложения; профиль не запрашивается. Токен выдаётся на одного абонента (static «Мой Дом» 9.12.0, в «Умный Дом.ру» так же): SMS-подтверждение `auth/v3/auth/{login}/confirmation` несёт `LoginPhoneRaw{operatorId, login, accountId, profileId, confirm1, confirm2, subscriberId}` выбранного договора, вход ER ID — `POST api/mh-auth/mobile/v1/customers/{customerId}`, пароль — по одному договору; мульти-аккаунта в сессии нет. В HAR ответ `subscriber-places` без фильтра — всегда места одного абонента (25 из 25); несколько абонентов (владелец и гость) приходят только на `subscriber-places?placeId=…` — это участники одного места, а не места токена (8 из 33 ответов). Больше одного абонента в ответе без фильтра интеграция считает дрейфом формы: одна строка WARNING и отказ `unknown_account`. Эндпоинта нет и в коде приложений: GET не объявлен ни в «Умный Дом.ру» 9.9.0 и 9.12.0, ни в «Мой Дом» 9.12.0 — есть только `PUT rest/v1/subscribers/profiles/places/{subscriberPlaceId}/nickname` (`research/apk/umnydom-9.12.0-analysis.md`). У гостя (`subscriberType: "guest"`, HAR гостевой сессии) `subscriber.accountId` в `subscriber-places` — `null`, номер счёта есть только в ответе `/auth/v2/login`.
 
 🔴 **Приложение этот запрос не делает.** Ни в одном HAR в `research/api/` (9.9.0 и 9.11.0, включая вход по SMS `2026-07-15-login-sms-flow` и `2026-12-01-sms-wrong-code`, cold start и crawl) вызова `subscribers/profiles` нет. После успешного `confirmation` приложение 9.9.0 вызывает `POST /api/mh-customer-communication/mobile/v1/communications`, `GET /rest/v3/subscriber-places` и `POST /rest/v1/subscriberNotifications`, затем запросы места. Те же данные абонента приложение получает из:
 
