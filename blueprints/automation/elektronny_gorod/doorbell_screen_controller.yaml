@@ -10,7 +10,7 @@ blueprint:
       чистит input_text активной двери (экран ведётся по SIP, а не по FCM-окну).
     • Кнопка «Открыть дверь» из пуша — `mobile_app_notification_action` с action
       `OPEN_<lock>` → `lock.unlock` соответствующего замка. Ограничено замками
-      интеграции «Электронный город» (`integration_entities('elektronny_gorod')`) —
+      интеграции «Дом.ру и Электронный город» (`integration_entities('elektronny_gorod')`) —
       push-кнопка не может открыть посторонние замки Home Assistant.
     • Сброс при старте HA — input_boolean restore'ит состояние; после рестарта во
       время вызова мог зависнуть ON → гасим и чистим экран.

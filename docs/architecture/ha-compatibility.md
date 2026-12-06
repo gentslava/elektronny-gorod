@@ -56,7 +56,7 @@ Quality gates:
 
 | Поле | Текущее | Замечание |
 |---|---|---|
-| `name` | `Электронный город и Дом.ру` | ✅ — имя карточки репозитория в HACS; имя интеграции в HA задаёт `manifest.json` |
+| `name` | `Дом.ру и Электронный город` | ✅ — имя карточки репозитория в HACS; имя интеграции в HA задаёт `manifest.json` |
 | `homeassistant` | `2026.8.1` | ✅ — `DeviceInfo.via_device_id` (иерархия устройств) появился в 2026.8 |
 | `zip_release` | `true` | ✅ |
 | `filename` | `elektronny_gorod.zip` | ✅ |

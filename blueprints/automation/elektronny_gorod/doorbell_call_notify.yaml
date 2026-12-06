@@ -27,7 +27,7 @@ blueprint:
       name: Сущность вызова домофона
       description: >
         event-сущность этой двери (EventDeviceClass.DOORBELL) от интеграции
-        «Электронный город». Стреляет `ring` при вызове и `ended` при завершении.
+        «Дом.ру и Электронный город». Стреляет `ring` при вызове и `ended` при завершении.
       selector:
         entity:
           filter:

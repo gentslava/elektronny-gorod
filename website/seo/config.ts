@@ -56,7 +56,7 @@ export const PAGES: readonly SitePage[] = [
 export const SOFTWARE_APPLICATION = {
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
-  name: "Электронный город и Дом.ру для Home Assistant",
+  name: "Дом.ру и Электронный город для Home Assistant",
   alternateName: [
     "Домофон Дом.ру для Home Assistant",
     "Домофон Электронного города для Home Assistant",
