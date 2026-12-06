@@ -18,7 +18,9 @@ from custom_components.elektronny_gorod.api import ElektronnyGorodAPI
 from custom_components.elektronny_gorod.http import ServicePipeBlockError
 from custom_components.elektronny_gorod.user_agent import UserAgent
 
-_PHONE = "+79990000000"
+# Логин в том виде, в каком его передаёт config flow: `normalize_login`
+# уже привёл номер к 10 цифрам (#116).
+_PHONE = "9990000000"
 _CONTRACT = {
     "accountId": "ACC",
     "address": "Some St 1",
@@ -99,12 +101,13 @@ async def test_login_transport_failure_stays_a_form_error(hass, failure) -> None
     Раньше распаковка ответа из исключения падала с `IndexError` на
     исключениях без аргументов, и вместо подсказки в форме пользователь видел
     «неизвестную ошибку» с трассировкой в журнале. Для этого оператора
-    таймаут — обычное дело.
+    таймаут — обычное дело, и у него своя причина в форме, как у приложения
+    (#116), а не «неизвестный ответ».
     """
     api = _api(hass)
     api.http.get = AsyncMock(side_effect=failure)
 
-    with pytest.raises(ValueError, match="unknown_status"):
+    with pytest.raises(ValueError, match="^cannot_connect$"):
         await api.query_contracts(_PHONE)
 
 
@@ -224,41 +227,63 @@ async def test_sms_verification_sends_code_twice(hass) -> None:
     assert payload["confirm1"] == payload["confirm2"] == "1234"
 
 
-async def test_malformed_sms_code(hass) -> None:
+async def test_wrong_sms_code(hass) -> None:
+    """`406` на подтверждении — неверный код (HAR 2026-12-01, #116).
+
+    Раньше этот ответ показывался как «Некорректный формат данных».
+    """
     api = _api(hass)
     api.http.get = AsyncMock(return_value=_response(300, [_CONTRACT]))
     await api.query_contracts(_PHONE)
     api.http.post = AsyncMock(side_effect=_refusal(406))
 
-    with pytest.raises(ValueError, match="invalid_format"):
-        await api.verify_sms_code(_CONTRACT, "нет")
+    with pytest.raises(ValueError, match="^invalid_code$"):
+        await api.verify_sms_code(_CONTRACT, "0000")
 
 
 # ─── Профиль и деньги ───────────────────────────────────────────────────────
 
 
-async def test_profile_unwraps_data(hass) -> None:
+_SUBSCRIBER_A = {"id": 1, "name": "A", "accountId": "100", "nickName": None}
+_SUBSCRIBER_B = {"id": 2, "name": "B", "accountId": "200", "nickName": None}
+
+
+async def test_subscriber_of_the_token_comes_from_places(hass) -> None:
+    """Абонент токена — из `subscriber-places` без фильтра, как у приложения.
+
+    Места одного абонента схлопываются в него: токен выдан на одного.
+    """
     api = _api(hass)
-    api.http.get = AsyncMock(return_value=_response(200, {"data": {"subscriber": {}}}))
+    payload = {
+        "data": [
+            {"id": 9, "place": {"id": 1}, "subscriber": _SUBSCRIBER_A},
+            {"id": 10, "place": {"id": 2}, "subscriber": _SUBSCRIBER_A},
+        ]
+    }
+    api.http.get = AsyncMock(return_value=_response(200, payload))
 
-    assert await api.query_profile() == {"subscriber": {}}
-    api.http.get.assert_awaited_once_with("/rest/v1/subscribers/profiles")
+    assert await api.query_login_subscriber() == _SUBSCRIBER_A
+    api.http.get.assert_awaited_once_with("/rest/v3/subscriber-places")
 
 
-async def test_empty_profile_is_not_a_crash(hass) -> None:
-    """Пустой ответ — пустой профиль, а не падение."""
+@pytest.mark.parametrize(
+    "payload", [None, {}, {"data": None}, {"data": []}, {"data": [{"id": 9}, "x"]}]
+)
+async def test_no_places_is_no_contracts(hass, payload) -> None:
+    """Пустой или неожиданный ответ — ключ формы, а не падение."""
     api = _api(hass)
-    api.http.get = AsyncMock(return_value=_response(200, None))
+    api.http.get = AsyncMock(return_value=_response(200, payload))
 
-    assert await api.query_profile() == {}
+    with pytest.raises(ValueError, match="^no_contracts$"):
+        await api.query_login_subscriber()
 
 
-async def test_expired_token_on_profile(hass) -> None:
+async def test_expired_token_on_subscriber(hass) -> None:
     api = _api(hass)
     api.http.get = AsyncMock(side_effect=_refusal(401))
 
-    with pytest.raises(ValueError, match="unauthorized"):
-        await api.query_profile()
+    with pytest.raises(ValueError, match="^unauthorized$"):
+        await api.query_login_subscriber()
 
 
 async def test_balance_asks_for_one_place(hass) -> None:
@@ -525,7 +550,7 @@ async def test_lookalike_response_yields_the_safe_fallback(
     ("method", "args", "kwargs", "verb", "raises", "message"),
     [
         ("query_contracts", (_PHONE,), {}, "get", ValueError, "unknown_status"),
-        ("query_profile", (), {}, "get", ValueError, "unknown_status"),
+        ("query_login_subscriber", (), {}, "get", ValueError, "unknown_status"),
         ("query_balance", ("PLACE",), {}, "get", TypeError, "Unexpected response type"),
         ("query_places", (), {}, "get", TypeError, "Unexpected response type"),
         ("query_event_download", ("EV",), {}, "get", TypeError, "Unexpected response type"),
@@ -645,7 +670,7 @@ def _waf_error(status: int = 403) -> ServicePipeBlockError:
         ("verify_password", ("TS", "H1", "H2"), "post"),
         ("request_sms_code", (_CONTRACT,), "post"),
         ("verify_sms_code", (_CONTRACT, "1234"), "post"),
-        ("query_profile", (), "get"),
+        ("query_login_subscriber", (), "get"),
     ],
 )
 async def test_auth_methods_map_servicepipe_block_to_waf_blocked(
