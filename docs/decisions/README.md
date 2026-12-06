@@ -1,4 +1,4 @@
-Status: Active Owner: Lead Architect Agent Last reviewed: 2026-10-05 (ADR registry synchronized through ADR-0016; ADR-0006 revised)
+Status: Active Owner: Lead Architect Agent Last reviewed: 2026-12-06 (ADR registry synchronized through ADR-0017)
 
 Source files:
 - `*.md` in this directory
@@ -49,6 +49,7 @@ Quality gates:
 | [0014](0014-go2rtc-stream-manager.md) | Единый lifecycle go2rtc streams для внешнего RTSP | accepted | 2026-07-16 |
 | [0015](0015-independent-review-candidate.md) | Неизменяемый candidate, независимый review, publication/CI и test baseline | accepted | 2026-08-11 |
 | [0016](0016-canonical-agent-contracts.md) | Нейтральный source of truth для agent contracts | accepted | 2026-08-14 |
+| [0017](0017-project-name-domru-elektronny-gorod.md) | Имя проекта «Дом.ру и Электронный город» | accepted | 2026-12-06 |
 
 ## Когда писать ADR
 
