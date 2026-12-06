@@ -23,7 +23,7 @@
       "missing_phone": "Phone number is missing. Go back and enter your phone number.",
       "missing_contract": "Contract is missing. Go back and select a contract.",
       "missing_access_token": "Access token is missing. Please run the setup again.",
-      "already_configured": "Device is already configured",
+      "already_configured": "[%key:common::config_flow::abort::already_configured_account%]",
       "wrong_account": "You signed in to a different account than {account}. Nothing was changed. Sign in with the account this integration was set up for; to add another account, add the integration again.",
       "missing_entry_data": "Failed to store setup data. Please run the setup again.",
       "no_contracts": "No contracts found for this phone number."
