@@ -90,12 +90,11 @@ jobs:
         with:
           name: website-preview
           path: preview
-      # Сторонний экшен с правом записи закреплён полным SHA, а не тегом: тег
-      # можно перевесить на другой код. action: auto — деплой на opened /
-      # reopened / synchronize, удаление на closed. Внутри он вызывает
-      # JamesIves/github-pages-deploy-action с force: false (rebase поверх
-      # деплоя master) и marocchino/sticky-pull-request-comment.
-      - uses: rossjrw/pr-preview-action@873417d2df72380da1f3978378fb58560bcde976  # v1.8.2
+      # action: auto — деплой на opened / reopened / synchronize, удаление на
+      # closed. Внутри экшен вызывает JamesIves/github-pages-deploy-action с
+      # force: false (rebase поверх деплоя master) и
+      # marocchino/sticky-pull-request-comment.
+      - uses: rossjrw/pr-preview-action@v1
         with:
           source-dir: preview
           preview-branch: gh-pages

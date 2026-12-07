@@ -62,10 +62,9 @@ jobs:
       # удаляются (clean). Исключение — pr-preview/: там живут предпросмотры
       # открытых PR, и деплой master их не трогает. force: false — rebase
       # поверх чужих коммитов вместо force-push, иначе одновременный деплой
-      # предпросмотра потерялся бы. Сторонний экшен с правом записи в репозиторий
-      # закреплён полным SHA, а не тегом: тег можно перевесить на другой код.
+      # предпросмотра потерялся бы.
       - name: Deploy to gh-pages
-        uses: JamesIves/github-pages-deploy-action@fa24774553152dd7873cd16ebd8d959b010c5445  # v4.9.0
+        uses: JamesIves/github-pages-deploy-action@v4
         with:
           branch: gh-pages
           folder: website/dist
