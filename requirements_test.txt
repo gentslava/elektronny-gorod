@@ -1,11 +1,14 @@
 # Test dependencies for elektronny_gorod custom integration.
 #
 # pytest-homeassistant-custom-component (PHC) транзитивно тянет HA core,
-# pytest, pytest-cov, coverage, pytest-asyncio. Версия PHC выбирается
-# отдельно — в CI из matrix (.github/workflows/python-tests.yaml).
-# Локально установите вручную:
-#   pip install pytest-homeassistant-custom-component==0.13.375
+# pytest, pytest-cov, coverage, pytest-asyncio. Пины PHC и ядра — в `env`
+# workflow (.github/workflows/python-tests.yaml: PHC_VERSION, HA_VERSION):
+# сборки PHC под HA 2026.12 нет, поэтому ядро ставится поверх неё отдельно.
+# Локально — в том же порядке:
+#   pip install pytest-homeassistant-custom-component==<PHC_VERSION>
+#   pip install -r requirements_test.txt
+#   pip install homeassistant==<HA_VERSION>
 # PyAV для remux-тестов архива — версия из requirements
 # homeassistant/components/stream/manifest.json установленного ядра
-# (для HA 2026.10.4 это av==19.0.0), иначе они уходят в skip.
+# (для HA 2026.12.0 это av==19.0.2), иначе они уходят в skip.
 # Подробнее: docs/aidd/runbooks/testing.md

@@ -13,7 +13,12 @@ import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from aiohttp import ClientError, ClientResponse
+from aiohttp import (
+    ClientConnectionError,
+    ClientError,
+    ClientResponse,
+    ServerDisconnectedError,
+)
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from homeassistant.config_entries import ConfigEntryState
@@ -895,3 +900,100 @@ async def test_servicepipe_on_subcall_records_block_and_clears_on_clean_tick(
         await coordinator._async_update_data()
 
         assert coordinator.last_waf_block is None
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(TimeoutError(), id="timeout"),
+        pytest.param(ServerDisconnectedError(), id="disconnected"),
+        pytest.param(ClientConnectionError("сеть"), id="connection"),
+    ],
+)
+async def test_unreachable_operator_is_unavailable_not_an_error(
+    hass: HomeAssistant, caplog, error: Exception
+) -> None:
+    """Недоступный оператор — `info` «unavailable», а не `ERROR` в журнале.
+
+    Таймаут и обрыв сети — это недоступность источника, а не сбой данных:
+    `UpdateFailedUnreachable` (HA 2026.12) пишет переход на уровне `info`,
+    как требует правило Silver `log-when-unavailable`. Сущности при этом
+    так же недоступны — меняется только уровень записи.
+    """
+    import logging
+
+    from homeassistant.helpers.update_coordinator import UpdateFailedUnreachable
+
+    from custom_components.elektronny_gorod.coordinator import (
+        ElektronnyGorodUpdateCoordinator,
+    )
+
+    entry = _make_config_entry()
+    entry.add_to_hass(hass)
+
+    with patch(
+        "custom_components.elektronny_gorod.coordinator.ElektronnyGorodAPI"
+    ) as cls:
+        api = cls.return_value
+        api.http = AsyncMock()
+        api.http.user_agent = AsyncMock()
+        api.query_places = AsyncMock(side_effect=error)
+        coordinator = ElektronnyGorodUpdateCoordinator(hass, entry=entry)
+
+        with caplog.at_level(logging.INFO):
+            await coordinator.async_refresh()
+
+    assert coordinator.last_update_success is False
+    assert isinstance(coordinator.last_exception, UpdateFailedUnreachable)
+    ours = [r for r in caplog.records if r.name == coordinator.logger.name]
+    assert not [r for r in ours if r.levelno >= logging.WARNING], [
+        r.getMessage() for r in ours
+    ]
+    assert any(
+        r.levelno == logging.INFO and "is unavailable" in r.getMessage() for r in ours
+    )
+
+
+async def test_operator_http_failure_stays_an_update_error(
+    hass: HomeAssistant, caplog
+) -> None:
+    """Ответ оператора с ошибкой — не недоступность: остаётся `UpdateFailed`.
+
+    Оператор ответил, значит, источник достижим; отказ по статусу ядро
+    пишет как ошибку обновления, как и прежде.
+    """
+    import logging
+
+    from homeassistant.helpers.update_coordinator import (
+        UpdateFailed,
+        UpdateFailedUnreachable,
+    )
+
+    from custom_components.elektronny_gorod.coordinator import (
+        ElektronnyGorodUpdateCoordinator,
+    )
+
+    entry = _make_config_entry()
+    entry.add_to_hass(hass)
+    response = MagicMock(spec=ClientResponse)
+    response.status = 503
+
+    with patch(
+        "custom_components.elektronny_gorod.coordinator.ElektronnyGorodAPI"
+    ) as cls:
+        api = cls.return_value
+        api.http = AsyncMock()
+        api.http.user_agent = AsyncMock()
+        api.query_places = AsyncMock(side_effect=ClientError(response))
+        coordinator = ElektronnyGorodUpdateCoordinator(hass, entry=entry)
+
+        with caplog.at_level(logging.INFO):
+            await coordinator.async_refresh()
+
+    assert isinstance(coordinator.last_exception, UpdateFailed)
+    assert not isinstance(coordinator.last_exception, UpdateFailedUnreachable)
+    assert any(
+        r.levelno == logging.ERROR and "Error fetching" in r.getMessage()
+        for r in caplog.records
+        if r.name == coordinator.logger.name
+    )

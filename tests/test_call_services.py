@@ -382,7 +382,7 @@ async def test_actions_survive_the_unload_of_the_last_entry(
         "async_unload_platforms",
         new=AsyncMock(return_value=True),
     ):
-        assert await async_unload_entry(hass, entry) is True
+        await async_unload_entry(hass, entry)
 
     controller.async_hangup.assert_awaited_once_with(end_ringing=False)
     assert hass.services.has_service(DOMAIN, SERVICE_ANSWER)
@@ -442,7 +442,7 @@ async def test_unloaded_controller_publishes_nothing(hass: HomeAssistant) -> Non
         "async_unload_platforms",
         new=AsyncMock(return_value=True),
     ):
-        assert await async_unload_entry(hass, entry) is True
+        await async_unload_entry(hass, entry)
     after_unload = async_capture_events(hass, EVENT_CALL_STATE)
 
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=5))

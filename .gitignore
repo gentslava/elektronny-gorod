@@ -6,8 +6,6 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
-# Стаб probatio для pyright, который кладёт CI (python-tests.yaml); локальная копия не коммитится.
-typings/
 .coverage
 .coverage.*
 htmlcov/

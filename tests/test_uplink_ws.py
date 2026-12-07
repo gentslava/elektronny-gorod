@@ -163,7 +163,7 @@ def test_ws_picks_active_controller_among_many():
 def test_ws_schema_rejects_out_of_range_sample_rate():
     # HA-dispatcher валидирует msg по _ws_schema до вызова handler-а: range отвергает
     # sample_rate вне [8000,192000] → явный отказ на подписке (не тихий дроп кадров).
-    import voluptuous as vol
+    import probatio as vol
 
     schema = ws_intercom_uplink._ws_schema
     base = {"id": 5, "type": "elektronny_gorod/intercom_uplink"}

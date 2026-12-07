@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import tomllib
@@ -300,33 +301,35 @@ def test_canonical_role_keeps_routing_hint_out_of_adapters(role: str) -> None:
     assert use_when not in _read(f".codex/agents/{role}.toml")
 
 
-def test_pyright_job_types_against_current_matrix_core() -> None:
-    """Job `pyright` типизирует против того же ядра, что и current-плечо.
+def test_ci_jobs_check_the_declared_minimum_core() -> None:
+    """pytest и pyright проверяют одно ядро, и это ядро — минимум из `hacs.json`.
 
-    Половина гейта из A-100 статическая: pyright видит `via_device` в
-    `DeviceInfo` только на 2026.9. Если версии разъедутся, эта половина тихо
-    перестанет соответствовать прогоняемому ядру. GitHub не раскрывает `env`
-    внутри `strategy`, поэтому пин продублирован руками — сверяем дубль и то,
-    что job действительно берёт его из `env`, а не из своего литерала.
+    Минимум и проверяемая версия совпадают (HA 2026.12.0), поэтому матрицы
+    нет, а оба job-а берут PHC и ядро из общих пинов `env`. Разъехавшись,
+    они проверяли бы разные ядра: половина гейта из A-100 статическая, и
+    pyright тихо перестал бы соответствовать прогоняемому ядру. Имя job-а
+    повторяет версию литералом — в `name` контекст `env` недоступен.
     """
     workflow = yaml.safe_load(
         (REPO_ROOT / ".github/workflows/python-tests.yaml").read_text()
     )
+    hacs = json.loads(_read("hacs.json"))
 
-    env_pin = workflow["env"]["PHC_CURRENT"]
-    arms = workflow["jobs"]["pytest"]["strategy"]["matrix"]["include"]
-    current = [arm for arm in arms if "current" in arm["ha-label"]]
-
-    assert len(current) == 1, f"ожидалось одно current-плечо, найдено {len(current)}"
-    assert current[0]["phc-version"] == env_pin, (
-        f"pyright типизирует против {env_pin}, "
-        f"а current-плечо матрицы — {current[0]['phc-version']}"
+    ha_pin = workflow["env"]["HA_VERSION"]
+    assert ha_pin == hacs["homeassistant"], (
+        f"CI проверяет HA {ha_pin}, а минимум в hacs.json — {hacs['homeassistant']}"
     )
+    assert ha_pin in workflow["jobs"]["pytest"]["name"]
 
-    # Равенство бессмысленно, если сам job берёт версию не из `env`.
-    steps = workflow["jobs"]["pyright"]["steps"]
-    installs = "\n".join(step.get("run", "") for step in steps)
-    assert "pytest-homeassistant-custom-component==${{ env.PHC_CURRENT }}" in installs
+    for job in ("pytest", "pyright"):
+        installs = "\n".join(
+            step.get("run", "") for step in workflow["jobs"][job]["steps"]
+        )
+        assert (
+            "pytest-homeassistant-custom-component==${{ env.PHC_VERSION }}"
+            in installs
+        ), job
+        assert "homeassistant==${{ env.HA_VERSION }}" in installs, job
 
 
 def test_testing_strategy_holds_no_live_counts() -> None:

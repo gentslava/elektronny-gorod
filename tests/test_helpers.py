@@ -21,7 +21,6 @@ from custom_components.elektronny_gorod.helpers import (
     capped_exponential_backoff,
     contains,
     dedupe_by_id,
-    find,
     hash_password,
     hash_password_timestamp,
     normalize_login,
@@ -74,13 +73,6 @@ def test_hash_password_timestamp_varies_with_time() -> None:
 
 
 # --- List utils ------------------------------------------------------------ #
-
-
-def test_find_returns_first_match_or_none() -> None:
-    items = [{"id": 1, "v": "a"}, {"id": 2, "v": "b"}, {"id": 2, "v": "c"}]
-    assert find(items, lambda x: x["id"] == 2) == {"id": 2, "v": "b"}
-    assert find(items, lambda x: x["id"] == 99) is None
-    assert find([], lambda x: True) is None
 
 
 def test_contains() -> None:

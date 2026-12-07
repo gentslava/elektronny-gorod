@@ -1,4 +1,4 @@
-Status: Active Owner: Project Cartographer Agent Last reviewed: 2026-08-14 (4.0.1 README/HACS/website derivatives reconciled; release workflow remains version owner)
+Status: Active Owner: Project Cartographer Agent Last reviewed: 2026-12-03 (minimum HA 2026.12.0 across hacs.json, README badges, website and CI; 2026-08-14: 4.0.1 README/HACS/website derivatives reconciled; release workflow remains version owner)
 
 Source files:
 - весь репозиторий (это карта)
@@ -51,7 +51,7 @@ Quality gates:
 | go2rtc config (runtime) | `entry.options` и `entry.data` | OptionsFlow → entry | `go2rtc.py:read_go2rtc_entry_settings` для публикации потоков, `go2rtc.py:read_go2rtc_call_settings` для камеры вызова и SIP |
 | UI-строки (source) | [`strings.json`](../../custom_components/elektronny_gorod/strings.json) | разработчик | HA, переводы |
 | Переводы | [`translations/*.json`](../../custom_components/elektronny_gorod/translations/) | разработчик / переводчик | HA UI |
-| Crypto-«соль» auth | [`helpers.py:43-44`](../../custom_components/elektronny_gorod/helpers.py#L43-L44) | reverse engineering | API verify_password |
+| Crypto-«соль» auth | [`helpers.py:hash_password_timestamp`](../../custom_components/elektronny_gorod/helpers.py) | reverse engineering | API verify_password |
 | HACS-публикация | [`hacs.json`](../../hacs.json) + GitHub Releases | release workflow | HACS |
 | Release pipeline | [`.github/workflows/release.yaml`](../../.github/workflows/release.yaml) | разработчик | GitHub Actions |
 | Brand assets | brands.home-assistant.io/elektronny_gorod/ | разработчик (через PR в brands repo) | HA UI, README badge |
@@ -75,12 +75,14 @@ Quality gates:
 
 | Источник | Значение |
 |---|---|
-| `hacs.json:3` | `2026.8.1` |
+| `hacs.json:3` | `2026.12.0` |
 | `info.md` | (производный от hacs.json) |
-| `README.md` badge | `2026.8+` ✅ |
-| Код (`DeviceInfo.via_device_id`) | ≥ 2026.8 ✅ совпадает с hacs.json |
+| `README.md` / `README.en_EN.md` badge | `2026.12+` ✅ |
+| Сайт (`website/`) | производный от hacs.json (`project.ts`, `%MIN_HA%` в `vite.config.ts`) ✅ |
+| CI `python-tests.yaml` `env.HA_VERSION` | `2026.12.0` ✅ совпадает с hacs.json (`test_ci_jobs_check_the_declared_minimum_core`) |
+| Код (`probatio`, `DeviceInfo` dataclass, `UpdateFailedUnreachable`, `ir.async_create_issue(config_entry_id=…)`) | ≥ 2026.12 ✅ совпадает с hacs.json |
 
-**Резолюция:** ✅ закрыт. Все источники синхронизированы на `2026.8.1` — первая stable HA, где `DeviceInfo` принимает `via_device_id`: без него устройства интеграции теряют группировку по адресу (A-100). Прежний минимум `2024.10.4` держался на `LockState` enum, см. audit [A-11](../audit/project-audit.md#a-11-hacsjson-minimum-ha--202280).
+**Резолюция:** ✅ закрыт. Все источники синхронизированы на `2026.12.0`: в 5.0 минимум поднят сразу до финального 2026.12, чтобы в мажорный релиз не попал совместимый со старыми ядрами код (A-150, решение владельца 2026-11-30). Прежний минимум `2026.8.1` держался на `DeviceInfo.via_device_id` (A-100), до него — `2024.10.4` на `LockState` enum, см. audit [A-11](../audit/project-audit.md#a-11-hacsjson-minimum-ha--202280).
 
 ### Конфликт 2: iot_class vs реальная модель
 

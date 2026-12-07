@@ -263,27 +263,56 @@ async def test_abort_already_configured(
     assert result["reason"] == "already_configured"
 
 
-async def test_reauth_updates_entry_and_aborts(
-    hass: HomeAssistant, mock_api: MagicMock
+@pytest.mark.parametrize(
+    "name",
+    ["Ivan (1000001)", "Иван Петров (1000001)"],
+    ids=["same_name", "renamed_by_operator"],
+)
+async def test_adding_the_same_account_again_aborts(
+    hass: HomeAssistant, mock_api: MagicMock, name: str
 ) -> None:
-    """Совпадение name+account+subscriber (но иной токен) → обновление data + abort reauth_successful."""
-    entry = _existing_entry(hass, access_token="OLD_AT")
+    """Тот же счёт и абонент с другим токеном → abort `already_configured`.
+
+    Раньше этот путь тихо переписывал существующую запись в обход
+    reauth — с новым User-Agent, то есть для оператора как вход с нового
+    телефона (остаток S-14). Чинят запись только нативным reauth, а
+    повторное добавление ничего в ней не меняет. Имя абонента не сверяется:
+    оператор вправе его сменить, а счёт и абонент — тот же аккаунт.
+    """
+    entry = _existing_entry(hass, **{CONF_NAME: name})
+    stored = dict(entry.data)
 
     with patch.object(
         hass.config_entries, "async_reload", new=AsyncMock(return_value=True)
     ) as reload:
         result = await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": SOURCE_USER, "show_advanced_options": True}
+            DOMAIN, context={"source": SOURCE_USER}
         )
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {CONF_ADVANCED: {CONF_ACCESS_TOKEN: "NEW_AT"}}
         )
 
     assert result["type"] == FlowResultType.ABORT
-    assert result["reason"] == "reauth_successful"
-    # data обновлена свежим токеном.
-    assert entry.data[CONF_ACCESS_TOKEN] == "NEW_AT"
-    reload.assert_awaited_once()
+    assert result["reason"] == "already_configured"
+    assert dict(entry.data) == stored
+    reload.assert_not_awaited()
+
+
+async def test_another_subscriber_of_the_account_is_added(
+    hass: HomeAssistant, mock_api: MagicMock
+) -> None:
+    """Другой абонент того же счёта — другая запись, а не дубль."""
+    _existing_entry(hass, **{CONF_SUBSCRIBER_ID: 2000003})
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_ADVANCED: {CONF_ACCESS_TOKEN: "NEW_AT"}}
+    )
+
+    assert result["type"] == FlowResultType.MENU
+    assert result["step_id"] == "go2rtc_menu"
 
 
 # ─── Ветки ошибок: правило Silver `config-flow-test-coverage` ───────────────
@@ -666,6 +695,11 @@ async def test_flow_messages_are_translated() -> None:
     aborts = set(re.findall(r'async_abort\(reason="([a-z_]+)"', source))
     errors = set(re.findall(r'errors\[[^\]]+\]\s*=\s*"([a-z_]+)"', source))
     assert aborts and errors, "проверка выродилась: ничего не нашли в исходнике"
+    # Отказ, который поднимает не наш `async_abort`, а помощник ядра
+    # `_async_abort_entries_match`. Ядро централизованно переводит только
+    # общие причины вроде `reauth_successful`; `already_configured` — наш.
+    assert "_async_abort_entries_match" in source
+    aborts.add("already_configured")
 
     for name in ("strings.json", "translations/ru.json", "translations/en.json"):
         data = json.loads((base / name).read_text(encoding="utf-8"))
@@ -837,24 +871,6 @@ async def test_reauth_into_another_account_leaves_entry_untouched(
     assert result["reason"] == "wrong_account"
     assert result["description_placeholders"] == {"account": entry.title}
     assert dict(entry.data) == before
-
-
-async def test_reauth_matches_account_across_stored_types(
-    hass: HomeAssistant, mock_api: MagicMock
-) -> None:
-    """Тот же аккаунт узнаётся, даже если номера в записи хранятся иначе.
-
-    Профиль отдаёт `accountId` строкой, а `id` числом; запись, заведённая
-    другой версией, может хранить их наоборот — это не другой аккаунт.
-    """
-    entry = _existing_entry(
-        hass, access_token="OLD_AT", account_id=1000001, subscriber_id="2000002"
-    )
-
-    result = await _reauth_with_token(hass, entry)
-
-    assert result["reason"] == "reauth_successful"
-    assert entry.data[CONF_ACCESS_TOKEN] == "FRESH_AT"
 
 
 async def test_reauth_of_entry_without_account_ids_still_works(

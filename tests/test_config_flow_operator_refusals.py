@@ -1112,46 +1112,17 @@ async def test_subscriber_without_id_is_a_form_error(
     assert not hass.config_entries.async_entries(DOMAIN)
 
 
-async def test_adding_the_same_account_again_updates_it_despite_new_name(
+async def test_adding_the_same_account_again_aborts_despite_new_name(
     hass: HomeAssistant, operator: _Operator, mock_setup_entry
 ) -> None:
-    """Имя теперь из списка мест и может отличаться — дубль не заводится."""
-    entry = _stored_entry(hass, name="Иван Петров (1000001)")
-    operator.reply("GET", _PLACES_PATH, 200, _places(_OWN))
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_USER}
-    )
+    """Имя теперь из списка мест и может отличаться — дубль не заводится.
 
-    with patch.object(
-        hass.config_entries, "async_reload", new=AsyncMock(return_value=True)
-    ):
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_ADVANCED: {CONF_ACCESS_TOKEN: "MHAT-pasted"}}
-        )
-        await hass.async_block_till_done()
-
-    assert result["type"] == FlowResultType.ABORT
-    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
-    assert entry.data[CONF_ACCESS_TOKEN] == "MHAT-pasted"
-
-
-async def test_adding_again_matches_ids_stored_as_other_types(
-    hass: HomeAssistant, operator: _Operator, mock_setup_entry
-) -> None:
-    """Запись узнаётся, даже если номера сохранены другим типом (F-17).
-
-    Первые версии могли сохранить `accountId` числом, а `id` строкой. Запись
-    другого аккаунта рядом не узнаётся и не меняется.
+    Запись узнаётся по счёту и абоненту абонента токена и не меняется:
+    повторное добавление — `already_configured`, чинит запись только reauth
+    (S-14).
     """
-    other = _stored_entry(
-        hass,
-        name="Petr (4000004)",
-        **{CONF_ACCOUNT_ID: "4000004", CONF_SUBSCRIBER_ID: 5000005},
-    )
-    entry = _stored_entry(
-        hass, **{CONF_ACCOUNT_ID: 1000001, CONF_SUBSCRIBER_ID: "2000002"}
-    )
-    other_before = dict(other.data)
+    entry = _stored_entry(hass, name="Иван Петров (1000001)")
+    stored = dict(entry.data)
     operator.reply("GET", _PLACES_PATH, 200, _places(_OWN))
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
@@ -1159,16 +1130,17 @@ async def test_adding_again_matches_ids_stored_as_other_types(
 
     with patch.object(
         hass.config_entries, "async_reload", new=AsyncMock(return_value=True)
-    ):
+    ) as reload:
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {CONF_ADVANCED: {CONF_ACCESS_TOKEN: "MHAT-pasted"}}
         )
         await hass.async_block_till_done()
 
     assert result["type"] == FlowResultType.ABORT
-    assert len(hass.config_entries.async_entries(DOMAIN)) == 2
-    assert entry.data[CONF_ACCESS_TOKEN] == "MHAT-pasted"
-    assert dict(other.data) == other_before
+    assert result["reason"] == "already_configured"
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
+    assert dict(entry.data) == stored
+    reload.assert_not_awaited()
 
 
 async def test_sms_contract_missing_from_places_is_a_form_error(

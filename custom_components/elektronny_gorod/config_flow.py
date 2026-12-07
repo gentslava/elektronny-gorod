@@ -1,5 +1,5 @@
 import json
-import voluptuous as vol
+import probatio as vol
 
 from collections.abc import Mapping
 
@@ -40,7 +40,6 @@ from .const import (
     CONF_GO2RTC_KEEP_WARM,
     CONF_GO2RTC_KEEP_WARM_HIDDEN,
     DEFAULT_GO2RTC_BASE_URL,
-    DEFAULT_GO2RTC_RTSP_HOST,
     DEFAULT_GO2RTC_KEEP_WARM,
     DEFAULT_GO2RTC_KEEP_WARM_HIDDEN,
 )
@@ -55,15 +54,15 @@ def _is_same_account(stored: Mapping[str, Any], fresh: Mapping[str, Any]) -> boo
     """Вошли ли в тот же счёт и того же абонента, что сохранены в записи.
 
     Канон Home Assistant сверяет `unique_id`, но у записей интеграции его
-    нет, поэтому сверяются сами номера. Сравнение строковое: профиль отдаёт
-    `accountId` строкой, а `id` числом, и запись могла сохранить их иначе.
+    нет, поэтому сверяются сами номера. Запись и вход хранят их одного типа —
+    счёт строкой, абонент числом (A-151), поэтому сравнение прямое.
     Номер, которого в записи нет, не сверяется: самые первые версии их не
     сохраняли, миграции не дописывают, и отказ оставил бы такую запись без
     способа починки. Имя аккаунта не сверяется вовсе — оператор вправе его
     сменить.
     """
     return all(
-        str(stored[key]) == str(fresh[key])
+        stored[key] == fresh[key]
         for key in (CONF_ACCOUNT_ID, CONF_SUBSCRIBER_ID)
         if stored.get(key) is not None
     )
@@ -458,43 +457,21 @@ class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
                 return self._abort_wrong_account()
             return self._async_update_and_reload(reauth_entry, data)
 
-        return self._readd_or_continue(data) or await self.async_step_go2rtc_menu()
-
-    def _readd_or_continue(self, data: dict[str, Any]) -> ConfigFlowResult | None:
-        """Повторная настройка руками: ту же учётную запись добавляют ещё раз.
-
-        Запись узнаётся по номерам счёта и абонента, а не по имени: имя
-        приходит из списка мест и может отличаться от сохранённого, и тогда
-        вместо обновления заводился бы дубль. `None` — записи нет, данные
-        сохранены для шага go2rtc.
-        """
-        for entry in self._async_current_entries():
-            if data[CONF_ACCESS_TOKEN] == entry.data.get(CONF_ACCESS_TOKEN):
-                LOGGER.info("Entry %s already exists", entry.entry_id)
-                return self.async_abort(reason="already_configured")
-
-            if all(
-                str(data[key]) == str(entry.data.get(key))
-                for key in (CONF_ACCOUNT_ID, CONF_SUBSCRIBER_ID)
-            ):
-                LOGGER.info("Reauth entry %s", entry.entry_id)
-
-                prev_use_go2rtc = entry_option_or_data(entry, CONF_USE_GO2RTC)
-                prev_base_url = entry_option_or_data(entry, CONF_GO2RTC_BASE_URL)
-                prev_rtsp_host = entry_option_or_data(entry, CONF_GO2RTC_RTSP_HOST)
-
-                return self._async_update_and_reload(
-                    entry,
-                    {
-                        **data,
-                        CONF_USE_GO2RTC: bool(prev_use_go2rtc) if prev_use_go2rtc is not None else False,
-                        CONF_GO2RTC_BASE_URL: prev_base_url if prev_base_url else DEFAULT_GO2RTC_BASE_URL,
-                        CONF_GO2RTC_RTSP_HOST: prev_rtsp_host if prev_rtsp_host else DEFAULT_GO2RTC_RTSP_HOST,
-                    },
-                )
+        # Тот же аккаунт уже настроен: тот же токен либо тот же счёт и
+        # абонент (имя не сверяется — оператор вправе его сменить). Запись
+        # не трогаем: чинят её только нативным reauth, который входит от
+        # имени устройства записи. Прежний путь «добавили ещё раз» дописывал
+        # новый User-Agent — для оператора вход с нового телефона (S-14).
+        self._async_abort_entries_match({CONF_ACCESS_TOKEN: data[CONF_ACCESS_TOKEN]})
+        self._async_abort_entries_match(
+            {
+                CONF_ACCOUNT_ID: data[CONF_ACCOUNT_ID],
+                CONF_SUBSCRIBER_ID: data[CONF_SUBSCRIBER_ID],
+            }
+        )
 
         self._entry_data = data
-        return None
+        return await self.async_step_go2rtc_menu()
 
     @callback
     def _async_update_and_reload(
@@ -687,7 +664,7 @@ class ElektronnyGorodOptionsFlowHandler(OptionsFlow):
             self.entry, CONF_GO2RTC_KEEP_WARM_HIDDEN, DEFAULT_GO2RTC_KEEP_WARM_HIDDEN
         )
 
-        # NB: username/password — vol.Optional WITHOUT default. voluptuous
+        # NB: username/password — vol.Optional WITHOUT default. Schema
         # default would be back-filled into empty submit (HA frontend омит
         # пустые Optional поля) → юзер не мог бы очистить creds. Текущие
         # значения подаются через add_suggested_values_to_schema — это

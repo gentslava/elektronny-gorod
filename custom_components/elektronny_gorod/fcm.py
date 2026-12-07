@@ -175,11 +175,18 @@ def fcm_repair_issue_id(entry_id: str) -> str:
 def async_create_fcm_repair_issue(
     hass: HomeAssistant, entry: ConfigEntry
 ) -> None:
-    """Show one persistent degraded-FCM issue for a config entry."""
+    """Show one persistent degraded-FCM issue for a config entry.
+
+    Issue привязан к записи: при её удалении его снимает ядро
+    (`IssueRegistry.async_clear_config_entry`). Выгрузка и перезагрузка
+    issue не трогают — его снимает только подтверждённо здоровый приёмник
+    или намеренное отключение записи (`DoorbellFcmListener.async_stop`).
+    """
     ir.async_create_issue(
         hass,
         DOMAIN,
         fcm_repair_issue_id(entry.entry_id),
+        config_entry_id=entry.entry_id,
         is_fixable=False,
         is_persistent=True,
         severity=ir.IssueSeverity.ERROR,

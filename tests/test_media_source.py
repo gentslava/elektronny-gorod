@@ -135,8 +135,9 @@ def _hide_camera(hass, entry, camera_id: str) -> None:
     created = registry.async_get_or_create(
         "camera", DOMAIN, f"{DOMAIN}_camera_{camera_id}", config_entry=entry
     )
-    entity_id = getattr(created, "entity_id", created)
-    registry.async_update_entity(entity_id, hidden_by=er.RegistryEntryHider.USER)
+    registry.async_update_entity(
+        created.entity_id, hidden_by=er.RegistryEntryHider.USER
+    )
 
 
 async def test_place_lists_intercom_and_public_cameras(hass) -> None:
