@@ -26,6 +26,6 @@ What changed in each version and how to upgrade: [latest release notes](https://
 - Use this button:<br>
 <a href="https://my.home-assistant.io/redirect/config_flow_start/?domain=elektronny_gorod" target="_blank"><img src="https://my.home-assistant.io/badges/config_flow_start.svg" alt="Open your Home Assistant instance and start setting up a new integration." /></a>
 <br>or:
-  - Add the **Elektronny gorod** integration in Settings -> Devices & Services -> Add Integration
-  - Select **Elektronny gorod** from the list
+  - Open Settings -> Devices & Services -> Add Integration and search for **Elektronny** (or **Дом.ру**)
+  - Select **Дом.ру и Электронный город** from the list
   - Confirm form submission

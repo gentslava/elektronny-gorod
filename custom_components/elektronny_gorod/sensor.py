@@ -37,12 +37,12 @@ from .const import (
     STREAM_MANAGER_DATA,
 )
 from .device import (
-    MANUFACTURER,
     dedupe_access_controls,
     intercom_device_info,
     place_device_id,
     place_identifier,
     place_label,
+    place_manufacturer,
 )
 from .coordinator import (
     ElektronnyGorodConfigEntry,
@@ -93,7 +93,9 @@ async def async_setup_entry(
     by_ac = dedupe_access_controls(locks)
     entities.extend(
         ElektronnyGorodCallStateSensor(
-            lk, place_device_id(hass, entry.entry_id, str(lk.get("place_id") or ""))
+            lk,
+            place_manufacturer(coordinator.data, lk["place_id"]),
+            place_device_id(hass, entry.entry_id, str(lk["place_id"])),
         )
         for lk in by_ac.values()
     )
@@ -213,7 +215,7 @@ class ElektronnyGorodBalanceSensor(
         self._attr_device_info = DeviceInfo(
             identifiers={place_identifier(place_id)},
             name=self._place_display_name(),
-            manufacturer=MANUFACTURER,
+            manufacturer=place_manufacturer(coordinator.data, place_id),
             model="Place",
         )
 
@@ -364,7 +366,10 @@ class ElektronnyGorodCallStateSensor(SensorEntity):
     ]
 
     def __init__(
-        self, lock_info: dict[str, Any], via_device_id: str | None = None
+        self,
+        lock_info: dict[str, Any],
+        manufacturer: str,
+        via_device_id: str | None = None,
     ) -> None:
         self._place_id: str = lock_info["place_id"]
         self._access_control_id: str = lock_info["access_control_id"]
@@ -381,6 +386,7 @@ class ElektronnyGorodCallStateSensor(SensorEntity):
             self._access_control_id,
             self._entrance_id,
             self._name,
+            manufacturer,
             via_device_id,
         )
 

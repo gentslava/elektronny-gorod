@@ -68,7 +68,7 @@ hass -c "$HA_CONFIG_DIR" --debug
 
 ### 4. Добавить интеграцию через UI
 
-1. Settings → Devices & Services → Add Integration → «Электронный город».
+1. Settings → Devices & Services → Add Integration → «Дом.ру и Электронный город».
 2. Пройти SMS/password/token flow.
 3. (опционально) настроить go2rtc.
 

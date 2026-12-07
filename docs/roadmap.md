@@ -1,4 +1,4 @@
-Status: Active Owner: Lead Architect Agent Last reviewed: 2026-11-30 (backlog reconciled with master d4e0512; HA minimum raise to 2026.12.0 in 5.0 as a separate PR)
+Status: Active Owner: Lead Architect Agent Last reviewed: 2026-12-06 (project name «Дом.ру и Электронный город» in 5.0, repo rename after release — ADR-0017; 2026-11-30: backlog reconciled with master d4e0512; HA minimum raise to 2026.12.0 in 5.0 as a separate PR)
 
 Source files:
 - `audit/project-audit.md` (источник find-ов)
@@ -293,6 +293,16 @@ Quality gates:
 - [ ] Атрибуты `DeviceInfo` вместо конструктора-совместимости и фикстуры `device_info_fields` в тестах (A-147).
 - [ ] Остальное из [A-150](audit/project-audit.md#a-150-изменения-ядра-202611-и-202612-отложенные-до-подъёма-минимума): `ConfigEntryError` на unload, `UpdateFailedUnreachable`, `category` в manifest.
 
+## Имя «Дом.ру и Электронный город» — в 5.0, репозиторий — после релиза
+
+Решение владельца 2026-12-06, [ADR-0017](decisions/0017-project-name-domru-elektronny-gorod.md): интеграция везде называется «Дом.ру и Электронный город» — в HA, HACS, «Мультимедиа», README и на сайте; домен `elektronny_gorod` не меняется. Репозиторий владелец переименовывает в `domru-elektronny-gorod` после выхода 5.0 по чек-листу ADR.
+
+- [x] Отображаемое имя в коде, переводах, README, на сайте и в blueprints.
+- [x] Производитель устройств — оператор адреса по `place.operatorId`: «Дом.ру» или «Электронный город».
+- [ ] PR с именем влить непосредственно перед тегом 5.0.
+- [ ] После релиза — переименование репозитория, PR в `hacs/default`, ссылки, адрес сайта и переадресации (чек-лист ADR-0017).
+- [ ] Bridge: имя образа и App по §4 ADR-0017 до первой публикации; GitHub Releases для Bridge в этом репозитории не выпускаются.
+
 ## Принципы
 
 1. **Не «улучшать всё сразу».** Один PR — одна задача с конкретным acceptance.
@@ -338,6 +348,7 @@ Tests
 | 0011 | Realtime-канал события вызова: приём FCM in-HA | accepted (Итерация 4) |
 | 0012 | Register-on-ring (held-short-window) для приёма вызова | accepted (feat/intercom-two-way-audio) |
 | 0013 | Транспорт uplink-микрофона — HA WebSocket binary-audio (#1) | accepted (feat/intercom-uplink-mic) |
+| 0017 | Имя проекта «Дом.ру и Электронный город», репозиторий `domru-elektronny-gorod` | accepted (5.0) |
 
 ## Risks
 
