@@ -283,24 +283,25 @@ div.flow-req { margin: 0 0 14px; }
 /* «Замените на свои» (src/lib/entity-fill.ts): поле на каждую заготовку,
    подпись — сама заготовка. Вписанное имя подсвечено в коде. */
 .ent-more { margin: 0 0 14px; }
-.ent-more > summary { display: inline-flex; align-items: center; gap: 6px; padding: 6px 0; color: var(--accent-strong); font-size: 14.5px; font-weight: 500; cursor: pointer; list-style: none; }
-.ent-more > summary::-webkit-details-marker { display: none; }
-.ent-more > summary::after { content: ''; width: 7px; height: 7px; margin-top: -3px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); transition: transform 0.2s var(--ease); }
-.ent-more[open] > summary::after { margin-top: 3px; transform: rotate(-135deg); }
-.ent-more > summary:hover { color: var(--accent); }
-.ent-more > summary:focus-visible { outline-offset: 2px; border-radius: 6px; }
+.ent-more > summary, .ent-help > summary { display: inline-flex; align-items: center; gap: 6px; padding: 6px 0; color: var(--accent-strong); font-size: 14.5px; font-weight: 500; cursor: pointer; list-style: none; }
+.ent-more > summary::-webkit-details-marker, .ent-help > summary::-webkit-details-marker { display: none; }
+.ent-more > summary::after, .ent-help > summary::after { content: ''; width: 7px; height: 7px; margin-top: -3px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); transition: transform 0.2s var(--ease); }
+.ent-more[open] > summary::after, .ent-help[open] > summary::after { margin-top: 3px; transform: rotate(-135deg); }
+.ent-more > summary:hover, .ent-help > summary:hover { color: var(--accent); }
+.ent-more > summary:focus-visible, .ent-help > summary:focus-visible { outline-offset: 2px; border-radius: 6px; }
 .ent-more .ent-fill { padding: 4px 0 6px; }
-.ent-hint { margin-top: 10px; color: var(--ink-2); font-size: 14px; line-height: 1.5; }
-.ent-fill .ent-hint p { margin: 8px 0 0; color: inherit; font-size: inherit; }
-.ent-fill .ent-hint .ent-hint-lead { margin: 0; }
-.ent-hint ol { margin: 6px 0 0; padding-left: 20px; display: grid; gap: 4px; }
+.ent-fill > .ent-lead { margin: 0; color: var(--ink-2); font-size: 14.5px; line-height: 1.5; }
+.ent-help { margin-top: 12px; color: var(--ink-2); font-size: 14px; line-height: 1.5; }
+.ent-help > summary { font-size: 14px; }
+.ent-fill .ent-help p { margin: 8px 0 0; color: inherit; font-size: inherit; }
+.ent-help ol { margin: 6px 0 0; padding-left: 20px; display: grid; gap: 4px; }
 .ent-fill .ent-where { margin: 0; color: var(--ink-2); font-size: 13.5px; line-height: 1.45; }
 .ent-suggest { justify-self: start; display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px; max-width: 100%; padding: 6px 10px; border: 0; border-radius: 10px; background: var(--accent-tint); color: var(--accent-strong); font-size: 13.5px; font-weight: 500; text-align: left; }
 .ent-suggest[hidden] { display: none; }
 .ent-suggest code { font-size: 12.5px; overflow-wrap: anywhere; }
 .ent-suggest:hover { color: var(--accent); }
 .ent-suggest:focus-visible { outline-offset: 2px; }
-.ent-fields { display: grid; gap: 12px; margin-top: 14px; }
+.ent-fields { display: grid; gap: 14px; margin-top: 10px; }
 .ent-field { display: grid; gap: 6px; min-width: 0; }
 .ent-field label { display: grid; gap: 2px; min-width: 0; }
 .ent-name { color: var(--ink); font-size: 14.5px; font-weight: 500; line-height: 1.4; }
@@ -310,7 +311,7 @@ div.flow-req { margin: 0 0 14px; }
 .ent-field :is(input, textarea):focus-visible { outline-offset: 0; }
 .ent-field :is(input, textarea)[aria-invalid="true"] { box-shadow: inset 0 0 0 1.5px var(--danger); }
 .ent-fill .ent-err { margin: 0; color: var(--danger); font-size: 13.5px; line-height: 1.45; }
-.ent-reset { margin-top: 10px; padding: 8px 0; border: 0; background: none; color: var(--accent-strong); font-size: 14.5px; font-weight: 500; }
+.ent-reset { margin-top: 4px; padding: 8px 0; border: 0; background: none; color: var(--accent-strong); font-size: 14.5px; font-weight: 500; }
 .ent-reset:hover { color: var(--accent); }
 .ent-reset:focus-visible { outline-offset: 2px; border-radius: 6px; }
 .code-block mark.ent-val { padding: 0; border-radius: 4px; background: var(--accent-tint); color: var(--accent-strong); box-shadow: 0 0 0 2px var(--accent-tint); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
@@ -476,7 +477,11 @@ h2 + .faq-list, .lead + .faq-list { margin-top: var(--head); }
 .scn-chain li:first-child span { background: var(--accent-tint); color: var(--accent-strong); }
 .scn-grid { margin-top: 4px; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 56px; align-items: start; }
 .scn-side, .scn-code { min-width: 0; }
-.scn-side h3 { margin-top: 40px; }
+/* Код и поля — продолжение шапки сценария, а не новая секция: отступ меньше
+   межсекционного, и на 1280×800 первое поле видно без прокрутки. */
+.scn-hero + #code { padding-top: 32px; }
+.scn-side h2 + :is(.ent-fill, .scn-ents-lead) { margin-top: 14px; }
+.scn-side * + h2 { margin-top: 48px; }
 .scn-side p { margin: 6px 0 0; color: var(--ink-2); font-size: 15.5px; }
 .scn-list { list-style: none; padding: 0; margin: var(--head) 0 0; display: grid; gap: 14px; }
 .scn-list li { position: relative; padding-left: 28px; color: var(--ink-2); font-size: 16px; line-height: 1.5; }

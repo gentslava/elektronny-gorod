@@ -224,14 +224,8 @@ const text = (tag: string, className: string, content: string): HTMLElement => {
  */
 const isAction = (placeholder: string): boolean => entityDomain(placeholder) === "notify";
 const ACTION_WHERE =
-  "Это действие уведомления приложения на телефоне или планшете, а не объект. Где взять: Настройки → Инструментарий → Действия, начните вводить notify.mobile_app — там список ваших устройств.";
+  "Уведомление (notify) — не объект, а действие приложения на телефоне или планшете. Где взять: Настройки → Инструментарий → Действия, начните вводить notify.mobile_app — там список ваших устройств.";
 
-/**
- * Где найти имена объектов — под телефон, по шагам. Для замка, события и
- * датчика двери — путь к устройству двери, для остальных — к объектам.
- * Термины — из переводов фронтенда HA (ui.panel.config.dashboard.devices.main,
- * ui.panel.config.devices.entities.event, ui.dialogs.entity_registry.editor.entity_id).
- */
 /** Где на странице двери каждый её объект — только для полей рецепта. */
 const DOOR_OBJECTS: [string, string][] = [
   ["lock.YOUR_INTERCOM", "«Замок» — для поля lock"],
@@ -244,64 +238,53 @@ const isDoor = (placeholder: string): boolean => ENTITY_HINTS[placeholder]?.door
 /** Общий путь к объектам — для всего, что не дверь и не уведомление. */
 const OBJECT_STEPS = ["Настройки → Устройства и службы → Объекты.", "Нажмите на объект → ⚙ → «Идентификатор объекта» → скопируйте."];
 
+const steps = (lines: string[]): HTMLElement => {
+  const list = document.createElement("ol");
+  for (const line of lines) list.append(text("li", "", line));
+  return list;
+};
+
 /**
- * Подсказка над полями. В рецепте и с дверью, и с другими объектами (замок и
- * кнопка) — два блока: шаги к устройству двери (`<id>-door`) и общий путь к
- * объектам (`<id>-other`); поле связано со своим.
+ * «Где найти имена?» — под полями и свёрнуто: на первом экране поля, а не
+ * инструкция. Для замка, события и датчика двери — путь к устройству двери,
+ * для остальных объектов — общий путь, для уведомления — к действиям; в
+ * смешанном рецепте (замок и кнопка) — по очереди. Описанием поля этот текст
+ * не служит: он бывает закрыт. Термины — из переводов фронтенда HA
+ * (ui.panel.config.dashboard.devices.main, ui.panel.config.devices.entities.event,
+ * ui.dialogs.entity_registry.editor.entity_id).
  */
-function guide(placeholders: string[], id: string): HTMLElement {
-  const root = document.createElement("div");
-  root.className = "ent-hint";
-  root.id = id;
-  const objects = placeholders.some((p) => !isAction(p));
-  root.append(
-    text("p", "ent-hint-lead", `Впишите свои имена — код обновится сам.${objects ? " Где найти имена объектов:" : ""}`),
-  );
-  if (!objects) return root;
-  const door = placeholders.some(isDoor);
+function help(placeholders: string[]): HTMLDetailsElement {
+  const root = document.createElement("details");
+  root.className = "ent-help";
+  root.append(text("summary", "", "Где найти имена?"));
   const other = placeholders.filter((p) => !isAction(p) && !isDoor(p));
-  const doors = placeholders.some((p) => isList(p) && ENTITY_HINTS[p]?.door !== undefined);
-  const device = doors ? "устройство каждой вашей двери по очереди" : "устройство вашей двери";
-  const lines = door
-    ? [
+  if (placeholders.some(isDoor)) {
+    const doors = placeholders.some((p) => isList(p) && isDoor(p));
+    const device = doors ? "устройство каждой вашей двери по очереди" : "устройство вашей двери";
+    root.append(
+      steps([
         `Настройки → Устройства и службы → «Дом.ру и Электронный город» → ${device} (подъезд, калитка). Не «Вызов домофона»: это камера звонка, отдельное устройство.`,
         `На странице двери: ${DOOR_OBJECTS.filter(([p]) => placeholders.includes(p))
           .map(([, where]) => where)
           .join(", ")}.`,
         "Нажмите на объект → ⚙ → «Идентификатор объекта» → скопируйте.",
-      ]
-    : OBJECT_STEPS;
-  const steps = document.createElement("ol");
-  for (const line of lines) steps.append(text("li", "", line));
-  if (!door || !other.length) {
-    root.append(steps);
-    if (door) root.append(doorNames());
-    return root;
+      ]),
+      text(
+        "p",
+        "",
+        "Обычно имена одной двери начинаются одинаково: lock.podezd_lock и event.podezd_doorbell_call. На установках постарше замок бывает без _lock: lock.podezd.",
+      ),
+    );
+    if (other.length) root.append(text("p", "", `Остальные (${[...new Set(other.map(entityDomain))].join(", ")}):`));
   }
-  const doorPart = document.createElement("div");
-  doorPart.id = `${id}-door`;
-  doorPart.append(steps, doorNames());
-  const otherPart = document.createElement("div");
-  otherPart.id = `${id}-other`;
-  const otherSteps = document.createElement("ol");
-  for (const line of OBJECT_STEPS) otherSteps.append(text("li", "", line));
-  otherPart.append(text("p", "", `Остальные (${[...new Set(other.map(entityDomain))].join(", ")}):`), otherSteps);
-  root.append(doorPart, otherPart);
+  if (other.length) root.append(steps(OBJECT_STEPS));
+  if (placeholders.some(isAction)) root.append(text("p", "", ACTION_WHERE));
   return root;
 }
 
-const doorNames = (): HTMLElement =>
-  text("p", "", "Обычно имена одной двери начинаются одинаково: lock.podezd_lock и event.podezd_doorbell_call. На установках постарше замок бывает без _lock: lock.podezd.");
-
-/** Какой текст подсказки описывает поле: свой блок в смешанном рецепте. */
-const guideFor = (hint: HTMLElement, placeholder: string): string => {
-  const part = hint.querySelector(`#${hint.id}-${isDoor(placeholder) ? "door" : "other"}`);
-  return part ? part.id : hint.id;
-};
-
 /**
- * Поля «Замените на свои»: где найти имена, поле на каждую заготовку и
- * «Сбросить». Подпись поля — что это за объект, как в HA, и мелко —
+ * Поля «Замените на свои»: вводная, поле на каждую заготовку, свёрнутое
+ * «Где найти имена?» и «Сбросить». Подпись поля — что это за объект, как в HA, и мелко —
  * заготовка из кода; в пустом поле — пример настоящего вида или образец по
  * уже вписанной двери, его можно поставить кнопкой.
  */
@@ -309,7 +292,6 @@ export function entityFill(placeholders: string[]): HTMLElement {
   const n = ++forms;
   const root = document.createElement("div");
   root.className = "ent-fill";
-  const hint = guide(placeholders, `ent-${n}-hint`);
 
   const fields = document.createElement("div");
   fields.className = "ent-fields";
@@ -338,10 +320,8 @@ export function entityFill(placeholders: string[]): HTMLElement {
     input.setAttribute("enterkeyhint", list ? "enter" : "done");
     input.setAttribute("inputmode", "text");
     input.dataset.placeholder = placeholder;
-    // У действия своя подсказка, где его взять: путь к объектам ему не
-    // подходит. У списка — как вписать несколько, вдобавок к общей.
-    const where = isAction(placeholder) ? text("p", "ent-where", ACTION_WHERE) : null;
-    if (where) where.id = `${id}-where`;
+    // Короткая подсказка у поля — у списка: как вписать несколько. Под полем,
+    // как вспомогательный текст в формах HA: поле ближе к заголовку.
     const how = list ? text("p", "ent-where", list.how) : null;
     if (how) how.id = `${id}-how`;
     // Список растёт по строкам: все вписанные ID видны без прокрутки.
@@ -360,8 +340,11 @@ export function entityFill(placeholders: string[]): HTMLElement {
       error.textContent = message ?? "";
       error.hidden = !message;
       input.setAttribute("aria-invalid", String(Boolean(message)));
-      const ids = [where ? where.id : guideFor(hint, placeholder), how ? how.id : "", message ? error.id : ""];
-      input.setAttribute("aria-describedby", ids.filter(Boolean).join(" "));
+      // Описание поля — только то, что видно всегда: подсказка у поля и
+      // ошибка. Свёрнутое «Где найти имена?» сюда не входит.
+      const ids = [how ? how.id : "", message ? error.id : ""].filter(Boolean);
+      if (ids.length) input.setAttribute("aria-describedby", ids.join(" "));
+      else input.removeAttribute("aria-describedby");
     };
     showError();
     // Верное значение подставляется сразу; ошибка — когда поле покинули или
@@ -389,7 +372,7 @@ export function entityFill(placeholders: string[]): HTMLElement {
       setEntity(placeholder, value);
       input.focus();
     });
-    field.append(label, ...(where ? [where] : []), ...(how ? [how] : []), input, suggest, error);
+    field.append(label, input, ...(how ? [how] : []), suggest, error);
     fields.append(field);
     return { input, placeholder, example, suggest, showError, fit };
   });
@@ -428,6 +411,7 @@ export function entityFill(placeholders: string[]): HTMLElement {
   sync();
   watchEntities(root, sync);
 
-  root.append(hint, fields, reset);
+  // Одна вводная, сразу поля; где искать имена — свёрнуто под ними.
+  root.append(text("p", "ent-lead", "Впишите свои имена — код обновится сам."), fields, help(placeholders), reset);
   return root;
 }

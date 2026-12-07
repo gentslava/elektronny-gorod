@@ -331,13 +331,13 @@ export function renderScenarioPage(recipe: AutomationRecipe): string {
         <i class="node" aria-hidden="true"></i>
         <div class="scn-grid">
           <div class="scn-side">
+            <h2>Замените на свои</h2>
+            <p class="scn-ents-lead">Имена устройств в коде — заготовки. Подставьте имена из своего Home Assistant.</p>
+            <ul class="scn-ents">${entities}</ul>
             <h2>Что понадобится</h2>
             <ul class="scn-list">
               ${requires}
             </ul>
-            <h3>Замените на свои</h3>
-            <p>Имена устройств в коде — заготовки. Подставьте имена из своего Home Assistant.</p>
-            <ul class="scn-ents">${entities}</ul>
           </div>
           <div class="scn-code">
             <h2>Код</h2>${dashboard}

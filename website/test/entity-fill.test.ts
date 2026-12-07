@@ -186,7 +186,7 @@ describe("страница сценария", () => {
   it("чипы стали полями: подпись по смыслу, заготовка мелко, пример в пустом поле", async () => {
     const code = await scenarioPage();
     expect(code.querySelector(".scn-ents")).toBeNull();
-    const hint = code.querySelector(".ent-hint")!;
+    const help = code.querySelector<HTMLDetailsElement>(".ent-help")!;
     expect(fields(code).map((i) => i.dataset.placeholder)).toEqual(station.entities);
     const names = fields(code).map((field) => {
       const ph = field.dataset.placeholder!;
@@ -202,28 +202,30 @@ describe("страница сценария", () => {
     expect(doors.placeholder).toBe("event.podezd_doorbell_call\nevent.kalitka_doorbell_call");
     const how = code.querySelector<HTMLElement>(`#${doors.id}-how`)!;
     expect(how.textContent).toBe("У каждой двери своё событие: впишите все, по одному в строке или через запятую.");
-    // Рецепт смешанный — дверь и колонки: у каждого поля свой блок подсказки.
-    expect(doors.getAttribute("aria-describedby")).toBe(`${hint.id}-door ${how.id}`);
+    // Описание поля — его короткая подсказка; свёрнутые шаги — нет.
+    expect(doors.getAttribute("aria-describedby")).toBe(how.id);
     // Колонки — тоже список: звонок объявляют все.
     const speaker = input(code, STATION);
     expect(speaker.tagName).toBe("TEXTAREA");
     expect(speaker.placeholder).toBe(TWO_SPEAKERS);
     const speakers = code.querySelector<HTMLElement>(`#${speaker.id}-how`)!;
     expect(speakers.textContent).toBe("Звонок объявят все вписанные колонки: ID по одному в строке или через запятую.");
-    expect(speaker.getAttribute("aria-describedby")).toBe(`${hint.id}-other ${speakers.id}`);
+    expect(speaker.getAttribute("aria-describedby")).toBe(speakers.id);
 
-    const steps = (part: string) => [...hint.querySelectorAll(`#${hint.id}-${part} li`)].map((li) => li.textContent);
-    expect(steps("door")).toEqual([
+    // Рецепт смешанный — дверь и колонки: в «Где найти имена?» шаги к двери,
+    // затем общий путь для остальных.
+    const steps = (n: number) => [...help.querySelectorAll("ol")[n]!.querySelectorAll("li")].map((li) => li.textContent);
+    expect(steps(0)).toEqual([
       "Настройки → Устройства и службы → «Дом.ру и Электронный город» → устройство каждой вашей двери по очереди (подъезд, калитка). Не «Вызов домофона»: это камера звонка, отдельное устройство.",
       "На странице двери: «Вызов домофона» в разделе «События» — для event.",
       "Нажмите на объект → ⚙ → «Идентификатор объекта» → скопируйте.",
     ]);
-    expect(hint.querySelector(`#${hint.id}-door`)?.textContent).toContain(
+    expect(help.textContent).toContain(
       "Обычно имена одной двери начинаются одинаково: lock.podezd_lock и event.podezd_doorbell_call. На установках постарше замок бывает без _lock: lock.podezd.",
     );
     // Колонка — не объект двери: общий путь к объектам.
-    expect(hint.querySelector(`#${hint.id}-other p`)?.textContent).toBe("Остальные (media_player):");
-    expect(steps("other")).toEqual([
+    expect([...help.querySelectorAll("p")].map((el) => el.textContent)).toContain("Остальные (media_player):");
+    expect(steps(1)).toEqual([
       "Настройки → Устройства и службы → Объекты.",
       "Нажмите на объект → ⚙ → «Идентификатор объекта» → скопируйте.",
     ]);
@@ -233,27 +235,65 @@ describe("страница сценария", () => {
   });
 
   // Кнопка у кровати — объект другой интеграции: шаги про дверь ей не
-  // подходят, у неё свой общий путь к объектам, и поле связано с ним.
-  it("дверь и кнопка: у замка шаги про дверь, у кнопки — путь к объектам", async () => {
+  // подходят, у неё свой общий путь к объектам.
+  it("дверь и кнопка: шаги про дверь, затем путь к объектам для кнопки", async () => {
     const code = await scenarioPage(bedside);
-    const hint = code.querySelector<HTMLElement>(".ent-hint")!;
-    expect(input(code, LOCK).getAttribute("aria-describedby")).toBe(`${hint.id}-door`);
-    expect(input(code, BUTTON).getAttribute("aria-describedby")).toBe(`${hint.id}-other`);
-    expect(hint.querySelector(`#${hint.id}-door li`)?.textContent).toContain("→ устройство вашей двери (подъезд, калитка)");
-    expect(hint.querySelector(`#${hint.id}-other`)?.textContent).toBe(
+    const help = code.querySelector<HTMLElement>(".ent-help")!;
+    // Коротких подсказок у этих полей нет — и описания нет: шаги бывают закрыты.
+    expect(input(code, LOCK).hasAttribute("aria-describedby")).toBe(false);
+    expect(input(code, BUTTON).hasAttribute("aria-describedby")).toBe(false);
+    expect(help.querySelector("ol li")?.textContent).toContain("→ устройство вашей двери (подъезд, калитка)");
+    expect(help.textContent).toContain(
       "Остальные (binary_sensor):Настройки → Устройства и службы → Объекты.Нажмите на объект → ⚙ → «Идентификатор объекта» → скопируйте.",
     );
-    // Чисто дверной рецепт — одна подсказка без блоков.
+    // Без других объектов — только шаги к двери.
     const doorsOnly = await scenarioPage(AUTOMATIONS.find((r) => r.id === "push-on-ring")!);
-    const only = doorsOnly.querySelector<HTMLElement>(".ent-hint")!;
-    expect(only.querySelector(`#${only.id}-door, #${only.id}-other`)).toBeNull();
+    expect(doorsOnly.querySelectorAll(".ent-help ol")).toHaveLength(1);
+    expect(doorsOnly.querySelector(".ent-help")?.textContent).not.toContain("Остальные");
+  });
+
+  // Владелец: на странице сразу должны быть поля. Одна вводная, под ней поля,
+  // длинная инструкция свёрнута под полями.
+  it("одна вводная, сразу поля; «Где найти имена?» свёрнуто под ними и раскрывается", async () => {
+    const code = await scenarioPage();
+    // Вводная из HTML без JS («заготовки…») убрана: у полей своя.
+    expect(code.querySelector(".scn-ents-lead")).toBeNull();
+    const intro = [...code.querySelectorAll(".scn-side p")].filter((p) => !p.closest(".ent-field, .ent-help"));
+    expect(intro.map((p) => p.textContent)).toEqual(["Впишите свои имена — код обновится сам."]);
+    const fill = code.querySelector<HTMLElement>(".ent-fill")!;
+    expect([...fill.children].map((el) => el.className)).toEqual(["ent-lead", "ent-fields", "ent-help", "ent-reset"]);
+    const help = fill.querySelector<HTMLDetailsElement>("details.ent-help")!;
+    expect(help.querySelector("summary")?.textContent).toBe("Где найти имена?");
+    expect(help.open).toBe(false);
+    help.querySelector("summary")!.click();
+    expect(help.open).toBe(true);
+    // Описание поля — только то, что видно всегда: подсказка у поля и ошибка.
+    for (const field of fields(code)) {
+      for (const id of field.getAttribute("aria-describedby")?.split(" ") ?? []) {
+        const target = document.getElementById(id)!;
+        expect(target.closest(".ent-field"), id).toBe(field.closest(".ent-field"));
+        expect(target.closest(".ent-help"), id).toBeNull();
+      }
+    }
+  });
+
+  // Поля — первым блоком колонки: на 1280×800 первое поле видно без прокрутки
+  // (замер — в отчёте PR), «Что понадобится» — под ними.
+  it("поля — первым блоком колонки, «Что понадобится» под ними; без JS — так же с чипами", async () => {
+    const html = renderScenarioPage(station);
+    const side = html.slice(html.indexOf('<div class="scn-side">'), html.indexOf('<div class="scn-code">'));
+    expect(side.indexOf("<h2>Замените на свои</h2>")).toBeGreaterThan(0);
+    expect(side.indexOf('<ul class="scn-ents">')).toBeLessThan(side.indexOf("<h2>Что понадобится</h2>"));
+    const code = await scenarioPage();
+    const order = [...code.querySelector(".scn-side")!.children].map((el) => (el.tagName === "H2" ? el.textContent : el.className));
+    expect(order).toEqual(["Замените на свои", "ent-fill", "Что понадобится", "scn-list"]);
   });
 
   it("одна дверь: шаги про устройство вашей двери, поле однострочное", async () => {
     const code = await scenarioPage(bedside);
     expect(fields(code).every((f) => f.tagName === "INPUT")).toBe(true);
-    expect(code.querySelector(".ent-hint li")?.textContent).toContain("→ устройство вашей двери (подъезд, калитка)");
-    expect(code.querySelector(".ent-hint li:nth-child(2)")?.textContent).toBe("На странице двери: «Замок» — для поля lock.");
+    expect(code.querySelector(".ent-help li")?.textContent).toContain("→ устройство вашей двери (подъезд, калитка)");
+    expect(code.querySelector(".ent-help li:nth-child(2)")?.textContent).toBe("На странице двери: «Замок» — для поля lock.");
   });
 
   it("код обновляется вживую, имя подсвечено, две двери и две колонки — по два пункта", async () => {
@@ -327,11 +367,7 @@ describe("страница сценария", () => {
     type(doors, "event.podezd_doorbell_call\ncamera.kalitka", true);
     const error = code.querySelector<HTMLElement>(`#${doors.id}-err`)!;
     expect(error.textContent).toMatch(/^«camera\.kalitka»: это камера \(camera\)/);
-    expect(doors.getAttribute("aria-describedby")?.split(" ")).toEqual([
-      `${code.querySelector(".ent-hint")!.id}-door`,
-      `${doors.id}-how`,
-      error.id,
-    ]);
+    expect(doors.getAttribute("aria-describedby")?.split(" ")).toEqual([`${doors.id}-how`, error.id]);
     expect(codeText(code)).toBe(station.yaml);
   });
 
@@ -380,6 +416,10 @@ describe("значения общие", () => {
     const first = document.getElementById(`recipe-${users[0]!.id}`)!;
     const details = first.querySelector<HTMLDetailsElement>("details.ent-more")!;
     expect(details.querySelector("summary")?.textContent).toBe("Подставить свои имена");
+    // Внутри — та же схема: вводная, поля, свёрнутое «Где найти имена?».
+    const inner = details.querySelector<HTMLElement>(".ent-fill")!;
+    expect([...inner.children].map((el) => el.className)).toEqual(["ent-lead", "ent-fields", "ent-help", "ent-reset"]);
+    expect(inner.querySelector<HTMLDetailsElement>(".ent-help")!.open).toBe(false);
     type(input(details, LOCK), "podezd", true);
 
     for (const recipe of users) {
@@ -552,34 +592,37 @@ describe("подписи, примеры и ошибки по делу", () => {
     expect(codeText(code)).toBe(station.yaml);
   });
 
-  it("notify — действие: своя подсказка про «Действия»; у объектов — про объекты", async () => {
+  it("notify — действие: в «Где найти имена?» путь к «Действиям», у объектов — к объектам", async () => {
     const push = AUTOMATIONS.find((r) => r.id === "push-on-ring")!;
     const code = await scenarioPage(push);
-    const described = (ph: string) =>
-      input(code, ph)
-        .getAttribute("aria-describedby")!
-        .split(" ")
-        .map((id) => document.getElementById(id)?.textContent ?? "")
-        .join(" ");
-    const phone = described("notify.mobile_app_YOUR_PHONE");
-    expect(phone).toContain("Настройки → Инструментарий → Действия, начните вводить notify.mobile_app");
-    expect(phone).not.toContain("Идентификатор объекта");
-    const event = described(EVENT);
-    expect(event).toContain("«Идентификатор объекта»");
-    expect(event).toContain("по одному в строке");
-    expect(event).not.toContain("Инструментарий");
-    expect(input(code, "notify.mobile_app_YOUR_PHONE").previousElementSibling?.className).toBe("ent-where");
+    const help = code.querySelector<HTMLElement>(".ent-help")!;
+    const paragraphs = [...help.querySelectorAll("p")].map((p) => p.textContent ?? "");
+    expect(paragraphs.find((p) => p.includes("Инструментарий"))).toBe(
+      "Уведомление (notify) — не объект, а действие приложения на телефоне или планшете. Где взять: Настройки → Инструментарий → Действия, начните вводить notify.mobile_app — там список ваших устройств.",
+    );
+    // Длинного текста у поля нет: оно описано только своей ошибкой.
+    const phone = input(code, "notify.mobile_app_YOUR_PHONE");
+    expect(phone.closest(".ent-field")?.querySelector(".ent-where")).toBeNull();
+    expect(phone.hasAttribute("aria-describedby")).toBe(false);
+    // У списка дверей — короткая подсказка «по одному в строке».
+    const described = input(code, EVENT)
+      .getAttribute("aria-describedby")!
+      .split(" ")
+      .map((id) => document.getElementById(id)?.textContent ?? "")
+      .join(" ");
+    expect(described).toContain("по одному в строке");
+    expect(described).not.toContain("Инструментарий");
     // Шаги называют только поля этого рецепта.
-    expect(code.querySelector(".ent-hint li:nth-child(2)")?.textContent).toBe(
+    expect(help.querySelector("li:nth-child(2)")?.textContent).toBe(
       "На странице двери: «Вызов домофона» в разделе «События» — для event.",
     );
 
     // Только уведомления — без шагов про объекты.
     const face = AUTOMATIONS.find((r) => r.id === "face-known")!;
     const only = await scenarioPage(face);
-    expect(only.querySelector(".ent-hint ol")).toBeNull();
-    expect(only.querySelector(".ent-hint")?.textContent).not.toContain("объект");
-    expect(only.querySelector(".ent-where")?.textContent).toContain("Инструментарий → Действия");
+    expect(only.querySelector(".ent-help ol")).toBeNull();
+    expect(only.querySelector(".ent-help")?.textContent).toContain("Инструментарий → Действия");
+    expect(only.querySelector(".ent-lead")?.textContent).toBe("Впишите свои имена — код обновится сам.");
   });
 
   it("мобильные атрибуты и своё имя у каждого поля", async () => {

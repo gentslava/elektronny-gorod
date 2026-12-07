@@ -18,5 +18,9 @@ safe("code", () => {
     const own = entities.filter((e) => e && text.includes(e));
     enhanceCodeBlock(block, { entities: own });
   }
-  if (chips && entities.length) chips.replaceWith(entityFill(entities));
+  if (chips && entities.length) {
+    // Про заготовки у полей своя вводная — вторая не нужна.
+    document.querySelector(".scn-ents-lead")?.remove();
+    chips.replaceWith(entityFill(entities));
+  }
 });
