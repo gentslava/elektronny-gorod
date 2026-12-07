@@ -145,6 +145,21 @@ describe("библиотека автоматизаций", () => {
         ).toBe(true);
       });
 
+      it("«Замените на свои» — ровно заготовки сущностей из кода", () => {
+        // По этому списку строятся поля подстановки: лишняя заготовка дала бы
+        // поле, которое ничего не меняет, пропущенная — код без поля.
+        expect(new Set(recipe.entities).size).toBe(recipe.entities.length);
+        for (const entity of recipe.entities) {
+          expect(recipe.yaml, `${entity} нет в коде ${recipe.id}`).toMatch(
+            new RegExp(`(?<![\\w.])${entity.replace(/\./g, "\\.")}(?!\\w)`),
+          );
+        }
+        const inCode = new Set(recipe.yaml.match(/(?<![\w.])[a-z_]+\.[a-z0-9_]*(?:YOUR|FAMILY)_\w*/g) ?? []);
+        for (const entity of inCode) {
+          expect(recipe.entities, `${entity} из кода ${recipe.id} не в списке`).toContain(entity);
+        }
+      });
+
       it("объяснение и YAML согласованы", () => {
         expect(recipe.story.length).toBeGreaterThan(20);
         expect(recipe.yaml).toContain(

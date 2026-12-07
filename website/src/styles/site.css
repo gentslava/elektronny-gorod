@@ -280,6 +280,28 @@ div.flow-req { margin: 0 0 14px; }
 .flow-req ul { margin: 0; padding-left: 18px; }
 .flow-req li + li { margin-top: 4px; }
 .auto-page { display: inline-block; margin-top: 16px; font-size: 15px; }
+/* «Замените на свои» (src/lib/entity-fill.ts): поле на каждую заготовку,
+   подпись — сама заготовка. Вписанное имя подсвечено в коде. */
+.ent-more { margin: 0 0 14px; }
+.ent-more > summary { display: inline-flex; align-items: center; gap: 6px; padding: 6px 0; color: var(--accent-strong); font-size: 14.5px; font-weight: 500; cursor: pointer; list-style: none; }
+.ent-more > summary::-webkit-details-marker { display: none; }
+.ent-more > summary::after { content: ''; width: 7px; height: 7px; margin-top: -3px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); transition: transform 0.2s var(--ease); }
+.ent-more[open] > summary::after { margin-top: 3px; transform: rotate(-135deg); }
+.ent-more > summary:hover { color: var(--accent); }
+.ent-more > summary:focus-visible { outline-offset: 2px; border-radius: 6px; }
+.ent-more .ent-fill { padding: 4px 0 6px; }
+.ent-fill .ent-hint { margin: 10px 0 0; color: var(--ink-3); font-size: 14px; line-height: 1.5; }
+.ent-fields { display: grid; gap: 12px; margin-top: 14px; }
+.ent-field { display: grid; gap: 6px; min-width: 0; }
+.ent-field label code { color: var(--ink-2); font-size: 12.5px; }
+.ent-field input { width: 100%; min-width: 0; padding: 10px 14px; border: 0; border-radius: 12px; background: var(--soft); color: var(--ink); font: 14px/1.4 var(--font-mono); }
+.ent-field input:focus-visible { outline-offset: 0; }
+.ent-field input[aria-invalid="true"] { box-shadow: inset 0 0 0 1.5px var(--danger); }
+.ent-fill .ent-err { margin: 0; color: var(--danger); font-size: 13.5px; line-height: 1.45; }
+.ent-reset { margin-top: 10px; padding: 8px 0; border: 0; background: none; color: var(--accent-strong); font-size: 14.5px; font-weight: 500; }
+.ent-reset:hover { color: var(--accent); }
+.ent-reset:focus-visible { outline-offset: 2px; border-radius: 6px; }
+.code-block mark.ent-val { padding: 0; border-radius: 4px; background: var(--accent-tint); color: var(--accent-strong); box-shadow: 0 0 0 2px var(--accent-tint); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .auto-hub { margin: 20px 0 0; font-size: 15px; }
 /* Статичный список из сборки: до острова и без JS */
 .auto-static { list-style: none; padding: 0; margin: var(--head) 0 0; display: grid; gap: 10px; }

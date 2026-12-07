@@ -386,7 +386,7 @@ automation:
       "При звонке планшет в прихожей сам откроет экран с видео и кнопками ответа и открытия двери.",
     chain: ["event: ring", "экран /doorbell-call/call"],
     difficulty: "medium",
-    entities: ["event.YOUR_INTERCOM_doorbell_call"],
+    entities: ["event.YOUR_INTERCOM_doorbell_call", "notify.mobile_app_YOUR_TABLET"],
     requires: [
       "Готовые blueprint-ы интеграции (doorbell_screen_controller)",
       "Дашборд /doorbell-call/call из инструкции по экрану вызова",
@@ -423,9 +423,11 @@ automation:
     difficulty: "easy",
     entities: [
       "camera.YOUR_GATE_CAMERA",
+      "lock.YOUR_GATE",
       "camera.YOUR_INTERCOM",
-      "camera.YOUR_ELEVATOR_CAMERA",
       "lock.YOUR_INTERCOM",
+      "camera.YOUR_YARD_CAMERA",
+      "camera.YOUR_ELEVATOR_CAMERA",
     ],
     requires: [],
     yaml: `# Это вкладка дашборда, а не автоматизация: Настройки → Панели →
@@ -498,7 +500,7 @@ cards:
       "Frigate и Double Take получают видео через RTSP, узнают знакомое лицо и присылают уведомление с именем. Можно добавить свет или экран звонка. С автоматическим открытием двери будьте осторожны: камеру можно обмануть фотографией.",
     chain: ["RTSP → Frigate", "лицо: свои", "notify → телефон"],
     difficulty: "medium",
-    entities: ["notify.mobile_app_YOUR_PHONE", "camera.YOUR_INTERCOM"],
+    entities: ["notify.mobile_app_YOUR_PHONE"],
     requires: [
       "Включённая публикация внешнего RTSP (настройки интеграции)",
       "Frigate + Double Take (или другой распознаватель) и MQTT",
