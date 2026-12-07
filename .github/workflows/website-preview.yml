@@ -54,11 +54,10 @@ jobs:
           npm ci
           npm run typecheck
           npm test
-          npm run build
-        # Страницы предпросмотра получают noindex, nofollow (seo/plugin.ts),
-        # остальная сборка совпадает с production.
-        env:
-          SITE_PREVIEW: "1"
+          # Флаг только у сборки: тесты проверяют и production-разметку, и
+          # предпросмотр, и сами задают режим. Страницы предпросмотра получают
+          # noindex, nofollow (seo/plugin.ts), остальное совпадает с production.
+          SITE_PREVIEW=1 npm run build
       - uses: actions/upload-artifact@v7
         with:
           name: website-preview
