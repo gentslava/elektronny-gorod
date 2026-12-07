@@ -72,7 +72,7 @@
     "programmingLanguage": "YAML",
     "runtimePlatform": "Home Assistant",
     "codeSampleType": "code snippet",
-    "text": "automation:\n  - alias: \"Домофон: приглушить медиа при звонке\"\n    triggers:\n      - trigger: state\n        # события звонка всех ваших дверей, по одному на дверь\n        entity_id:\n          - event.YOUR_INTERCOM_doorbell_call\n    conditions:\n      - \"{{ trigger.to_state.attributes.event_type == 'ring' }}\"\n    actions:\n      - action: media_player.volume_set\n        target:\n          entity_id: media_player.YOUR_SPEAKER\n        data:\n          volume_level: 0.2"
+    "text": "automation:\n  - alias: \"Домофон: приглушить медиа при звонке\"\n    triggers:\n      - trigger: state\n        # события звонка всех ваших дверей, по одному на дверь\n        entity_id:\n          - event.YOUR_INTERCOM_doorbell_call\n    conditions:\n      - \"{{ trigger.to_state.attributes.event_type == 'ring' }}\"\n    actions:\n      - action: media_player.volume_set\n        target:\n          entity_id:\n            - media_player.YOUR_SPEAKER\n        data:\n          volume_level: 0.2"
   }
 }
 </script>
@@ -80,8 +80,8 @@
   <link rel="preload" href="../../fonts/Unbounded-cyrillic.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="../../fonts/GolosText-cyrillic.woff2" as="font" type="font/woff2" crossorigin />
 
-  <script type="module" crossorigin src="../../assets/code-block-DF3wVqez.js"></script>
-  <script type="module" crossorigin src="../../assets/scenario-page-BMbYMNaf.js"></script>
+  <script type="module" crossorigin src="../../assets/code-block-CVD7BHtS.js"></script>
+  <script type="module" crossorigin src="../../assets/scenario-page-C2vE8H8W.js"></script>
   <link rel="stylesheet" crossorigin href="../../assets/code-block-Ct8YkVPm.css">
 <meta name="robots" content="noindex, nofollow" />
 <script type="application/ld+json">
@@ -223,7 +223,8 @@
     actions:
       - action: media_player.volume_set
         target:
-          entity_id: media_player.YOUR_SPEAKER
+          entity_id:
+            - media_player.YOUR_SPEAKER
         data:
           volume_level: 0.2</code></pre></div>
           </div>

@@ -72,7 +72,7 @@
     "programmingLanguage": "YAML",
     "runtimePlatform": "Home Assistant",
     "codeSampleType": "code snippet",
-    "text": "automation:\n  - alias: \"Подъезд: знакомое лицо у двери\"\n    mode: queued\n    triggers:\n      - trigger: mqtt\n        topic: double-take/matches/YOUR_NAME\n    actions:\n      - action: notify.mobile_app_YOUR_PHONE\n        data:\n          title: \"👋 У подъезда — свои\"\n          message: \"Камера подъезда узнала: YOUR_NAME\""
+    "text": "automation:\n  - alias: \"Подъезд: знакомое лицо у двери\"\n    mode: queued\n    triggers:\n      - trigger: mqtt\n        # любое знакомое лицо: Double Take шлёт его в топик со своим именем\n        topic: double-take/matches/+\n    conditions:\n      # незнакомые лица приходят в double-take/matches/unknown без match\n      - \"{{ trigger.payload_json.match is defined }}\"\n    actions:\n      - action: notify.mobile_app_YOUR_PHONE\n        data:\n          title: \"👋 У подъезда — свои\"\n          message: \"Камера подъезда узнала: {{ trigger.payload_json.match.name }}\""
   }
 }
 </script>
@@ -80,8 +80,8 @@
   <link rel="preload" href="../../fonts/Unbounded-cyrillic.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="../../fonts/GolosText-cyrillic.woff2" as="font" type="font/woff2" crossorigin />
 
-  <script type="module" crossorigin src="../../assets/code-block-DF3wVqez.js"></script>
-  <script type="module" crossorigin src="../../assets/scenario-page-BMbYMNaf.js"></script>
+  <script type="module" crossorigin src="../../assets/code-block-CVD7BHtS.js"></script>
+  <script type="module" crossorigin src="../../assets/scenario-page-C2vE8H8W.js"></script>
   <link rel="stylesheet" crossorigin href="../../assets/code-block-Ct8YkVPm.css">
 <meta name="robots" content="noindex, nofollow" />
 <script type="application/ld+json">
@@ -218,12 +218,16 @@
     mode: queued
     triggers:
       - trigger: mqtt
-        topic: double-take/matches/YOUR_NAME
+        # любое знакомое лицо: Double Take шлёт его в топик со своим именем
+        topic: double-take/matches/+
+    conditions:
+      # незнакомые лица приходят в double-take/matches/unknown без match
+      - &quot;{{ trigger.payload_json.match is defined }}&quot;
     actions:
       - action: notify.mobile_app_YOUR_PHONE
         data:
           title: &quot;👋 У подъезда — свои&quot;
-          message: &quot;Камера подъезда узнала: YOUR_NAME&quot;</code></pre></div>
+          message: &quot;Камера подъезда узнала: {{ trigger.payload_json.match.name }}&quot;</code></pre></div>
           </div>
         </div>
       </div>
