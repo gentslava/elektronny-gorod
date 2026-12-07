@@ -311,7 +311,7 @@ elektronny-gorod/
 | [`prerelease-cleanup.yaml`](../../.github/workflows/prerelease-cleanup.yaml) | PR closed (не из форка) | удаляет pre-release и тег `pr-N`; пререлиз форка — вручную |
 | [`release.yaml`](../../.github/workflows/release.yaml) | release published | zip + GH release + автокоммит версии |
 | [`website.yml`](../../.github/workflows/website.yml) | push `master` с `website/**` / релиз / dispatch | typecheck + Vitest + Vite build → корень ветки `gh-pages` (GitHub Pages), `pr-preview/` не трогает |
-| [`website-preview.yml`](../../.github/workflows/website-preview.yml) | PR с `website/**` (включая draft; не из форка) | typecheck + Vitest + сборка с `noindex` → `gh-pages/pr-preview/pr-N/`, ссылка в sticky-комментарии; удаление при закрытии PR |
+| [`website-preview.yml`](../../.github/workflows/website-preview.yml) | PR с `website/**` (включая draft; не из форка) | typecheck + Vitest + сборка с `noindex` → `gh-pages/pr-preview/pr-N/`, ссылка в комментарии PR; удаление при закрытии PR |
 
 Backend, integration frontend и website checks настроены; состав suite и инварианты ведутся в [`testing/strategy.md`](../testing/strategy.md), текущие числа даёт CI.
 

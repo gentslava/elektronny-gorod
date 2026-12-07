@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { project } from "../src/data/project";
 import { PAGES, SITE_URL, VERIFICATION } from "../seo/config";
-import { PREVIEW_ROBOTS_TAG, extractFaq, htmlToText, seo } from "../seo/plugin";
+import { extractFaq, htmlToText, seo } from "../seo/plugin";
 import {
   configPlugins,
   findPlugin,
@@ -325,6 +325,9 @@ describe("верификация поисковиков", () => {
 });
 
 describe("предпросмотр PR", () => {
+  // Ожидаемый тег записан здесь, а не взят из плагина: иначе правка значения
+  // в плагине (скажем, на index, follow) прошла бы тесты незамеченной.
+  const NOINDEX = '<meta name="robots" content="noindex, nofollow" />';
   type Hook = (html: string) => string;
   const transform = (options: Parameters<typeof seo>[0]) =>
     seo(options).transformIndexHtml as Hook;
@@ -343,20 +346,20 @@ describe("предпросмотр PR", () => {
     const production = transform({})(source);
     const preview = transform({ preview: true })(source);
 
-    expect(preview.split(PREVIEW_ROBOTS_TAG)).toHaveLength(2);
-    expect(preview.indexOf(PREVIEW_ROBOTS_TAG)).toBeLessThan(preview.indexOf("</head>"));
-    expect(preview.replace(`${PREVIEW_ROBOTS_TAG}\n`, "")).toBe(production);
+    expect(preview.split(NOINDEX)).toHaveLength(2);
+    expect(preview.indexOf(NOINDEX)).toBeLessThan(preview.indexOf("</head>"));
+    expect(preview.replace(`${NOINDEX}\n`, "")).toBe(production);
   });
 
   it("флаг SITE_PREVIEW=1 включает предпросмотр в vite.config", async () => {
     const page = readSite("index.html");
     vi.stubEnv("SITE_PREVIEW", "1");
     vi.resetModules();
-    expect(await renderPage(page)).toContain(PREVIEW_ROBOTS_TAG);
+    expect(await renderPage(page)).toContain(NOINDEX);
 
     vi.stubEnv("SITE_PREVIEW", "");
     vi.resetModules();
-    expect(await renderPage(page)).not.toContain(PREVIEW_ROBOTS_TAG);
+    expect(await renderPage(page)).not.toContain(NOINDEX);
   });
 });
 

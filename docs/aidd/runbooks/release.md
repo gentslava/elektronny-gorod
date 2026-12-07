@@ -129,7 +129,11 @@ GitHub auto-generated changelog или вручную.
 
 Одобряя прогон fork-PR, помните, что тем самым вы соглашаетесь раздать эту сборку пользователям Marketplace с включённым переключателем **Pre-release**, а не только увидеть результаты тестов — кнопка одобрения общая для всех workflow. Особенно осторожно с PR, который правит `.github/**`: такой PR получает право выполнять произвольные шаги сборки. Отозвать одобрение прогона нельзя, поэтому публикация необратима: если сборку надо убрать, удалите релиз вручную — `gh release delete pr-N --yes --cleanup-tag`: cleanup при закрытии PR форки пропускает — на `pull_request` у них read-only токен ([A-153](../../audit/project-audit.md#a-153-пререлизы-pr-n-не-удалялись-после-merge-github-заблокировал-pull_request_target)). Прогон cleanup при закрытии fork-PR может ждать одобрения (`action_required`) — одобрять его незачем, job всё равно пропустится. Вручную же удаляется пререлиз PR из ветки репозитория, закрытого без merge при конфликте с `master`: на `pull_request` GitHub такой PR не запускает. Отдельно: релиз перед публикацией удаляется и создаётся заново (иначе тег `pr-N` навсегда остался бы на первом собранном коммите), поэтому при сбое на шаге создания PR временно остаётся вообще без пререлиза — лечится повторным запуском сборки.
 
-Пользователь ставит `pr-N` из Marketplace Home Assistant (бывший HACS, встроен в ядро с 2026.11): пререлизы Marketplace предлагает только при включённом переключателе **Pre-release** — сущность на устройстве репозитория в **Settings → Devices & services → Marketplace**, по умолчанию выключена; конкретную версию выбирают на странице репозитория через меню ⋮ → **Install another version** ([документация Marketplace](https://www.home-assistant.io/integrations/marketplace/)).
+Пользователь ставит `pr-N` из Marketplace Home Assistant (бывший HACS, встроен в ядро с 2026.11). Пререлизы Marketplace предлагает только при включённом переключателе **Pre-release** репозитория ([документация Marketplace](https://www.home-assistant.io/integrations/marketplace/#keeping-installations-up-to-date)):
+
+1. В **Settings → Devices & services → Marketplace** открыть устройство репозитория и включить сущность **Pre-release** — по умолчанию она отключена.
+2. Включить сам переключатель **Pre-release**.
+3. На странице репозитория в Marketplace: меню ⋮ → **Install another version** → `pr-N`.
 
 ## Предпросмотр сайта PR
 

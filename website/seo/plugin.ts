@@ -131,7 +131,7 @@ export function verificationTags(codes: SiteVerification): string {
 }
 
 /** Запрет индексации для предпросмотра PR. */
-export const PREVIEW_ROBOTS_TAG = '<meta name="robots" content="noindex, nofollow" />';
+const PREVIEW_ROBOTS_TAG = '<meta name="robots" content="noindex, nofollow" />';
 
 export const pageUrl = (siteUrl: string, page: SitePage) =>
   `${siteUrl}${page.path}`;
