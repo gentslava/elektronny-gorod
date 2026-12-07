@@ -26,7 +26,7 @@ def _held_with_body(body: str) -> MagicMock:
 
 
 def _manager_holding(body: str) -> tuple[SipManager, MagicMock]:
-    mgr = SipManager(fcm_token="TOK")
+    mgr = SipManager(fcm_token="TOK", push_app_id="erth")
     held = _held_with_body(body)
     mgr._held = held
     return mgr, held
@@ -60,7 +60,7 @@ async def test_accept_degrades_on_empty_payload_types() -> None:
 
 async def test_accept_without_held_returns_false() -> None:
     # Без держимого вызова accept() — игнор (регресс-страховка существующего поведения).
-    mgr = SipManager(fcm_token="TOK")
+    mgr = SipManager(fcm_token="TOK", push_app_id="erth")
     assert await mgr.accept() is False
 
 
@@ -90,7 +90,7 @@ async def test_register_and_hold_uses_official_app_registration_profile() -> Non
     ) as protocol_cls, patch.object(
         loop, "create_datagram_endpoint", AsyncMock(side_effect=_open_endpoint)
     ):
-        manager = SipManager(fcm_token="FCM")
+        manager = SipManager(fcm_token="FCM", push_app_id="erth")
         held = await manager.register_and_hold(
             AsyncMock(
                 return_value={"login": "user", "password": "secret", "realm": "sip.test"}
@@ -186,7 +186,7 @@ async def test_end_releases_silently_on_malformed_offer() -> None:
 
 
 async def test_end_hangs_up_active_call() -> None:
-    mgr = SipManager(fcm_token="TOK")
+    mgr = SipManager(fcm_token="TOK", push_app_id="erth")
     active = MagicMock()
     active.teardown = AsyncMock()
     mgr._active = active
@@ -198,7 +198,7 @@ async def test_end_hangs_up_active_call() -> None:
 
 
 async def test_end_without_call_is_noop() -> None:
-    mgr = SipManager(fcm_token="TOK")
+    mgr = SipManager(fcm_token="TOK", push_app_id="erth")
     await mgr.async_end()
     assert mgr.in_call is False
     assert mgr.holding is False
@@ -350,7 +350,7 @@ async def test_register_and_hold_cancelled_closes_sip_and_reraises(stage: str) -
         opened.set()
         return transport, protocol
 
-    mgr = SipManager(fcm_token="FCM")
+    mgr = SipManager(fcm_token="FCM", push_app_id="erth")
     with (
         patch(f"{_MGR}.socket.gethostbyname", return_value="192.0.2.1"),
         patch(f"{_MGR}._outbound_ip", return_value="192.0.2.2"),
@@ -428,7 +428,7 @@ async def test_accept_answer_failure_closes_opened_rtp_transport_and_releases_he
 async def test_async_answer_fallback_cancel_releases_held() -> None:
     """A-122: отмена fallback async_answer после register_and_hold не теряет _held."""
     sdp = "v=0\r\nc=IN IP4 192.0.2.1\r\nm=audio 7078 RTP/AVP 0\r\n"
-    mgr = SipManager(fcm_token="FCM")
+    mgr = SipManager(fcm_token="FCM", push_app_id="erth")
     held = _held_with_body(sdp)
 
     async def _hold(*_a, **_k):

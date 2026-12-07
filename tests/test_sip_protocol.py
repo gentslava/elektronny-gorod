@@ -21,6 +21,7 @@ async def test_protocol_builds_official_registration_profile() -> None:
         "10.0.0.2",
         "FCM",
         "Myhome/Myhome-android",
+        push_app_id="erth",
         fcm_call_id="FCM-CALL-42",
         accept_sdp=True,
         include_contact_transport=False,

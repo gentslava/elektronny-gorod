@@ -1051,3 +1051,102 @@ def test_waf_blocked_key_is_translated() -> None:
             f"{name}: отсутствует перевод waf_blocked"
         )
 
+
+
+# ─── Бренд приложения по оператору договора (A-156) ─────────────────────────
+
+
+def _ua_brand(agent) -> str:
+    """Поле бренда в User-Agent клиента."""
+    return str(agent).split(" | ")[2]
+
+
+@pytest.mark.parametrize(("operator_id", "brand"), [(1, "ntk"), (3, "erth")])
+async def test_sms_login_presents_the_app_of_the_contract_operator(
+    hass: HomeAssistant, mock_api: MagicMock, mock_setup_entry, operator_id, brand
+) -> None:
+    """SMS по договору Дом.ру уже просит «Умный Дом.ру», и запись им остаётся."""
+    contract = {**_CONTRACT, "operatorId": operator_id}
+    mock_api.query_contracts.return_value = {"password": False, "contracts": [contract]}
+    mock_api.verify_sms_code.return_value = {**_AUTH, "operatorId": operator_id}
+    brands_at_sms_request: list[str] = []
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    flow = hass.config_entries.flow._progress[result["flow_id"]]
+    mock_api.request_sms_code.side_effect = lambda *_: brands_at_sms_request.append(
+        _ua_brand(flow.user_agent)
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PHONE: "+79990000000"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_CONTRACT: "2000002"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_SMS: "1234"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "skip_go2rtc"}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert brands_at_sms_request == [brand]
+    assert json.loads(result["data"][CONF_USER_AGENT])["brand"] == brand
+
+
+@pytest.mark.parametrize(("operator_id", "brand"), [(1, "ntk"), (5, "erth")])
+async def test_password_login_stores_the_app_of_the_operator(
+    hass: HomeAssistant, mock_api: MagicMock, mock_setup_entry, operator_id, brand
+) -> None:
+    mock_api.query_contracts.return_value = {"password": True}
+    mock_api.verify_password.return_value = {**_AUTH, "operatorId": operator_id}
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PHONE: "+79990000000"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PASSWORD: "hunter2"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "skip_go2rtc"}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert json.loads(result["data"][CONF_USER_AGENT])["brand"] == brand
+
+
+async def test_reauth_on_domru_contract_switches_app_but_keeps_device(
+    hass: HomeAssistant, mock_api: MagicMock
+) -> None:
+    """Повторный вход оператором Дом.ру меняет приложение, не устройство."""
+    entry = _existing_entry(hass, access_token="OLD_AT")
+    mock_api.query_contracts = AsyncMock(return_value={"contracts": [_CONTRACT]})
+    mock_api.verify_sms_code = AsyncMock(return_value={**_AUTH, "operatorId": 5})
+
+    result = await entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PHONE: "+79990000000"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_CONTRACT: str(_CONTRACT["subscriberId"])}
+    )
+    with patch.object(
+        hass.config_entries, "async_reload", new=AsyncMock(return_value=True)
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_SMS: "1234"}
+        )
+        await hass.async_block_till_done()
+
+    assert result["reason"] == "reauth_successful"
+    stored = json.loads(entry.data[CONF_USER_AGENT])
+    assert stored["brand"] == "erth"
+    assert stored["uuid"] == _STORED_UA["uuid"]
+    assert stored["phone_model"] == _STORED_UA["phone_model"]

@@ -1,7 +1,8 @@
 """FCM listener — серверный приём realtime-пуша о вызове домофона.
 
-Эмулирует регистрацию Android-устройства в FCM (firebase-messaging, project
-ntk-myhome), привязывает токен у оператора (api.register_push_device) и держит
+Эмулирует регистрацию Android-устройства в FCM (firebase-messaging, проект
+бренда записи — `brand.py`: ntk-myhome у «Мой Дом», myhome-3b9cc у «Умного
+Дом.ру»), привязывает токен у оператора (api.register_push_device) и держит
 MTalk-сокет. На CALL_INCOMING / CALL_END_ANSWERED_MOBILE рассылает SIGNAL_DOORBELL
 → event-сущность (event.py).
 
@@ -35,11 +36,6 @@ from .api import ElektronnyGorodAPI
 from .const import (
     CONF_FCM_CREDENTIALS,
     DOMAIN,
-    FCM_API_KEY,
-    FCM_APP_ID,
-    FCM_BUNDLE_ID,
-    FCM_PROJECT_ID,
-    FCM_SENDER_ID,
     LOGGER,
     SIGNAL_DOORBELL,
 )
@@ -270,14 +266,23 @@ class DoorbellFcmListener:
             return
 
         try:
+            app = self._api.http.user_agent.app
             register_config = FcmRegisterConfig(
-                project_id=FCM_PROJECT_ID,
-                app_id=FCM_APP_ID,
-                api_key=FCM_API_KEY,
-                messaging_sender_id=FCM_SENDER_ID,
-                bundle_id=FCM_BUNDLE_ID,
+                project_id=app.fcm_project_id,
+                app_id=app.fcm_app_id,
+                api_key=app.fcm_api_key,
+                messaging_sender_id=app.fcm_sender_id,
+                bundle_id=app.fcm_bundle_id,
             )
             credentials = self._entry.data.get(CONF_FCM_CREDENTIALS)
+            # Токен другого Firebase-проекта — от прежнего бренда записи
+            # (A-156). Пары «appId бренда + токен чужого проекта» приложение
+            # не строит, и дойдёт ли по ней пуш, не доказано: регистрируемся
+            # заново в проекте бренда.
+            if (credentials or {}).get("config", {}).get("project_id") != (
+                app.fcm_project_id
+            ):
+                credentials = None
             # Keep the candidate local until start(): firebase-messaging 0.4.5
             # creates stopping_lock in start(), so stop() is unsafe beforehand.
             client = FcmPushClient(
@@ -302,7 +307,8 @@ class DoorbellFcmListener:
             # отбрасываем — `stop()` до `start()` упадёт на `stopping_lock`.
             if self._stopping:
                 return
-            if not await self._api.register_push_device(fcm_token):
+            bound = await self._api.register_push_device(fcm_token)
+            if not bound:
                 LOGGER.warning(
                     "FCM: привязка push-токена у оператора не удалась — пуши могут не прийти"
                 )
@@ -310,7 +316,16 @@ class DoorbellFcmListener:
                 return
             await client.start()
             self._client = client
-            LOGGER.info("FCM doorbell listener запущен")
+            # Обезличенная строка для живой проверки бренда (A-156): какое
+            # приложение, какой Firebase-проект и принял ли оператор токен.
+            LOGGER.info(
+                "FCM doorbell listener запущен: приложение %s (appId %s), "
+                "Firebase %s, привязка у оператора %s",
+                app.code,
+                app.app_id,
+                app.fcm_project_id,
+                "принята" if bound else "не принята",
+            )
         except Exception as err:  # noqa: BLE001
             # Текст исключения зависимости может нести credentials/payload —
             # логируем только класс (ADR-0004).

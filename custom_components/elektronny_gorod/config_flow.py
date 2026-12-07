@@ -45,6 +45,7 @@ from .const import (
 )
 from .api import ElektronnyGorodAPI, OperatorMessageError
 from .helpers import hash_password, hash_password_timestamp, normalize_login
+from .brand import brand_for_operator
 from .user_agent import UserAgent
 from .time import Time
 from .go2rtc import entry_option_or_data, normalize_base_url, validate_go2rtc
@@ -156,6 +157,7 @@ class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
                     elif res.get("single"):
                         # Ответ 307: договор один, выбирать нечего — как в
                         # приложении, сразу SMS по нему.
+                        self._use_operator_brand(contracts[0].get("operatorId"))
                         await self.api.request_sms_code(contracts[0])
                         self.contract = contracts[0]
                         return await self.async_step_sms()
@@ -230,7 +232,19 @@ class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
         operator_id = auth.get("operatorId")
         self.operator_id = str(operator_id) if operator_id is not None else "null"
         self.user_agent.operator_id = self.operator_id
+        self._use_operator_brand(self.operator_id)
         return bool(self.access_token)
+
+    def _use_operator_brand(self, operator_id: Any) -> None:
+        """Представляться приложением абонента этого оператора (A-156).
+
+        Абонент Дом.ру пользуется «Умным Дом.ру», «Электронного города» —
+        «Мой Дом». Неизвестный оператор (вход готовым токеном) бренд не
+        меняет: его определит запись по адресам после первого опроса.
+        """
+        self.user_agent.brand = (
+            brand_for_operator(operator_id) or self.user_agent.brand
+        )
 
     async def async_step_password(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Ask for password and complete password-based authentication."""
@@ -312,6 +326,7 @@ class ElektronnyGorodConfigFlow(ConfigFlow, domain=DOMAIN):
 
                     # Request an SMS code for the selected contract
                     try:
+                        self._use_operator_brand(contract.get("operatorId"))
                         await self.api.request_sms_code(contract)
                         return await self.async_step_sms()
                     except ValueError as e:

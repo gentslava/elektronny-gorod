@@ -20,14 +20,11 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.typing import Undefined
 
-from .const import AREA_INTERCOM, DOMAIN
+from .const import AREA_INTERCOM, DOMAIN, OPERATOR_ID_ELEKTRONNY_GOROD
 
 # Производитель устройства — оператор адреса, которому оно принадлежит.
-# `operatorId` 1 — Новотелеком, остальные — филиалы Дом.ру (справочник
-# `GET /public/v1/operators`, api-reference).
 MANUFACTURER_ELEKTRONNY_GOROD = "Электронный город"
 MANUFACTURER_DOMRU = "Дом.ру"
-_OPERATOR_ID_ELEKTRONNY_GOROD = 1
 
 
 _PLACE_PREFIX = "place_"
@@ -147,7 +144,7 @@ def place_manufacturer(data: Mapping[str, Any] | None, place_id: Any) -> str:
     с одними данными: побеждает последний переданный `DeviceInfo`.
     """
     operator_id = _find_place(data, place_id).get("operatorId")
-    if operator_id == _OPERATOR_ID_ELEKTRONNY_GOROD:
+    if operator_id == OPERATOR_ID_ELEKTRONNY_GOROD:
         return MANUFACTURER_ELEKTRONNY_GOROD
     return MANUFACTURER_DOMRU
 

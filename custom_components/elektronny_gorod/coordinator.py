@@ -60,6 +60,7 @@ from .const import (
 )
 from .helpers import dedupe_by_id
 from .response_schema import OwnIds, enum_or_mask, masked_key, response_schemas
+from .brand import brand_for_operator
 from .user_agent import UserAgent
 
 _T = TypeVar("_T")
@@ -193,6 +194,17 @@ class ElektronnyGorodUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Initialize coordinator."""
         user_agent = UserAgent()
         user_agent.from_json(json.loads(entry.data[CONF_USER_AGENT]))
+        # Оператор из ответа входа решает, каким приложением представляться
+        # (A-156): записи до A-156 бренда не хранят, а повторный вход мог
+        # сменить оператора. Вход готовым токеном оператора не знает — тогда
+        # остаётся сохранённый бренд, а без него бренд определится по адресам
+        # после первого опроса (`async_setup_entry`).
+        user_agent.brand = (
+            brand_for_operator(entry.data[CONF_OPERATOR_ID]) or user_agent.brand
+        )
+        # Тот же объект, что у API: бренд, досчитанный по адресам, сразу
+        # виден всем запросам записи.
+        self.user_agent = user_agent
 
         self._api = ElektronnyGorodAPI(
             hass,

@@ -40,6 +40,7 @@ class SipProtocol(asyncio.DatagramProtocol):
         on_bye: Callable[[], None] | None = None,
         on_cancel: Callable[[], None] | None = None,
         *,
+        push_app_id: str,
         fcm_call_id: str | None = None,
         accept_sdp: bool = False,
         include_contact_transport: bool = True,
@@ -49,6 +50,7 @@ class SipProtocol(asyncio.DatagramProtocol):
         self.realm = creds["realm"]
         self.local_ip = local_ip
         self.fcm_token = fcm_token
+        self.push_app_id = push_app_id
         self.ua = user_agent
         self.on_bye = on_bye
         self.on_cancel = on_cancel
@@ -91,6 +93,7 @@ class SipProtocol(asyncio.DatagramProtocol):
             self.local_ip,
             self._lport,
             self.fcm_token,
+            push_app_id=self.push_app_id,
             fcm_call_id=self._fcm_call_id,
             include_transport=self._include_contact_transport,
         )

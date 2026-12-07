@@ -786,16 +786,12 @@ class ElektronnyGorodAPI:
         except Exception:
             return False
 
-    async def create_home_invite(
-        self,
-        place_id: str,
-        app_id: int,
-    ) -> dict[str, Any]:
+    async def create_home_invite(self, place_id: str) -> dict[str, Any]:
         """Создать приглашение в дом (`guests/link`) — члена семьи или гостя.
 
         Тело пустое — приложение шлёт этот POST без тела, всё определяет
-        query. `app_id` — код бренда приложения (`HOME_INVITE_APP`); его
-        передаёт вызывающий, а не выбирает этот метод.
+        query. `app` — код бренда приложения, которым представляется запись
+        (`brand.py`): приложение берёт его из своей сборки, а не из договора.
 
         Возвращает `data` ответа как есть. Отказ транспорта пробрасывается
         (`ClientError`); проверку «200, но ссылки нет» делает вызывающий —
@@ -806,7 +802,7 @@ class ElektronnyGorodAPI:
         ссылку. Не логировать, не сохранять, не класть в состояние
         сущностей: отдать вызывающему и забыть.
         """
-        query = urlencode({"placeId": place_id, "app": app_id})
+        query = urlencode({"placeId": place_id, "app": self.http.user_agent.app.app_id})
         api_url = f"/api/mh-auth/mobile/v1/guests/link?{query}"
 
         response = _require_client_response(await self.http.post(api_url, None))
@@ -1030,7 +1026,8 @@ class ElektronnyGorodAPI:
         body: dict[str, Any] = {
             "appVersionCode": int(ua.app_version["code"]),
             "installationId": ua.uuid,
-            "appId": 2,
+            # Бренд приложения (`brand.py`): 2 — «Мой Дом», 4 — «Умный Дом.ру».
+            "appId": ua.app.app_id,
             "appVersion": ua.app_version["name"],
             "platform": "google",
             "isDevelop": False,

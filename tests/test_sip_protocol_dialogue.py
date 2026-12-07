@@ -37,7 +37,9 @@ def _protocol(**kwargs) -> tuple[SipProtocol, _Transport]:
     `connection_made` создаёт future на работающем цикле, как в проде, где
     его зовёт сам цикл. Поэтому тесты, которые строят протокол, асинхронные.
     """
-    protocol = SipProtocol(_CREDS, "10.0.0.2", "FCM", "Myhome/android", **kwargs)
+    protocol = SipProtocol(
+        _CREDS, "10.0.0.2", "FCM", "Myhome/android", push_app_id="erth", **kwargs
+    )
     transport = _Transport()
     protocol.connection_made(transport)  # type: ignore[arg-type]
     transport.sent.clear()  # REGISTER при подключении нас здесь не интересует

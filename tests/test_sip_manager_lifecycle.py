@@ -64,12 +64,12 @@ def test_outbound_ip_closes_the_socket_even_on_failure() -> None:
 
 
 def test_fresh_manager_has_no_call() -> None:
-    manager = SipManager("FCM")
+    manager = SipManager("FCM", push_app_id="erth")
     assert not manager.in_call and not manager.holding
 
 
 def test_state_reflects_held_and_active() -> None:
-    manager = SipManager("FCM")
+    manager = SipManager("FCM", push_app_id="erth")
     _held(manager)
     assert manager.holding and not manager.in_call
 
@@ -84,7 +84,7 @@ async def test_detach_silences_callbacks_of_a_superseded_call() -> None:
     запоздавший `BYE` погасил бы экран уже нового вызова.
     """
     ended, cancelled = [], []
-    manager = SipManager("FCM", on_ended=ended.append, on_cancelled=cancelled.append)
+    manager = SipManager("FCM", push_app_id="erth", on_ended=ended.append, on_cancelled=cancelled.append)
     manager.detach()
 
     _active(manager)
@@ -101,7 +101,7 @@ async def test_detach_silences_callbacks_of_a_superseded_call() -> None:
 
 async def test_hangup_of_an_answered_call_says_goodbye() -> None:
     """Завершая разговор, мы сообщаем об этом домофону."""
-    manager = SipManager("FCM")
+    manager = SipManager("FCM", push_app_id="erth")
     active = _active(manager)
 
     await manager.async_hangup()
@@ -112,7 +112,7 @@ async def test_hangup_of_an_answered_call_says_goodbye() -> None:
 
 async def test_hangup_before_answering_just_releases_the_line() -> None:
     """Отклонённый вызов снимается без прощания — отвечать было нечего."""
-    manager = SipManager("FCM")
+    manager = SipManager("FCM", push_app_id="erth")
     held = _held(manager)
 
     await manager.async_hangup()
@@ -123,7 +123,7 @@ async def test_hangup_before_answering_just_releases_the_line() -> None:
 
 async def test_hangup_without_a_call_is_harmless() -> None:
     """Отбой на пустом месте зовут из нескольких мест — падать нельзя."""
-    await SipManager("FCM").async_hangup()
+    await SipManager("FCM", push_app_id="erth").async_hangup()
 
 
 async def test_hangup_prefers_the_answered_call() -> None:
@@ -134,7 +134,7 @@ async def test_hangup_prefers_the_answered_call() -> None:
     перестанет: прощание должно уйти разговору, а не линии, которую уже никто
     не держит.
     """
-    manager = SipManager("FCM")
+    manager = SipManager("FCM", push_app_id="erth")
     active, held = _active(manager), _held(manager)
 
     await manager.async_hangup()
@@ -150,7 +150,7 @@ async def test_hangup_prefers_the_answered_call() -> None:
 async def test_remote_goodbye_ends_the_call_without_replying() -> None:
     """Домофон повесил трубку: снимаем вызов, но `BYE` в ответ не шлём."""
     ended = []
-    manager = SipManager("FCM", on_ended=lambda: ended.append(True))
+    manager = SipManager("FCM", push_app_id="erth", on_ended=lambda: ended.append(True))
     active = _active(manager)
 
     manager._on_remote_bye()
@@ -163,7 +163,7 @@ async def test_remote_goodbye_ends_the_call_without_replying() -> None:
 
 async def test_remote_goodbye_without_a_call_is_ignored() -> None:
     ended = []
-    manager = SipManager("FCM", on_ended=lambda: ended.append(True))
+    manager = SipManager("FCM", push_app_id="erth", on_ended=lambda: ended.append(True))
 
     manager._on_remote_bye()
 
@@ -173,7 +173,7 @@ async def test_remote_goodbye_without_a_call_is_ignored() -> None:
 def test_guest_leaving_before_answer_dismisses_the_screen() -> None:
     """Гость ушёл, не дождавшись: линия снимается, экран гасится сразу."""
     cancelled = []
-    manager = SipManager("FCM", on_cancelled=lambda: cancelled.append(True))
+    manager = SipManager("FCM", push_app_id="erth", on_cancelled=lambda: cancelled.append(True))
     held = _held(manager)
 
     manager._on_remote_cancel()
@@ -185,7 +185,7 @@ def test_guest_leaving_before_answer_dismisses_the_screen() -> None:
 
 def test_cancel_without_a_held_call_is_ignored() -> None:
     cancelled = []
-    manager = SipManager("FCM", on_cancelled=lambda: cancelled.append(True))
+    manager = SipManager("FCM", push_app_id="erth", on_cancelled=lambda: cancelled.append(True))
 
     manager._on_remote_cancel()
 
@@ -197,11 +197,11 @@ def test_cancel_without_a_held_call_is_ignored() -> None:
 
 def test_uplink_without_a_source_sends_nothing() -> None:
     """Без микрофона провайдер отдаёт `None` — транспорт подставит тишину."""
-    assert SipManager("FCM")._frame_provider() is None
+    assert SipManager("FCM", push_app_id="erth")._frame_provider() is None
 
 
 def test_uplink_passes_microphone_frames_through() -> None:
-    manager = SipManager("FCM", uplink_provider=lambda: b"mic")
+    manager = SipManager("FCM", push_app_id="erth", uplink_provider=lambda: b"mic")
     assert manager._frame_provider() == b"mic"
 
 
@@ -281,7 +281,7 @@ async def _hold(manager, sip, transport, **kwargs):
 
 async def test_hold_keeps_the_call_ringing() -> None:
     """Успешное удержание: вызов звонит, ответа ещё нет."""
-    manager = SipManager("FCM")
+    manager = SipManager("FCM", push_app_id="erth")
     sip, transport = _sip_pair()
 
     assert await _hold(manager, sip, transport) is True
@@ -292,7 +292,7 @@ async def test_hold_keeps_the_call_ringing() -> None:
 
 async def test_second_call_does_not_displace_the_first() -> None:
     """Пока идёт разговор, второй звонок не перехватывает линию."""
-    manager = SipManager("FCM")
+    manager = SipManager("FCM", push_app_id="erth")
     _active(manager)
     sip, transport = _sip_pair()
 
@@ -302,7 +302,7 @@ async def test_second_call_does_not_displace_the_first() -> None:
 
 async def test_transport_without_waiters_is_abandoned() -> None:
     """Транспорт не поднял ожидания — отменяем удержание, а не падаем."""
-    manager = SipManager("FCM")
+    manager = SipManager("FCM", push_app_id="erth")
     sip, transport = _sip_pair(futures=False)
 
     assert await _hold(manager, sip, transport) is False
@@ -316,7 +316,7 @@ async def test_registration_timeout_releases_the_line() -> None:
 
     Иначе сокет остался бы занят, и следующий звонок не прошёл бы.
     """
-    manager = SipManager("FCM")
+    manager = SipManager("FCM", push_app_id="erth")
     sip, transport = _sip_pair(registered=False, invite=False)
 
     with patch(f"{_MODULE}.REGISTER_TIMEOUT", 0.01):
@@ -329,7 +329,7 @@ async def test_registration_timeout_releases_the_line() -> None:
 
 async def test_call_that_never_arrives_releases_the_line() -> None:
     """Зарегистрировались, а вызова нет — тоже освобождаем линию."""
-    manager = SipManager("FCM")
+    manager = SipManager("FCM", push_app_id="erth")
     sip, transport = _sip_pair(invite=False)
 
     with patch(f"{_MODULE}.INVITE_TIMEOUT", 0.01):
@@ -340,7 +340,7 @@ async def test_call_that_never_arrives_releases_the_line() -> None:
 
 
 async def test_accept_without_a_held_call_is_refused() -> None:
-    assert await SipManager("FCM").accept() is False
+    assert await SipManager("FCM", push_app_id="erth").accept() is False
 
 
 # ─── Приём вызова: разбор предложения домофона ──────────────────────────────
@@ -370,7 +370,7 @@ async def test_accepting_a_call_starts_audio_both_ways() -> None:
     Ответ уходит немедленно: домофон начинает слать RTP сразу, и задержка
     здесь означала бы потерянное начало фразы.
     """
-    manager = SipManager("FCM")
+    manager = SipManager("FCM", push_app_id="erth")
     held = _held_with_sdp(manager, _OFFER)
     loop = asyncio.get_running_loop()
     rtp = MagicMock(run_uplink=AsyncMock())
@@ -389,7 +389,7 @@ async def test_accepting_a_call_with_a_broken_payload_type() -> None:
     Предложение приходит из сети и доверять ему нельзя: исключение здесь
     оставило бы поднятый мост висеть.
     """
-    manager = SipManager("FCM")
+    manager = SipManager("FCM", push_app_id="erth")
     held = _held_with_sdp(
         manager, _OFFER.replace("RTP/AVP 0", "RTP/AVP не-число")
     )
@@ -402,7 +402,7 @@ async def test_accepting_a_call_with_a_broken_payload_type() -> None:
 
 async def test_fallback_answer_holds_then_accepts() -> None:
     """Запасной путь: если удержания не было, делаем его и сразу принимаем."""
-    manager = SipManager("FCM")
+    manager = SipManager("FCM", push_app_id="erth")
     sip, transport = _sip_pair()
     loop = asyncio.get_running_loop()
     loop.create_datagram_endpoint = AsyncMock(return_value=(transport, sip))
@@ -421,7 +421,7 @@ async def test_fallback_answer_holds_then_accepts() -> None:
 
 async def test_fallback_answer_gives_up_if_the_call_cannot_be_held() -> None:
     """Не удержали вызов — принимать нечего."""
-    manager = SipManager("FCM")
+    manager = SipManager("FCM", push_app_id="erth")
     manager.register_and_hold = AsyncMock(return_value=False)
     manager.accept = AsyncMock()
 

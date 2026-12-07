@@ -1,5 +1,6 @@
 import uuid
 from random import choice
+from .brand import BRANDS, MY_HOME, AppBrand
 from .const import (
     APP_VERSION,
     ANDROID_DEVICES,
@@ -17,6 +18,15 @@ class UserAgent:
         self.operator_id: str = "null"
         self.uuid: str = str(uuid.uuid4())
         self.place_id: str = "null"
+        # Приложение, которым представляемся (`brand.py`). `None` — ещё не
+        # определено: запись добавлена готовым токеном, а адреса не
+        # прочитаны. До этого запись остаётся «Мой Дом», как было всегда.
+        self.brand: AppBrand | None = None
+
+    @property
+    def app(self) -> AppBrand:
+        """Бренд приложения в запросах: определённый либо «Мой Дом»."""
+        return self.brand or MY_HOME
 
     def json(self) -> dict:
         return {
@@ -28,6 +38,7 @@ class UserAgent:
             "operator_id": self.operator_id,
             "uuid": self.uuid,
             "place_id": self.place_id,
+            "brand": self.brand.code if self.brand else None,
         }
 
     def from_json(self, value: dict) -> None:
@@ -47,6 +58,8 @@ class UserAgent:
         self.operator_id: str = value["operator_id"]
         self.uuid: str = value["uuid"]
         self.place_id: str = value["place_id"]
+        # Записи, настроенные до A-156, бренда не хранят.
+        self.brand = BRANDS.get(value.get("brand"))
 
     def __str__(self):
         _phone_manufacturer = self.phone_manufacturer
@@ -57,4 +70,4 @@ class UserAgent:
         _operator_id = self.operator_id
         _uuid = self.uuid
         _place_id = self.place_id
-        return f"{_phone_manufacturer} {_phone_model} | Android {_android_ver} | ntk | {_app_version["name"]} ({_app_version["code"]}) | {_account_id} | {_operator_id} | {_uuid} | {_place_id}"
+        return f"{_phone_manufacturer} {_phone_model} | Android {_android_ver} | {self.app.code} | {_app_version["name"]} ({_app_version["code"]}) | {_account_id} | {_operator_id} | {_uuid} | {_place_id}"

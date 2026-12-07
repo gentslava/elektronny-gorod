@@ -71,7 +71,7 @@ Authorization: Digest realm="{realm}", nonce="...", algorithm=MD5, username="{lo
 ```
 
 - **Expires=30** (короткий) + re-REGISTER + `iterate()` каждые 20мс (держит свежесть).
-- **push-params проприетарные** (НЕ RFC 8599 `pn-provider/pn-prid`!), внутри Contact URI: `app-id=com.novotelecom.domophone; pn-type=google; Call-Id:%20{call_id}; pn-tok={FCM_TOKEN}`. ⚠️ Реверс приблизил `app-id` как «2» — **pcap дал точное `com.novotelecom.domophone`**; `Call-Id:%20…` — это URL-энкод «Call-Id: <id>» прямо в params (особенность Linphone).
+- **push-params проприетарные** (НЕ RFC 8599 `pn-provider/pn-prid`!), внутри Contact URI: `app-id=com.novotelecom.domophone; pn-type=google; Call-Id:%20{call_id}; pn-tok={FCM_TOKEN}`. ⚠️ Реверс приблизил `app-id` как «2» — **pcap дал точное `com.novotelecom.domophone`**; `Call-Id:%20…` — это URL-энкод «Call-Id: <id>» прямо в params (особенность Linphone). `app-id` — строка бренда сборки (`zyc.b` → `qta.a` → `xw3`): `com.novotelecom.domophone` у «Мой Дом», `erth` у «Умного Дом.ру»; интеграция берёт её из бренда записи вместе с FCM-токеном (A-156). Pcap снят только для «Мой Дом».
 - **`Supported: replaces, outbound, gruu, path`** — RFC 5626 outbound + GRUU.
 - Digest **MD5 non-qop**; `User-Agent: Myhome/Myhome-android`.
 - SIP-стек **Linphone 5.4.42** (реверс — research-spike.md §D4): голый `accept()`, авто-180 выключен, нет 183/session-timers/re-INVITE; только **UDP**, plain RTP (без SRTP/AVPF/ICE/STUN), видео off (видео — go2rtc).

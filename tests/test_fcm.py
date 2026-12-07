@@ -1106,3 +1106,92 @@ def test_patch_mutates_real_protobuf_app_data(real_data_message_stanza) -> None:
 
     assert msg.app_data[0].value == "dh=" + "a" * 87 + "="
     assert msg.app_data[1].value == "salt=" + "c" * 22 + "=="
+
+
+# ─── Firebase-проект бренда записи (A-156) ──────────────────────────────────
+
+
+def _branded_listener(hass: HomeAssistant, brand, stored_credentials=None):
+    """Listener записи с настоящим UserAgent заданного бренда."""
+    from custom_components.elektronny_gorod.user_agent import UserAgent
+
+    listener, api = _listener(hass)
+    api.http.user_agent = UserAgent()
+    api.http.user_agent.brand = brand
+    if stored_credentials is not None:
+        listener._entry.data = {"fcm_credentials": stored_credentials}
+    return listener, api
+
+
+def _fake_client() -> MagicMock:
+    client = MagicMock()
+    client.checkin_or_register = AsyncMock(return_value="FCMTOKEN")
+    client.start = AsyncMock()
+    client.stop = AsyncMock()
+    return client
+
+
+@pytest.mark.parametrize("brand_code", ["ntk", "erth"])
+async def test_firebase_registration_uses_project_of_the_brand(
+    hass: HomeAssistant, brand_code: str
+) -> None:
+    """Токен получается в Firebase-проекте того приложения, что и `appId`."""
+    from custom_components.elektronny_gorod.brand import BRANDS
+
+    brand = BRANDS[brand_code]
+    listener, _ = _branded_listener(hass, brand)
+    with patch("firebase_messaging.FcmPushClient", return_value=_fake_client()), \
+         patch("firebase_messaging.FcmRegisterConfig") as register_config:
+        await listener.async_start()
+
+    register_config.assert_called_once_with(
+        project_id=brand.fcm_project_id,
+        app_id=brand.fcm_app_id,
+        api_key=brand.fcm_api_key,
+        messaging_sender_id=brand.fcm_sender_id,
+        bundle_id=brand.fcm_bundle_id,
+    )
+    await listener.async_stop()
+
+
+@pytest.mark.parametrize(
+    ("stored_project", "reused"),
+    [("myhome-3b9cc", True), ("ntk-myhome", False)],
+)
+async def test_credentials_of_another_project_are_not_reused(
+    hass: HomeAssistant, stored_project: str, reused: bool
+) -> None:
+    """Сменившая бренд запись регистрируется заново в проекте нового бренда."""
+    from custom_components.elektronny_gorod.brand import SMART_DOMRU
+
+    stored = {"fcm": {}, "gcm": {}, "keys": {}, "config": {"project_id": stored_project}}
+    listener, _ = _branded_listener(hass, SMART_DOMRU, stored)
+    with patch(
+        "firebase_messaging.FcmPushClient", return_value=_fake_client()
+    ) as client_cls, patch("firebase_messaging.FcmRegisterConfig"):
+        await listener.async_start()
+
+    passed = client_cls.call_args.args[2]
+    assert passed is (stored if reused else None)
+    await listener.async_stop()
+
+
+async def test_start_line_names_the_app_without_secrets(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Строка запуска — для живой приёмки бренда: приложение, проект, привязка."""
+    from custom_components.elektronny_gorod.brand import SMART_DOMRU
+
+    listener, api = _branded_listener(hass, SMART_DOMRU)
+    caplog.set_level(logging.INFO, logger=LOGGER.name)
+    with patch("firebase_messaging.FcmPushClient", return_value=_fake_client()), \
+         patch("firebase_messaging.FcmRegisterConfig"):
+        await listener.async_start()
+
+    line = next(r.getMessage() for r in caplog.records if "listener запущен" in r.getMessage())
+    assert line == (
+        "FCM doorbell listener запущен: приложение erth (appId 4), "
+        "Firebase myhome-3b9cc, привязка у оператора принята"
+    )
+    assert "FCMTOKEN" not in caplog.text
+    await listener.async_stop()

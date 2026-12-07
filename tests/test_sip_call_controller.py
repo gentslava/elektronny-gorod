@@ -1839,3 +1839,40 @@ def test_ended_panel_resets_to_idle_when_another_panel_rings(controller, end_fir
     assert payloads[2]["place_id"] == "P1"
     assert payloads[2]["call_id"] is None
     assert payloads[2]["started_at"] is None
+
+
+# ---- бренд приложения в SIP Contact (A-156) ----
+@pytest.mark.parametrize(
+    ("brand_code", "app_id"),
+    [("ntk", "com.novotelecom.domophone"), ("erth", "erth")],
+)
+async def test_sip_push_app_id_follows_the_brand_of_the_entry(brand_code, app_id):
+    """`app-id` в Contact — того же приложения, что FCM-токен в `pn-tok`.
+
+    Оба пути создания менеджера (ring → hold и answer без hold) должны
+    получить его: иначе REGISTER нёс бы токен «Умного Дом.ру» с `app-id`
+    «Мой Дом» — пару, которую приложение не строит.
+    """
+    from custom_components.elektronny_gorod.brand import BRANDS
+    from custom_components.elektronny_gorod.user_agent import UserAgent
+
+    api = MagicMock()
+    api.mint_sip_device = AsyncMock(return_value={"login": "l", "password": "p", "realm": "r"})
+    api.http.user_agent = UserAgent()
+    api.http.user_agent.brand = BRANDS[brand_code]
+    c = DoorbellCallController(_hass(), api, lambda: "TOK")
+    c.handle_signal(_ring(place="PLACE", ac="AC"))
+    with patch(_MGR_PATH) as MgrCls:
+        mgr = MgrCls.return_value
+        mgr.register_and_hold = AsyncMock(return_value=True)
+        await c._async_hold_current()
+    assert MgrCls.call_args.kwargs["push_app_id"] == app_id
+
+    c2 = DoorbellCallController(_hass(), api, lambda: "TOK")
+    c2.handle_signal(_ring(place="PLACE", ac="AC"))
+    with patch(_MGR_PATH) as MgrCls:
+        mgr = MgrCls.return_value
+        mgr.in_call = False
+        mgr.async_answer = AsyncMock(return_value=True)
+        await c2.async_answer()
+    assert MgrCls.call_args.kwargs["push_app_id"] == app_id

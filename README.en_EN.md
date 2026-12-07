@@ -175,7 +175,7 @@ To remove the integration itself rather than one account: open "Дом.ру и �
 
 ## Features
 
-- Integration with Elektronny Gorod and Dom.ru services (works with My Home and Umnyy Dom.ru apps).
+- Integration with Elektronny Gorod and Dom.ru services (works with My Home and Umnyy Dom.ru apps). To the operator the integration looks like the subscriber's own app: Umnyy Dom.ru for a Dom.ru contract, My Home for an Elektronny Gorod contract.
 - View available contracts and add as much as you need.
 - Request and enter an SMS code or password for authentication.
 - Add available intercoms, cameras and locks.

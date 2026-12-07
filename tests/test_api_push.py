@@ -16,6 +16,7 @@ from custom_components.elektronny_gorod.api import (
     _SUBSCRIBER_NOTIFICATIONS,
     ElektronnyGorodAPI,
 )
+from custom_components.elektronny_gorod.brand import SMART_DOMRU
 from custom_components.elektronny_gorod.user_agent import UserAgent
 
 
@@ -97,3 +98,17 @@ async def test_unregister_reports_failure_instead_of_raising(api, fake_session) 
     fake_session.delete = AsyncMock(side_effect=ClientError("оператор недоступен"))
 
     assert await api.unregister_push_device() is False
+
+
+async def test_push_bodies_carry_the_app_of_the_entry(api, fake_session) -> None:
+    """«Умный Дом.ру» привязывает и отвязывает устройство с `appId: 4`."""
+    api.http.user_agent.brand = SMART_DOMRU
+
+    await api.register_push_device("FCMTOKEN123")
+    await api.unregister_push_device()
+
+    bodies = [
+        json.loads(call.kwargs["data"])
+        for call in [*fake_session.post.await_args_list, fake_session.delete.await_args]
+    ]
+    assert [body["appId"] for body in bodies] == [4, 4, 4]
