@@ -22,7 +22,12 @@ from homeassistant.helpers.typing import Undefined
 
 from .const import AREA_INTERCOM, DOMAIN
 
-MANUFACTURER = "Электронный город"
+# Производитель устройства — оператор адреса, которому оно принадлежит.
+# `operatorId` 1 — Новотелеком, остальные — филиалы Дом.ру (справочник
+# `GET /public/v1/operators`, api-reference).
+MANUFACTURER_ELEKTRONNY_GOROD = "Электронный город"
+MANUFACTURER_DOMRU = "Дом.ру"
+_OPERATOR_ID_ELEKTRONNY_GOROD = 1
 
 
 _PLACE_PREFIX = "place_"
@@ -42,6 +47,7 @@ def intercom_device_info(
     access_control_id: Any,
     entrance_id: Any,
     name: str,
+    manufacturer: str,
     via_device_id: str | None,
 ) -> DeviceInfo:
     """Собрать `DeviceInfo` домофона, привязанного к устройству адреса.
@@ -55,7 +61,7 @@ def intercom_device_info(
     return DeviceInfo(
         identifiers={entrance_identifier(place_id, access_control_id, entrance_id)},
         name=name,
-        manufacturer=MANUFACTURER,
+        manufacturer=manufacturer,
         model="Intercom",
         suggested_area=AREA_INTERCOM,
         via_device_id=via_device_id or Undefined,
@@ -65,6 +71,7 @@ def intercom_device_info(
 def neighbor_camera_device_info(
     camera_id: str,
     name: str,
+    manufacturer: str,
     via_device_id: str | None,
 ) -> DeviceInfo:
     """Собрать `DeviceInfo` камеры соседнего подъезда под устройством адреса.
@@ -77,7 +84,7 @@ def neighbor_camera_device_info(
     return DeviceInfo(
         identifiers={(DOMAIN, f"camera_{camera_id}")},
         name=name,
-        manufacturer=MANUFACTURER,
+        manufacturer=manufacturer,
         model="Neighbor Entrance Camera",
         suggested_area=AREA_INTERCOM,
         via_device_id=via_device_id or Undefined,
@@ -114,14 +121,35 @@ def place_label(place: Mapping[str, Any]) -> str | None:
     return name if isinstance(name, str) and name else None
 
 
-def place_display_name(data: Mapping[str, Any] | None, place_id: str) -> str:
-    """Вернуть подпись места по строковому ID адреса."""
-    fallback = f"Place {place_id}"
+def _find_place(data: Mapping[str, Any] | None, place_id: Any) -> Mapping[str, Any]:
+    """Вернуть `place` из `subscriber-places` по ID адреса любого типа.
+
+    ID приходит числом, а сущности хранят его то числом, то строкой.
+    """
     for subscriber_place in (data or {}).get("places") or []:
         place = subscriber_place.get("place") or {}
-        if str(place.get("id") or "") == place_id:
-            return place_label(place) or fallback
-    return fallback
+        if str(place.get("id") or "") == str(place_id):
+            return place
+    return {}
+
+
+def place_display_name(data: Mapping[str, Any] | None, place_id: str) -> str:
+    """Вернуть подпись места по строковому ID адреса."""
+    return place_label(_find_place(data, place_id)) or f"Place {place_id}"
+
+
+def place_manufacturer(data: Mapping[str, Any] | None, place_id: Any) -> str:
+    """Оператор адреса — производитель его устройств.
+
+    Берётся из `place.operatorId` ответа `subscriber-places`: он приходит при
+    любом способе входа, тогда как `operator_id` записи при входе по токену —
+    строка `"null"`. Все сущности одного устройства обязаны звать эту функцию
+    с одними данными: побеждает последний переданный `DeviceInfo`.
+    """
+    operator_id = _find_place(data, place_id).get("operatorId")
+    if operator_id == _OPERATOR_ID_ELEKTRONNY_GOROD:
+        return MANUFACTURER_ELEKTRONNY_GOROD
+    return MANUFACTURER_DOMRU
 
 
 def place_identifier(place_id: str) -> tuple[str, str]:
@@ -166,7 +194,7 @@ def async_register_place_devices(
             config_entry_id=entry.entry_id,
             identifiers={place_identifier(place_id)},
             name=place_display_name(data, place_id),
-            manufacturer=MANUFACTURER,
+            manufacturer=place_manufacturer(data, place_id),
             model="Place",
         )
 

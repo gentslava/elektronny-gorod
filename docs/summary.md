@@ -1,4 +1,4 @@
-Status: Active Owner: Lead Architect Agent Last reviewed: 2026-11-27 (backlog reconciled with master d4e0512)
+Status: Active Owner: Lead Architect Agent Last reviewed: 2026-12-07 (имя интеграции «Дом.ру и Электронный город», ADR-0017)
 
 Source files:
 - весь репозиторий — это сжатый обзор
@@ -23,7 +23,7 @@ Quality gates:
 
 ## Что это
 
-Home Assistant **custom integration** [`elektronny_gorod`](../custom_components/elektronny_gorod/manifest.json) для российских операторов «Электронный город» (Новотелеком) и «Дом.ру».
+Home Assistant **custom integration** «Дом.ру и Электронный город» (домен [`elektronny_gorod`](../custom_components/elektronny_gorod/manifest.json)) для российских операторов Дом.ру (ЭР-Телеком, приложение «Умный Дом.ру») и Электронный город (Новотелеком, приложение «Мой Дом»). Имя, slug репозитория и неизменный домен — в [ADR-0017](decisions/0017-project-name-domru-elektronny-gorod.md).
 
 - **Платформы:** `camera`, `lock`, `sensor`, `binary_sensor`, `switch`, `event`; realtime FCM/SIP-контроллер и Lovelace-карта вызова.
 - **Дистрибуция:** HACS (`hacs.json`, GitHub Releases zip).

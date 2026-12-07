@@ -34,10 +34,10 @@ from .const import (
 )
 from .call_camera import ElektronnyGorodCallCamera
 from .device import (
-    MANUFACTURER,
     intercom_device_info,
     neighbor_camera_device_info,
     place_device_id,
+    place_manufacturer,
 )
 from .coordinator import (
     ElektronnyGorodConfigEntry,
@@ -291,19 +291,21 @@ class ElektronnyGorodCamera(
         self._snapshot_retry_after: float = 0.0
         self._snapshot_task: asyncio.Task[None] | None = None
         self._attr_unique_id = f"{DOMAIN}_camera_{self._id}"
+        manufacturer = place_manufacturer(coordinator.data, place_id)
         if is_intercom:
             self._attr_device_info = intercom_device_info(
                 place_id,
                 ac_id,
                 entrance_id,
                 self._name,
+                manufacturer,
                 via_device_id,
             )
         elif source == "neighbor":
             # Камера соседнего подъезда (#117): своё устройство под адресом,
             # без замка и вызова — `neighbor_access_control_id` чужой домофон.
             self._attr_device_info = neighbor_camera_device_info(
-                self._id, self._name, via_device_id
+                self._id, self._name, manufacturer, via_device_id
             )
         else:
             # source="place" — личные подписочные камеры из /rest/v1/.../cameras
@@ -319,7 +321,7 @@ class ElektronnyGorodCamera(
             self._attr_device_info = DeviceInfo(
                 identifiers={(DOMAIN, f"camera_{self._id}")},
                 name=self._name,
-                manufacturer=MANUFACTURER,
+                manufacturer=manufacturer,
                 model=model,
                 suggested_area=area,
             )

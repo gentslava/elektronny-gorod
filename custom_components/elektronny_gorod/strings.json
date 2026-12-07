@@ -1,5 +1,5 @@
 {
-  "title": "Elektronny Gorod",
+  "title": "Dom.ru and Elektronny Gorod",
   "common": {
     "go2rtc_required_fields": "Please fill in the go2rtc API URL field",
     "go2rtc_invalid_url": "Invalid URL (could not determine host)",
@@ -354,7 +354,7 @@
       "message": "Do Not Disturb settings are not loaded yet — try again in a moment."
     },
     "integration_not_loaded": {
-      "message": "The Elektronny Gorod integration is not loaded right now."
+      "message": "The Dom.ru and Elektronny Gorod integration is not loaded right now."
     },
     "invite_empty": {
       "message": "The operator answered without a link, so there is nothing to send."

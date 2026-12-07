@@ -8,7 +8,7 @@ import hacs from "../../../hacs.json";
 import manifest from "../../../custom_components/elektronny_gorod/manifest.json";
 
 export const project = {
-  name: "Электронный город и Дом.ру для Home Assistant",
+  name: "Дом.ру и Электронный город для Home Assistant",
   shortName: "elektronny-gorod",
   version: manifest.version,
   minHomeAssistant: hacs.homeassistant,

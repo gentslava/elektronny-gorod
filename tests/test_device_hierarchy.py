@@ -26,6 +26,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
+from test_balance_attrs import _finance_response
+from test_neighbor_cameras import _neighbor, _sections
 
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -34,6 +36,8 @@ from homeassistant.helpers.typing import Undefined
 from custom_components.elektronny_gorod.const import DOMAIN
 from custom_components.elektronny_gorod.device import (
     dedupe_access_controls,
+    MANUFACTURER_DOMRU,
+    MANUFACTURER_ELEKTRONNY_GOROD,
     intercom_device_info,
     neighbor_camera_device_info,
     place_device_id,
@@ -50,6 +54,16 @@ _ENTRANCE_A = 3001
 # только `lock.py` — остальные платформы сюда не доходят.
 _ENTRANCE_A2 = 3002
 _ENTRANCE_B = 3009
+# Адреса разных операторов: A — филиал Дом.ру, B — Новотелеком (`operatorId`
+# из `subscriber-places`).
+_OPERATOR_DOMRU = 2
+_OPERATOR_NOVOTELECOM = 1
+# Камеры всех источников у каждого адреса — для проверки производителя.
+_INTERCOM_CAMERA_B = 112
+_PLACE_CAMERA = {_PLACE_A: 501, _PLACE_B: 502}
+_PUBLIC_CAMERA = {_PLACE_A: 601, _PLACE_B: 602}
+_NEIGHBOR_CAMERA = {_PLACE_A: "CAM-N1", _PLACE_B: "CAM-N2"}
+_NEIGHBOR_AC = {_PLACE_A: 4001, _PLACE_B: 4002}
 
 
 def _entry(*, with_account_history: bool = True) -> MockConfigEntry:
@@ -85,8 +99,8 @@ def _entry(*, with_account_history: bool = True) -> MockConfigEntry:
     )
 
 
-def _access_controls(place_id: str) -> list[dict]:
-    if place_id == _PLACE_A:
+def _access_controls(place_id: int) -> list[dict]:
+    if str(place_id) == _PLACE_A:
         return [
             {
                 "id": _AC_A,
@@ -127,11 +141,20 @@ def mock_api():
             return_value=[
                 {
                     "subscriber": {"id": "S1", "accountId": "A1", "name": "Test"},
-                    "place": {"id": _PLACE_A, "address": "ул. Тестовая 1"},
+                    "place": {
+                        # Число, как в ответе оператора.
+                        "id": int(_PLACE_A),
+                        "address": "ул. Тестовая 1",
+                        "operatorId": _OPERATOR_DOMRU,
+                    },
                 },
                 {
                     "subscriber": {"id": "S2", "accountId": "A1", "name": "Test"},
-                    "place": {"id": _PLACE_B, "address": "ул. Тестовая 2"},
+                    "place": {
+                        "id": int(_PLACE_B),
+                        "address": "ул. Тестовая 2",
+                        "operatorId": _OPERATOR_NOVOTELECOM,
+                    },
                 },
             ]
         )
@@ -260,6 +283,161 @@ async def test_flat_device_gets_linked_on_restart(hass, mock_api) -> None:
     assert relinked.via_device_id == place.id
 
 
+def _with_every_device_kind(mock_api) -> None:
+    """У каждого адреса — устройства всех видов, что несут производителя.
+
+    Домофон с камерой, личная, общедомовая и соседняя камеры и баланс: каждое
+    место, где интеграция задаёт производителя, создаёт устройство у обоих
+    операторов.
+    """
+    api = mock_api.return_value
+
+    def access_controls(place_id: int) -> list[dict]:
+        rows = _access_controls(place_id)
+        if str(place_id) == _PLACE_B:
+            rows[0]["entrances"][0]["externalCameraId"] = _INTERCOM_CAMERA_B
+        return rows
+
+    api.query_access_controls = AsyncMock(side_effect=access_controls)
+    api.query_cameras = AsyncMock(
+        side_effect=lambda place_id: [
+            {"id": _PLACE_CAMERA[str(place_id)], "name": "Квартира"}
+        ]
+    )
+    api.query_public_cameras = AsyncMock(
+        side_effect=lambda place_id: [
+            {"id": _PUBLIC_CAMERA[str(place_id)], "name": "Двор"}
+        ]
+    )
+    api.query_sections = AsyncMock(
+        side_effect=lambda place_id: _sections(
+            _neighbor(
+                externalCameraId=_NEIGHBOR_CAMERA[str(place_id)],
+                accessControlId=_NEIGHBOR_AC[str(place_id)],
+            )
+        )
+    )
+    api.query_balance = AsyncMock(return_value=_finance_response())
+    api.query_camera_events = AsyncMock(return_value=())
+
+
+def _place_devices(place_id: str) -> list[str]:
+    """Identifiers устройств адреса с производителем."""
+    if place_id == _PLACE_A:
+        entrances = [
+            _entrance_uid(_PLACE_A, _AC_A, _ENTRANCE_A),
+            _entrance_uid(_PLACE_A, _AC_A, _ENTRANCE_A2),
+        ]
+    else:
+        entrances = [_entrance_uid(_PLACE_B, _AC_B, _ENTRANCE_B)]
+    return [
+        f"place_{place_id}",
+        *entrances,
+        f"camera_{_PLACE_CAMERA[place_id]}",
+        f"camera_{_PUBLIC_CAMERA[place_id]}",
+        f"camera_{_NEIGHBOR_CAMERA[place_id]}",
+    ]
+
+
+@pytest.fixture
+def manufacturer_writes(monkeypatch) -> list[tuple[str, str]]:
+    """Каждый производитель, переданный в реестр устройств, по identifier.
+
+    Итог в реестре показывает только последнего записавшего, а порядок
+    платформ на старте не задан: неверное значение одной сущности пряталось
+    бы за верным значением другой.
+    """
+    writes: list[tuple[str, str]] = []
+
+    def record(identifiers, manufacturer) -> None:
+        writes.extend(
+            (uid, manufacturer) for domain, uid in identifiers if domain == DOMAIN
+        )
+
+    # Адрес регистрирует `device.py` напрямую — производитель приходит kwargs.
+    original = dr.DeviceRegistry.async_get_or_create
+
+    def recording(self, *args, **kwargs):
+        if "manufacturer" in kwargs:
+            record(kwargs.get("identifiers") or (), kwargs["manufacturer"])
+        return original(self, *args, **kwargs)
+
+    # Устройство сущности платформа с 2026.12 передаёт `DeviceInfo` целиком.
+    original_from_info = dr.DeviceRegistry.async_get_or_create_from_info
+
+    def recording_from_info(self, *args, device_info, **kwargs):
+        if device_info.manufacturer is not Undefined:
+            record(device_info.identifiers or (), device_info.manufacturer)
+        return original_from_info(self, *args, device_info=device_info, **kwargs)
+
+    monkeypatch.setattr(dr.DeviceRegistry, "async_get_or_create", recording)
+    monkeypatch.setattr(
+        dr.DeviceRegistry, "async_get_or_create_from_info", recording_from_info
+    )
+    return writes
+
+
+async def test_manufacturer_is_place_operator(
+    hass, mock_api, manufacturer_writes
+) -> None:
+    """Производитель устройств — оператор их адреса, а не одна строка на всех.
+
+    Адрес, его домофоны и камеры дают одно значение из одного источника:
+    побеждает последний `DeviceInfo`, и разнобой между платформами отдал бы
+    полю случайного победителя. Поэтому проверяется каждая запись, а не итог.
+    """
+    _with_every_device_kind(mock_api)
+    await _setup(hass)
+
+    expected = {
+        **dict.fromkeys(_place_devices(_PLACE_A), MANUFACTURER_DOMRU),
+        **dict.fromkeys(_place_devices(_PLACE_B), MANUFACTURER_ELEKTRONNY_GOROD),
+    }
+    wrong = [
+        (uid, manufacturer)
+        for uid, manufacturer in manufacturer_writes
+        if expected.get(uid) != manufacturer
+    ]
+
+    assert not wrong, wrong
+    assert {uid for uid, _ in manufacturer_writes} == set(expected)
+
+
+async def test_existing_devices_get_operator_manufacturer(hass, mock_api) -> None:
+    """У абонента Дом.ру прежний «Электронный город» исправляется на старте.
+
+    Миграция не нужна: платформа отдаёт `DeviceInfo` в `async_get_or_create`,
+    и тот обновляет производителя у устройства с теми же identifiers.
+    """
+    _with_every_device_kind(mock_api)
+    entry = _entry()
+    entry.add_to_hass(hass)
+
+    registry = dr.async_get(hass)
+    uids = [
+        f"place_{_PLACE_A}",
+        _entrance_uid(_PLACE_A, _AC_A, _ENTRANCE_A),
+        f"camera_{_PLACE_CAMERA[_PLACE_A]}",
+    ]
+    before = {
+        uid: registry.async_get_or_create(
+            config_entry_id=entry.entry_id,
+            identifiers={(DOMAIN, uid)},
+            name=uid,
+            manufacturer=MANUFACTURER_ELEKTRONNY_GOROD,
+        ).id
+        for uid in uids
+    }
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    for uid, device_id in before.items():
+        device = _device(hass, entry, uid)
+        assert device.id == device_id, f"{uid} пересоздано вместо обновления"
+        assert device.manufacturer == MANUFACTURER_DOMRU, uid
+
+
 async def test_place_device_id_scoped_to_entry(hass, mock_api) -> None:
     """Адрес чужой записи не виден: identifiers уникальны только внутри entry."""
     entry = await _setup(hass)
@@ -283,13 +461,13 @@ async def test_place_device_id_absent_place(hass, mock_api) -> None:
     [
         pytest.param(
             lambda via: intercom_device_info(
-                _PLACE_A, _AC_A, _ENTRANCE_A, "Домофон", via
+                _PLACE_A, _AC_A, _ENTRANCE_A, "Домофон", MANUFACTURER_DOMRU, via
             ),
             id="intercom",
         ),
         pytest.param(
             lambda via: neighbor_camera_device_info(
-                _INTERCOM_CAMERA, "Соседний подъезд", via
+                _INTERCOM_CAMERA, "Соседний подъезд", MANUFACTURER_DOMRU, via
             ),
             id="neighbor_camera",
         ),

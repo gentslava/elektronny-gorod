@@ -58,7 +58,7 @@ from .device import place_display_name
 
 _T = TypeVar("_T")
 
-_SOURCE_TITLE = "Электронный город"
+_SOURCE_TITLE = "Дом.ру и Электронный город"
 
 _MIME_MP4 = "video/mp4"
 _MIME_HLS_CAMERA = "application/vnd.apple.mpegurl"

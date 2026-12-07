@@ -124,7 +124,7 @@ or manually:
 1. Go to the Home Assistant UI.
 2. Navigate to Configuration -> Integrations.
 3. Click the "+" button to add a new integration.
-4. Search for "Elektronny Gorod" and select it.
+4. Search for "Elektronny" (or "Дом.ру") and select «Дом.ру и Электронный город» — the list shows the Russian name in every UI language.
 5. Follow the on-screen instructions to complete the integration setup.
 
 ### What the setup asks for
@@ -157,7 +157,7 @@ External publishing is opt-in and off by default: permanently running streams lo
 
 ## Removal
 
-1. Configuration → Devices & Services → "Elektronny Gorod".
+1. Configuration → Devices & Services → "Dom.ru and Elektronny Gorod".
 2. On the entry, open the "⋮" menu → "Delete".
 
 What happens on removal:
@@ -166,7 +166,7 @@ What happens on removal:
 - the push token is unbound at the operator, so intercom calls stop reaching this Home Assistant;
 - streams named `eg_<camera id>` **stay in the go2rtc configuration** — the integration does not delete them. If go2rtc is used for this integration only, those entries can be removed from `go2rtc.yaml` by hand.
 
-To remove the integration itself rather than one account: open "Электронный город и Дом.ру" (Elektronny Gorod & Dom.ru) in HACS and choose "Remove", or delete the `custom_components/elektronny_gorod` directory for a manual install. Restart Home Assistant afterwards.
+To remove the integration itself rather than one account: open "Дом.ру и Электронный город" (Dom.ru and Elektronny Gorod) in HACS and choose "Remove", or delete the `custom_components/elektronny_gorod` directory for a manual install. Restart Home Assistant afterwards.
 
 ## Features
 
@@ -490,7 +490,7 @@ Configuration and limitations: [`history-card.md`](docs/features/mobile-app-pari
 
 ## 🎞 Camera archive in the media browser
 
-Motion-event recordings live under **Media → Elektronny Gorod**. The tree mirrors the mobile app: account → address → camera → day → events. Every event is labelled with its time and recording length; entries that cannot be played are marked and stay closed.
+Motion-event recordings live under **Media → Дом.ру и Электронный город**. The tree mirrors the mobile app: account → address → camera → day → events. Every event is labelled with its time and recording length; entries that cannot be played are marked and stay closed.
 
 Depth follows the operator's retention: **14 days** for intercoms and **7 days** for other cameras. A request outside that window produces a clear message rather than a generic camera error.
 
