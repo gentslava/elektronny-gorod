@@ -118,13 +118,50 @@ describe("сценарии: #alice при загрузке", () => {
     expect(scrolledTo()).toContain(row(last));
   });
 
-  it("чужой якорь ничего не открывает и не прокручивает", () => {
+  it("чужой якорь не прокручивает и не открывает другой сценарий", () => {
     setHash("#faq");
     mount(STATION);
     initAutomations();
 
-    expect(document.querySelectorAll(".auto-row[open]")).toHaveLength(0);
+    // Открыт только сценарий страницы — как без адреса.
+    expect([...document.querySelectorAll(".auto-row[open]")].map((r) => r.id)).toEqual([`recipe-${STATION}`]);
     expect(scroll).not.toHaveBeenCalled();
+  });
+});
+
+describe("сценарии: без адреса", () => {
+  it("телефон, страница оператора: свой сценарий первым и открыт, без прокрутки", () => {
+    mount(STATION);
+    initAutomations();
+
+    expect(document.querySelector(".auto-row")?.id).toBe(`recipe-${STATION}`);
+    expect(row(STATION).open).toBe(true);
+    expect(document.querySelectorAll(".auto-row[open]")).toHaveLength(1);
+    expect(scroll).not.toHaveBeenCalled();
+  });
+
+  it("телефон, главная: все сценарии свёрнуты", () => {
+    mount();
+    initAutomations();
+    expect(document.querySelectorAll(".auto-row[open]")).toHaveLength(0);
+  });
+
+  it("десктоп, страница оператора: строки не раскрываются, сценарий выбран справа", () => {
+    desktop = true;
+    mount(STATION);
+    initAutomations();
+
+    expect(document.querySelectorAll(".auto-row[open]")).toHaveLength(0);
+    expect(document.querySelector(".auto-row.current")?.id).toBe(`recipe-${STATION}`);
+  });
+
+  it("адрес другого сценария открывает его, а не сценарий страницы", () => {
+    setHash("#recipe-missed-call");
+    mount(STATION);
+    initAutomations();
+
+    expect(row("missed-call").open).toBe(true);
+    expect(row(STATION).open).toBe(false);
   });
 });
 

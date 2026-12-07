@@ -112,7 +112,9 @@ export function initAutomations(): void {
     selected = index;
     paint();
     const row = rows[index];
-    if (row && !split.matches) row.open = true;
+    // Открыт один сценарий: name="automations" закрывает остальные не во всех
+    // браузерах.
+    if (!split.matches) rows.forEach((r, i) => (r.open = i === index));
     const target = split.matches || index === 0 ? heading : row;
     if (target) {
       revealNow(target);
@@ -121,10 +123,14 @@ export function initAutomations(): void {
     return true;
   };
 
-  if (openFromHash(location.hash) && document.readyState !== "complete") {
+  const linked = openFromHash(location.hash);
+  if (linked && document.readyState !== "complete") {
     // Шрифты и демо выше по странице ещё меняют высоту: повторить после load.
     window.addEventListener("load", () => openFromHash(location.hash), { once: true });
   }
+  // Страница оператора показывает свой сценарий (data-first) открытым и без
+  // адреса; на десктопе он и так открыт справа. Без прокрутки — это не ссылка.
+  if (!linked && root.dataset.first && !split.matches && rows[0]) rows[0].open = true;
   window.addEventListener("hashchange", () => openFromHash(location.hash));
   // Повторный клик по той же ссылке адрес не меняет — hashchange не будет.
   document.addEventListener("click", (e) => {
