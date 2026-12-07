@@ -1,4 +1,4 @@
-Status: Active Owner: Security & Privacy Agent Last reviewed: 2026-11-30 (pre-release review 4.1.0..2d065a9: S-31..S-35, S-14 text corrected, archive link boundary and absolute session lifetime in S-21, S-25 method revised; CodeRabbit on PR #115: S-32 shape-1 request id)
+Status: Active Owner: Security & Privacy Agent Last reviewed: 2026-12-07 (release 5.0.0: S-14 remainder resolved via PR #122, S-31 profile-type wording; 2026-11-30: pre-release review 4.1.0..2d065a9: S-31..S-35, S-14 text corrected, archive link boundary and absolute session lifetime in S-21, S-25 method revised; CodeRabbit on PR #115: S-32 shape-1 request id)
 
 Source files:
 - `custom_components/elektronny_gorod/config_flow.py`
@@ -57,7 +57,7 @@ Quality gates:
 | S-23 | 🟢 ACCEPTED P3 | persistent FCM Repairs дублирует config-entry title для идентификации проблемного аккаунта |
 | S-26 | 🟢 ACCEPTED P2 | ответ response-only действия уходит в `home-assistant.log` через `websocket_api` на debug — вне контроля интеграции |
 | S-27 | ✅ RESOLVED | заявление о редакции `link` было сильнее факта: соседнее `message` несёт ту же ссылку |
-| S-14 | 🟡 REMEDIATION-IN-REVIEW | reauth-часть ✅ в `master` (`36566ef`, PR #115); ручное повторное добавление — abort `already_configured` без записи нового User-Agent (`75a9e09`, `feat/ha-2026-12-minimum`) |
+| S-14 | ✅ RESOLVED (PR #115, PR #122) | reauth-часть (`36566ef`); ручное повторное добавление — abort `already_configured` без записи нового User-Agent (`75a9e09`) |
 | S-31 | ✅ RESOLVED (PR #115) | reauth молча перепривязывал запись к другому аккаунту → abort `wrong_account` (`abc98b4`) |
 | S-32 | ✅ RESOLVED (PR #115) | квадратичные регэкспы ServicePipe блокировали event loop (`d778fcb`) |
 | S-33 | ✅ RESOLVED (PR #115) | настоящий идентификатор запроса WAF из публичного issue в тестах → синтетический (`84246b5`) |
@@ -193,7 +193,7 @@ Quality gates:
 - **Файл:** `config_flow.py:get_account`, `_is_same_account`.
 - **Что было:** нативный reauth знает, какую запись чинить, но не знает, вошёл ли человек в тот же аккаунт. `get_account` безусловно делал `async_update_reload_and_abort(reauth_entry, data_updates=data)`: вход по другому номеру или токену другого лицевого счёта переписывал в запись чужие `account_id`, `subscriber_id` и токены. Запись под прежним именем начинала показывать камеры и замки другого аккаунта, автоматизации на её сущностях — открывать чужие двери, а исходный аккаунт молча пропадал из HA.
 - **Как исправлено (`abc98b4`):** перед обновлением записи сверяются `account_id` и `subscriber_id`; при расхождении — abort `wrong_account` с именем записи в тексте, `entry.data` не меняется. Имя аккаунта не сверяется — оператор вправе его сменить. Номер, которого в записи нет, не сверяется: самые первые версии их не сохраняли, и отказ оставил бы такую запись без способа починки.
-- **Revised 2026-12-06 (`followup/ha-2026-12-minimum`, [A-151](project-audit.md#a-151-вход-по-sms-отказ-оператора-показывался-как-неизвестный-ответ-неверный-код--как-некорректный-формат)):** номера сверяются прямым сравнением, без строковой нормализации из `abc98b4`. Запись и вход хранят их одного типа — `account_id` строкой, `subscriber_id` числом: так их отдают и профиль, по которому писали прежние версии, и `auth/v2/login` с `subscriber-places`, а миграции эти поля не трогают (evidence — в A-151 Revised 2026-12-06). Записи с переставленными типами не бывает, поэтому тест `test_reauth_matches_account_across_stored_types`, подставлявший её вручную, удалён.
+- **Revised 2026-12-06 (`followup/ha-2026-12-minimum`, [A-151](project-audit.md#a-151-вход-по-sms-отказ-оператора-показывался-как-неизвестный-ответ-неверный-код--как-некорректный-формат)):** номера сверяются прямым сравнением, без строковой нормализации из `abc98b4`. Запись и вход хранят их одного типа — `account_id` строкой, `subscriber_id` числом: так их отдают `auth/v2/login` и `subscriber-places`. Прежние версии писали их из профиля, ответа которого в снимках нет, — там типы прямо не наблюдались, опора та же: поля абонента в этих ответах и модель приложения. Миграции эти поля не трогают (evidence — в A-151 Revised 2026-12-06). Записи с переставленными типами не бывает, поэтому тест `test_reauth_matches_account_across_stored_types`, подставлявший её вручную, удалён.
 - **Остаток:** для старых записей без сохранённых `account_id`/`subscriber_id` сверка пропускается до первого успешного повторного входа — этот вход может привязать запись к любому аккаунту. Успешный вход сохраняет оба номера, и со следующего повторного входа сверка работает.
 - **Проверка:** `test_reauth_into_another_account_leaves_entry_untouched`, `test_reauth_of_entry_without_account_ids_still_works`, `test_reauth_fixes_entry_even_if_operator_renamed_account` (`tests/test_config_flow.py`); перевод abort-причины — в трёх файлах переводов.
 
@@ -250,12 +250,12 @@ Quality gates:
 
 ### S-14. UUID не привязан к HA install_id
 
-- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — reauth-часть в `master` через [PR #115](https://github.com/gentslava/elektronny-gorod/pull/115) (merge `3b90d4f`; `36566ef`); остаток (повторное добавление): ветка `feat/ha-2026-12-minimum` (`75a9e09`), pending merge.
+- **Status:** ✅ **RESOLVED** — reauth-часть в `master` через [PR #115](https://github.com/gentslava/elektronny-gorod/pull/115) (merge `3b90d4f`; `36566ef`); повторное добавление — через [PR #122](https://github.com/gentslava/domru-elektronny-gorod/pull/122) (merge `0348020`, `75a9e09`), `SECURITY_OK` на финальном candidate `a4a7190`. Подтверждено владельцем на пререлизе `pr-122`: повторное добавление того же аккаунта останавливается, запись не меняется.
 - **Файл:** `user_agent.py:UserAgent.__init__`, `config_flow.py:async_step_reauth`, `get_account`.
 - **Impact:** каждый раз новый UUID при создании UserAgent — это нарушает «привязку» сессии на стороне оператора. От `uuid` зависит идентификатор устройства для push, и новый `uuid` выглядит у оператора как вход с другого телефона.
 - **Mitigation:** uuid сохраняется в `entry.data` и переживает перезагрузку ([A-119](project-audit.md#a-119-поднятие-app_version-не-доходило-до-уже-настроенных-записей)); reauth входит от имени устройства записи: `async_step_reauth` восстанавливает User-Agent из `entry.data` (uuid и модель телефона) и `operator_id`, а вход паролем или по SMS переписывает из ответа только `operator_id` и `account_id`.
 - **Revised 2026-11-30:** прежний текст утверждал, что uuid не пересоздаётся при reauth, — это было неверно: флоу заводил свежий `UserAgent()` и записывал новые uuid и модель телефона поверх сохранённых. Найдено `security-auditor` на пред-релизном ревью; исправлено `36566ef`, регрессии `test_reauth_keeps_the_stored_device` и `test_reauth_by_sms_keeps_device_and_takes_new_operator` (`tests/test_config_flow.py`).
-- **Остаток (🟡 REMEDIATION-IN-REVIEW, P3, `75a9e09`, `feat/ha-2026-12-minimum`):** повторное добавление уже настроенной учётной записи через «Добавить интеграцию» (`SOURCE_USER`, прежнее совпадение по имени, счёту и абоненту в `get_account`) обновляло запись с новым User-Agent — для оператора тот же «вход с нового телефона». Теперь тот же токен или тот же счёт и абонент дают abort `already_configured` (`_async_abort_entries_match`), и запись не меняется; чинят её только нативным reauth от имени устройства записи. Регрессии `test_adding_the_same_account_again_aborts` (`tests/test_config_flow.py`, в том числе при сменённом оператором имени) и `test_adding_the_same_account_again_leaves_the_entry_alone` (`tests/test_reauth_reload.py`: данные записи и число её загрузок не меняются).
+- **Остаток (✅ RESOLVED в PR #122, P3, `75a9e09`):** повторное добавление уже настроенной учётной записи через «Добавить интеграцию» (`SOURCE_USER`, прежнее совпадение по имени, счёту и абоненту в `get_account`) обновляло запись с новым User-Agent — для оператора тот же «вход с нового телефона». Теперь тот же токен или тот же счёт и абонент дают abort `already_configured` (`_async_abort_entries_match`), и запись не меняется; чинят её только нативным reauth от имени устройства записи. Регрессии `test_adding_the_same_account_again_aborts` (`tests/test_config_flow.py`, в том числе при сменённом оператором имени) и `test_adding_the_same_account_again_leaves_the_entry_alone` (`tests/test_reauth_reload.py`: данные записи и число её загрузок не меняются).
 
 ## P3 — низкий
 
@@ -400,7 +400,7 @@ Quality gates:
 - [ ] S-17/S-18 (go2rtc.py raw logging) — P3, defense-in-depth, по мере touch.
 - [x] S-31, S-32, S-33, S-35 и reauth-часть S-14 — в `master` через [PR #115](https://github.com/gentslava/elektronny-gorod/pull/115) после аттестации `security-auditor` на финальном candidate.
 - [ ] S-34 (транспортный sentinel временного доступа) — P3, по мере touch.
-- [ ] Остаток S-14 (ручное повторное добавление) — `REMEDIATION-IN-REVIEW` в `feat/ha-2026-12-minimum`; закрывается после merge и аттестации `security-auditor` на candidate.
+- [x] Остаток S-14 (ручное повторное добавление) — в `master` через [PR #122](https://github.com/gentslava/domru-elektronny-gorod/pull/122) после аттестации `security-auditor` на candidate `a4a7190`.
 
 S-21 — частично gate будущего кода: archive и guest реализованы вместе с контролями, key и private camera ещё нет. Текущий `SECURITY_OK` не отменяется, но остаточные риски guest-ссылки (websocket_api на debug, трассировки скриптов) названы выше и лежат вне контроля интеграции.
 

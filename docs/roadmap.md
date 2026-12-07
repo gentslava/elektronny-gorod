@@ -290,11 +290,12 @@ Quality gates:
 
 **Revised 2026-12-03 (HA 2026.12.0 вышел):** PHC под 2026.12 не вышел, и владелец решил не ждать его: CI ставит ядро 2026.12.0 поверх последней сборки PHC с двумя обходами импорта её плагина; с выходом PHC под 2026.12 обход удаляется ([`testing/strategy.md`](testing/strategy.md)). Минимум и проверяемая версия совпадают, поэтому матрицы в CI больше нет. Slice B — `hacs.json`, README, сайт, CHANGELOG, CI — в ревью вместе со slice A в ветке `feat/ha-2026-12-minimum-r2` (перебазирована на `master` после PR #118).
 
-- [ ] Переход на `import probatio` (slice A, `21de7fd`) и удаление CI-стаба `typings/voluptuous/__init__.pyi` (slice B, `85d1319`) — в ревью, `feat/ha-2026-12-minimum-r2` ([A-140](audit/project-audit.md#a-140-current-плечо-ci-ставило-бету-ha-тесты-remux-пропускались)).
-- [ ] `config_entry_id` в `ir.async_create_issue` для FCM-issue — slice A (`a071a78`), в ревью ([A-150](audit/project-audit.md#a-150-изменения-ядра-202611-и-202612-отложенные-до-подъёма-минимума)).
-- [ ] Атрибуты `DeviceInfo` вместо конструктора-совместимости и фикстуры `device_info_fields` в тестах — slice A (`10e09c8`, включая камеры соседних подъездов из PR #118), в ревью (A-147).
-- [ ] Остальное из [A-150](audit/project-audit.md#a-150-изменения-ядра-202611-и-202612-отложенные-до-подъёма-минимума): `ConfigEntryError` на unload, `UpdateFailedUnreachable`, удаление ветки повторного добавления (S-14) — slice A, в ревью; `category` в manifest — открыто.
-- [ ] Slice B — минимум `2026.12.0` в `hacs.json`, README, сайте, AGENTS.md и BREAKING-строке CHANGELOG (`2851410`); CI на одном ядре HA 2026.12.0 поверх PHC (`85d1319`) — в ревью, `feat/ha-2026-12-minimum-r2`.
+- [x] Переход на `import probatio` (slice A, `21de7fd`) и удаление CI-стаба `typings/voluptuous/__init__.pyi` (slice B, `85d1319`) — в 5.0.0 ([PR #122](https://github.com/gentslava/domru-elektronny-gorod/pull/122), merge `0348020`) ([A-140](audit/project-audit.md#a-140-current-плечо-ci-ставило-бету-ha-тесты-remux-пропускались)).
+- [x] `config_entry_id` в `ir.async_create_issue` для FCM-issue — slice A (`a071a78`), в 5.0.0 ([A-150](audit/project-audit.md#a-150-изменения-ядра-202611-и-202612-отложенные-до-подъёма-минимума)).
+- [x] Атрибуты `DeviceInfo` вместо конструктора-совместимости и фикстуры `device_info_fields` в тестах — slice A (`10e09c8`, включая камеры соседних подъездов из PR #118), в 5.0.0 (A-147).
+- [x] Остальное из [A-150](audit/project-audit.md#a-150-изменения-ядра-202611-и-202612-отложенные-до-подъёма-минимума): `ConfigEntryError` на unload, `UpdateFailedUnreachable`, удаление ветки повторного добавления (S-14) — slice A, в 5.0.0.
+- [ ] `category` в manifest, встроенный two-way audio ядра после Labs, предупреждения моков FCM в тестах — открытые пункты [A-150](audit/project-audit.md#a-150-изменения-ядра-202611-и-202612-отложенные-до-подъёма-минимума).
+- [x] Slice B — минимум `2026.12.0` в `hacs.json`, README, сайте, AGENTS.md и BREAKING-строке CHANGELOG (`2851410`); CI на одном ядре HA 2026.12.0 поверх PHC (`85d1319`) — в 5.0.0 ([PR #122](https://github.com/gentslava/domru-elektronny-gorod/pull/122), merge `0348020`).
 - [ ] Переход CI на PHC под 2026.12, когда он выйдет: удалить `HA_VERSION`, установку ядра поверх PHC и обход импорта в CI и runbook ([`testing/strategy.md`](testing/strategy.md)).
 
 ## Имя «Дом.ру и Электронный город» — в 5.0, репозиторий — после релиза
@@ -303,8 +304,8 @@ Quality gates:
 
 - [x] Отображаемое имя в коде, переводах, README, на сайте и в blueprints.
 - [x] Производитель устройств — оператор адреса по `place.operatorId`: «Дом.ру» или «Электронный город».
-- [ ] PR с именем влить непосредственно перед тегом 5.0.
-- [ ] После релиза — переименование репозитория, PR в `hacs/default`, ссылки, адрес сайта и переадресации (чек-лист ADR-0017).
+- [x] PR с именем влить непосредственно перед тегом 5.0 — [PR #125](https://github.com/gentslava/domru-elektronny-gorod/pull/125), merge `187d970`.
+- [ ] После релиза — PR в `hacs/default`, ссылки, адрес сайта и переадресации (чек-лист ADR-0017); сам репозиторий уже переименован в `domru-elektronny-gorod`.
 - [ ] Bridge: имя образа и App по §4 ADR-0017 до первой публикации; GitHub Releases для Bridge в этом репозитории не выпускаются.
 
 ## Принципы

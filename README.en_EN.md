@@ -44,8 +44,8 @@ The integration mirrors the APIs of the official My Home and Umnyy Dom.ru apps: 
 - [Installation](#installation)
 - [Configuration](#configuration)
 - [Removal](#removal)
-- [What's new in 4.1.0](#whats-new-in-410)
-- [What was in 4.0.1](#what-was-in-401)
+- [What's new in 5.0.0](#whats-new-in-500)
+- [What was in 4.1.0](#what-was-in-410)
 - [Highlights of the 4.0 line](#highlights-of-the-40-line)
 - [Features](#features)
 - [Camera connection via go2rtc](#camera-connection-via-go2rtc)
@@ -59,26 +59,29 @@ The integration mirrors the APIs of the official My Home and Umnyy Dom.ru apps: 
 - [Issues and Contributions](#issues-and-contributions)
 - [License](#license)
 
-## What's new in 4.1.0
+## What's new in 5.0.0
+
+> ⚠️ **Major release.** It requires Home Assistant **2026.12.0** or newer, and some automations need a fix: the `answer` and `hangup` actions, `lock.unlock` and `lock.lock`, do-not-disturb switches, lock and balance attributes. The full list is in [`docs/releases/5.0.0.md`](docs/releases/5.0.0.md) (in Russian).
+
+- **New name:** the integration is now called "Dom.ru and Elektronny Gorod". Devices, entities, automations and the `elektronny_gorod.*` actions stay the same.
+- **Access for family and guests:** a home invitation and a temporary link to selected doors for 1–24 hours, right from Home Assistant.
+- **Neighbouring entrance cameras:** the same ones as in the app's "Neighbouring entrances" section, as separate devices under the address.
+- **The call stops on the panel:** opening the door or "Decline" stops the call on the panel itself, not only in Home Assistant — both before answering and during a conversation.
+- **Cameras without waiting:** the last frame shows immediately, the integration loads noticeably faster, and new cameras appear without a reload.
+- **Honest errors:** the lock, answering a call and do-not-disturb report failures, and a token revoked by the operator leads to a re-authentication prompt instead of removing the integration.
+- **SMS sign-in like the app:** the form names the reason for a refusal — wrong code, rate limit, maintenance, operator refusal, no connection.
+
+To upgrade: first update Home Assistant to 2026.12.0 or newer, then the integration through HACS, and restart. Re-authentication is not required. All changes, breaking changes and what was verified are in [`docs/releases/5.0.0.md`](docs/releases/5.0.0.md).
+
+## What was in 4.1.0
 
 - **Camera archive in the media browser:** a new "Elektronny Gorod" source under Media — account → address → camera → day → motion events.
 - **Playback right in the browser:** a clip opens on click, and seeking works.
 - **Depth follows the operator's retention:** 14 days for intercoms, 7 days for other cameras. A request outside that window gives a clear message instead of a generic camera failure.
 - **Hidden cameras stay hidden:** cameras switched off via "Visible on dashboard" never appear in the archive, neither in the tree nor on playback.
 - **The operator's signed link never leaves the server:** Home Assistant fetches the file itself and serves it over its own short-lived link, so the signed URL reaches neither the browser nor the log.
-- **No reconfiguration:** install 4.1.0 through HACS and restart Home Assistant. Re-authentication is not required.
 
-This release contains no breaking changes. Details, slice limitations and the upgrade path are in [`docs/releases/4.1.0.md`](docs/releases/4.1.0.md); the previous release is described in [`docs/releases/4.0.1.md`](docs/releases/4.0.1.md).
-
-## What was in 4.0.1
-
-- **Doorbell calls arrive again:** the integration handles the new VAPID form of the FCM service headers that previously dropped a call before it reached Home Assistant.
-- **Home Assistant stays responsive:** a finite safety fuse now closes a broken FCM connection instead of allowing a hot loop with an ever-growing traceback to starve the event loop.
-- **Logs stay bounded:** after one verification attempt, a per-account circuit breaker pauses repeated reconnects and creates a clear Repairs notice.
-- **Other features keep working:** cameras, locks, balances, history, and other accounts remain available when one config entry loses FCM.
-- **No reconfiguration:** install 4.0.1 through HACS and restart Home Assistant. You do not need to remove the integration or sign in again.
-
-There are no breaking changes. The root cause, live verification, and upgrade steps are documented in [`docs/releases/4.0.1.md`](docs/releases/4.0.1.md).
+Details and slice limitations are in [`docs/releases/4.1.0.md`](docs/releases/4.1.0.md); the 4.0.1 fixes are in [`docs/releases/4.0.1.md`](docs/releases/4.0.1.md).
 
 ## Highlights of the 4.0 line
 
