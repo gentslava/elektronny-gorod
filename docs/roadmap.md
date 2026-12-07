@@ -1,4 +1,4 @@
-Status: Active Owner: Lead Architect Agent Last reviewed: 2026-12-06 (project name «Дом.ру и Электронный город» in 5.0, repo rename after release — ADR-0017; 2026-11-30: backlog reconciled with master d4e0512; HA minimum raise to 2026.12.0 in 5.0 as a separate PR)
+Status: Active Owner: Lead Architect Agent Last reviewed: 2026-12-07 (5.0.0 released, hacs/default rename PR #15842 opened; 2026-12-06: project name «Дом.ру и Электронный город» in 5.0, repo rename after release — ADR-0017; 2026-11-30: backlog reconciled with master d4e0512; HA minimum raise to 2026.12.0 in 5.0 as a separate PR)
 
 Source files:
 - `audit/project-audit.md` (источник find-ов)
@@ -307,7 +307,7 @@ Quality gates:
 - [x] Производитель устройств — оператор адреса по `place.operatorId`: «Дом.ру» или «Электронный город».
 - [x] PR с именем влить непосредственно перед тегом 5.0 — [PR #125](https://github.com/gentslava/domru-elektronny-gorod/pull/125), merge `187d970`.
 - [x] Репозиторий переименован в `domru-elektronny-gorod`; ссылки, адрес сайта и переадресации старых адресов — сделаны.
-- [ ] После релиза — PR в `hacs/default`, `git remote set-url` в клонах, подтверждение корня хоста в Google Search Console (чек-лист ADR-0017).
+- [ ] После релиза — PR в `hacs/default` открыт ([#15842](https://github.com/hacs/default/pull/15842)), ждёт мейнтейнеров; `git remote set-url` в клонах сделан; осталось подтвердить корень хоста в Google Search Console (чек-лист ADR-0017).
 - [ ] Bridge: имя образа и App по §4 ADR-0017 до первой публикации; GitHub Releases для Bridge в этом репозитории не выпускаются.
 
 ## Принципы
