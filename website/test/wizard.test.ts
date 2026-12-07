@@ -33,18 +33,18 @@ describe("wizard: видимость вопросов", () => {
 
   it("прогресс начинается с пяти возможных вопросов и исключает отвергнутые ветки", () => {
     expect(progressQuestions({})).toHaveLength(5);
-    const withoutHa = progressQuestions({ hasHA: "no" }).map((q) => q.id);
-    expect(withoutHa).toHaveLength(5);
-    expect(withoutHa[1]).toBe("wantAudio");
-    expect(progressQuestions({ hasHA: "no", wantTalk: "no" })).toHaveLength(4);
+    expect(progressQuestions({ wantTalk: "no" })).toHaveLength(4);
+  });
+
+  it("ответ про Home Assistant не меняет набор вопросов", () => {
+    expect(progressQuestions({ hasHA: "no" })).toEqual(progressQuestions({}));
+    expect(progressQuestions({ hasHA: "yes" })).toEqual(progressQuestions({}));
   });
 
   it("для выбранного маршрута прогресс совпадает с реальными вопросами", () => {
-    for (const hasHA of ["yes", "no"] as const) {
-      for (const wantTalk of ["yes", "no"] as const) {
-        const answers = { hasHA, wantTalk };
-        expect(progressQuestions(answers)).toEqual(visibleQuestions(answers));
-      }
+    for (const wantTalk of ["yes", "no"] as const) {
+      const answers = { wantTalk };
+      expect(progressQuestions(answers)).toEqual(visibleQuestions(answers));
     }
   });
 });
@@ -56,11 +56,22 @@ describe("wizard: сборка плана", () => {
     expect(plan.steps[1]?.title).toContain("Marketplace");
   });
 
-  it("пользователь с HA начинает с Marketplace, без установки HACS", () => {
+  it("пользователь с HA начинает с Marketplace", () => {
     const plan = buildPlan(BASE);
     expect(plan.steps[0]?.title).toContain("Marketplace");
-    const text = [...plan.steps.map((s) => s.title + s.detail), ...plan.notes].join(" ");
-    expect(text).not.toContain("HACS");
+  });
+
+  it("план не упоминает HACS ни на одном маршруте", () => {
+    for (const hasHA of ["yes", "no"] as const) {
+      const plan = buildPlan({ ...BASE, hasHA });
+      const text = [
+        ...plan.steps.map((s) => `${s.title} ${s.detail} ${s.link?.label ?? ""}`),
+        ...plan.notes,
+        ...plan.unlocks,
+        ...plan.skipped,
+      ].join(" ");
+      expect(text).not.toContain("HACS");
+    }
   });
 
   it("план всегда содержит deep link в Marketplace и config flow", () => {
@@ -68,6 +79,15 @@ describe("wizard: сборка плана", () => {
     const links = plan.steps.map((s) => s.link?.href ?? "");
     expect(links.some((l) => l.includes("hacs_repository"))).toBe(true);
     expect(links.some((l) => l.includes("config_flow_start"))).toBe(true);
+  });
+
+  it("кнопка Marketplace в плане считается установкой, как на странице", () => {
+    for (const hasHA of ["yes", "no"] as const) {
+      const step = buildPlan({ ...BASE, hasHA }).steps.find((s) =>
+        s.link?.href.includes("hacs_repository"),
+      );
+      expect(step?.link?.track).toBe("cta_install");
+    }
   });
 
   it("разговор без HTTPS добавляет шаг настройки HTTPS", () => {

@@ -1,0 +1,155 @@
+name: Website preview
+
+# Предпросмотр сайта для каждого PR, меняющего website/**: сборка ложится в
+# gh-pages/pr-preview/pr-<N>/ и открывается по адресу
+# https://gentslava.github.io/domru-elektronny-gorod/pr-preview/pr-<N>/.
+# Ссылку держит один комментарий в PR (скрытая метка website-preview); при
+# закрытии PR папка удаляется, а комментарий обновляется.
+# Подробности — website/docs/deploy.md.
+#
+# Draft PR тоже получают предпросмотр: посмотреть сайт до ready for review —
+# ровно то, зачем он нужен.
+#
+# PR из форков пропускаются целиком. Публикация требует contents: write, а
+# такого токена у fork-PR на pull_request нет; поднимать его через
+# pull_request_target или workflow_run значило бы выкладывать на домен
+# основного сайта код, которого мейнтейнер ещё не видел.
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, closed]
+    paths:
+      - "website/**"
+      - "hacs.json"
+
+permissions: {}
+
+# Один прогон на PR: новый push отменяет недоделанную сборку прошлого, а
+# закрытие PR — её деплой, чтобы удаление не обогнала запоздалая публикация.
+concurrency:
+  group: website-preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: >-
+      github.event.action != 'closed'
+      && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Код PR и его npm-зависимости выполняются только здесь, с read-only
+    # токеном. Право записи есть лишь у deploy, который берёт готовый артефакт.
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+      - name: Build
+        working-directory: website
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          # Флаг только у сборки: тесты проверяют и production-разметку, и
+          # предпросмотр, и сами задают режим. Страницы предпросмотра получают
+          # noindex, nofollow (seo/plugin.ts), остальное совпадает с production.
+          SITE_PREVIEW=1 npm run build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: website-preview
+          path: website/dist
+          retention-days: 1
+          if-no-files-found: error
+
+  deploy:
+    needs: build
+    # На closed сборки нет (build пропущен), но удалять предпросмотр надо.
+    if: >-
+      !cancelled()
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && (needs.build.result == 'success' || github.event.action == 'closed')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      # Экшену деплоя нужен git-репозиторий в workspace — содержимое ему не
+      # важно. Берётся base, а не merge-ref PR: кода PR в job с правом записи
+      # нет вовсе, а refs/pull/N/merge у закрытого PR может уже не быть.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - if: github.event.action != 'closed'
+        uses: actions/download-artifact@v8
+        with:
+          name: website-preview
+          path: preview
+      # action: auto — деплой на opened / reopened / synchronize, удаление на
+      # closed. Внутри экшен вызывает JamesIves/github-pages-deploy-action с
+      # force: false (rebase поверх деплоя master).
+      #
+      # Встроенный комментарий выключен: шаги экшена, которые его собирают,
+      # подставляют свою версию (git describe по тегам репозитория экшена)
+      # выражением прямо в shell-скрипт. Тег с подстановкой команды выполнился
+      # бы здесь, в job с правом записи. Комментарий пишет следующий шаг.
+      - id: preview
+        uses: rossjrw/pr-preview-action@v1
+        with:
+          source-dir: preview
+          preview-branch: gh-pages
+          umbrella-dir: pr-preview
+          action: auto
+          comment: false
+
+      # Один комментарий на PR, найденный по скрытой метке: создаётся при
+      # первом деплое, дальше правится. Все значения приходят через env, в
+      # тексте скрипта нет ни одной подстановки выражений.
+      - name: Comment with preview link
+        if: >-
+          steps.preview.outputs.deployment-action == 'deploy'
+          || steps.preview.outputs.deployment-action == 'remove'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          REPO_NAME: ${{ github.event.repository.name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          ACTION: ${{ steps.preview.outputs.deployment-action }}
+        run: |
+          set -euo pipefail
+          marker='<!-- website-preview -->'
+          pages_owner=$(printf '%s' "${OWNER}" | tr '[:upper:]' '[:lower:]')
+          url="https://${pages_owner}.github.io/${REPO_NAME}/pr-preview/pr-${PR_NUMBER}/"
+
+          ids=$(gh api --paginate "repos/${REPO}/issues/${PR_NUMBER}/comments" \
+            --jq '.[] | select(.user.login == "github-actions[bot]"
+                    and (.body | startswith("<!-- website-preview -->"))) | .id')
+          id=${ids%%$'\n'*}
+
+          if [ "${ACTION}" = deploy ]; then
+            body="${marker}
+          **Предпросмотр сайта:** ${url}
+
+          Собран из ${HEAD_SHA:0:7}, закрыт от индексации. Откроется после деплоя Pages (Deployments)."
+          else
+            body="${marker}
+          **Предпросмотр сайта удалён:** PR закрыт."
+          fi
+
+          if [ -n "${id}" ]; then
+            gh api -X PATCH "repos/${REPO}/issues/comments/${id}" -f body="${body}" >/dev/null
+            echo "Updated comment ${id}."
+          elif [ "${ACTION}" = deploy ]; then
+            gh api -X POST "repos/${REPO}/issues/${PR_NUMBER}/comments" -f body="${body}" >/dev/null
+            echo "Created comment."
+          else
+            echo "No preview comment to update."
+          fi
