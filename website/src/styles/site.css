@@ -243,6 +243,8 @@ details[open]:not(.closing) > .body, details[open]:not(.closing) > .faq-a, detai
 /* ============ Сценарии ============ */
 .auto-hero:empty { display: none; }
 .auto-split { margin-top: var(--head); min-width: 0; }
+/* Цели прямой ссылки на сценарий (#alice): не прятать под шапку. */
+#automations h2, .auto-row { scroll-margin-top: 84px; }
 .auto-list, .auto-rows { min-width: 0; }
 .auto-row .ic { width: 38px; height: 38px; border-radius: 12px; }
 .auto-title { flex: 1; }
@@ -444,6 +446,7 @@ h2 + .faq-list, .lead + .faq-list { margin-top: var(--head); }
   body { font-size: 15.5px; }
   .wrap { padding-inline: 20px; }
   section { scroll-margin-top: 72px; }
+  #automations h2, .auto-row { scroll-margin-top: 72px; }
   #scenario { scroll-margin-top: 72px; }
   h1 { font-size: 29px; line-height: 1.16; }
   h2 { font-size: 25px; }

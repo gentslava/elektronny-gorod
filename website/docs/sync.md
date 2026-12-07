@@ -18,7 +18,9 @@
 |---|---|---|
 | Имена сервисов | `src/data/project.ts: services`, YAML в `src/data/automations.ts` | `services.yaml` |
 | Имена/паттерны сущностей | `src/data/project.ts: entities`, `automations.ts`, advanced-таблица в `index.html` | `event.py`, `sensor.py`, `switch.py`, `strings.json` |
-| Возможности / ограничения | `src/data/compatibility.ts` (вердикты и ноты), секция features, FAQ главной и страниц операторов, `featureList` в `seo/config.ts`, `seo/llms.txt` | `README.md`, `docs/releases/*` |
+| Возможности / ограничения | `src/data/compatibility.ts` (вердикты и ноты), секция features всех трёх страниц, FAQ главной и страниц операторов, `featureList` в `seo/config.ts`, `seo/llms.txt` | `README.md`, `docs/releases/*` |
+| Сценарий Яндекс Станции (YAML, фразы, что понадобится) | `src/data/automations.ts` (`yandex-station`), плитка «Алиса объявит звонок» и FAQ страниц операторов, `seo/llms.txt` | `README.md`, «Пример 3. Яндекс Станция» |
+| Короткие адреса сценариев (`#alice`) | `RECIPE_ALIASES` в `src/lib/recipe-link.ts`, ссылки «Как настроить» в features | id сценариев в `src/data/automations.ts` |
 | Различия операторов (например, приглашение в дом пока только для Электронного города) | FAQ главной, `domru/index.html`, `elektronny-gorod/index.html` | `README.md` |
 | Шаги установки | `src/data/wizard.ts` | `README.md`, `docs/features/**/call-screen-setup.md` |
 | Deep links | `src/data/project.ts` и CTA во всех `index.html` (главная и страницы операторов) | `README.md` (my.home-assistant.io) |
@@ -44,4 +46,4 @@
 npm run typecheck && npm test && npm run build
 ```
 
-Тест `seo.test.ts` упадёт, если у страницы пропал или задвоился title/description/H1/canonical, JSON-LD FAQ разошёлся с видимыми вопросами, страница сборки не попала в `sitemap.xml` или в тексте появились телефон, адрес или номер договора. Тест `automations.test.ts` упадёт, если YAML использует несуществующие домены сервисов; `wizard`/`compat` — если сломалась логика ветвления; `sync.test.ts` — если версию или минимальную HA снова захардкодят вместо чтения из репозитория, а также если файл release notes для текущей версии не написан.
+Тест `seo.test.ts` упадёт, если у страницы пропал или задвоился title/description/H1/canonical, JSON-LD FAQ разошёлся с видимыми вопросами, страница сборки не попала в `sitemap.xml` или в тексте появились телефон, адрес или номер договора. Тест `automations.test.ts` упадёт, если YAML использует несуществующие домены сервисов; `recipe-link.test.ts` — если короткий адрес вроде `#alice` перестал вести на существующий сценарий или страница оператора потеряла сценарии; `wizard`/`compat` — если сломалась логика ветвления; `sync.test.ts` — если версию или минимальную HA снова захардкодят вместо чтения из репозитория, а также если файл release notes для текущей версии не написан.

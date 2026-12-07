@@ -1,5 +1,6 @@
 // На телефоне сценарии — аккордеон (сначала пять); на десктопе — список
-// слева и открытый сценарий справа.
+// слева и открытый сценарий справа. Адрес `#alice` (или `#recipe-<id>`)
+// выбирает сценарий и прокручивает к нему — при загрузке и при смене адреса.
 import {
   AUTOMATIONS,
   DIFFICULTY_LABELS,
@@ -7,6 +8,8 @@ import {
 } from "../data/automations";
 import { codeBlock } from "../lib/code-block";
 import { icon, type IconName } from "../lib/icons";
+import { orderRecipes, recipeFromHash } from "../lib/recipe-link";
+import { revealNow } from "../lib/reveal";
 
 const RECIPE_ICONS: Record<string, [IconName, string]> = {
   "push-with-camera": ["image", "var(--warn)"],
@@ -37,10 +40,10 @@ export function initAutomations(): void {
   const root = document.getElementById("auto-rows");
   if (!root) return;
 
-  // Порядок первых пяти повторяет утверждённый макет.
-  const recipes = [...AUTOMATIONS];
-  const station = recipes.findIndex((r) => r.id === "yandex-station");
-  if (station > 4) recipes.splice(4, 0, ...recipes.splice(station, 1));
+  // Главная — порядок утверждённого макета; страница оператора ставит
+  // первым свой сценарий из data-first.
+  const recipes = orderRecipes(AUTOMATIONS, root.dataset.first);
+  const ids = recipes.map((r) => r.id);
 
   const split = matchMedia(SPLIT_QUERY);
   const layout = document.createElement("div");
@@ -111,6 +114,39 @@ export function initAutomations(): void {
   });
   split.addEventListener("change", paint);
   paint();
+
+  // Прямая ссылка: выбрать сценарий, при необходимости раскрыть список и
+  // прокрутить. К заголовку секции — на десктопе (открытый сценарий справа)
+  // и когда сценарий первый; иначе на телефоне — к раскрытой строке.
+  const heading = layout.closest("section")?.querySelector("h2") ?? layout;
+  const openFromHash = (hash: string): boolean => {
+    const id = recipeFromHash(hash, ids);
+    if (!id) return false;
+    const index = ids.indexOf(id);
+    if (index >= (split.matches ? VISIBLE_SPLIT : VISIBLE)) expanded = true;
+    selected = index;
+    paint();
+    const row = rows[index];
+    if (row && !split.matches) row.open = true;
+    const target = split.matches || index === 0 ? heading : row;
+    if (target) {
+      revealNow(target);
+      target.scrollIntoView({ block: "start" });
+    }
+    return true;
+  };
+
+  if (openFromHash(location.hash) && document.readyState !== "complete") {
+    // Шрифты и демо выше по странице ещё меняют высоту: повторить после load.
+    window.addEventListener("load", () => openFromHash(location.hash), { once: true });
+  }
+  window.addEventListener("hashchange", () => openFromHash(location.hash));
+  // Повторный клик по той же ссылке адрес не меняет — hashchange не будет.
+  document.addEventListener("click", (e) => {
+    const link = (e.target as HTMLElement).closest<HTMLAnchorElement>("a[href^='#']");
+    if (!link || link.hash !== location.hash) return;
+    if (openFromHash(link.hash)) e.preventDefault();
+  });
 }
 
 function recipeIcon(recipe: AutomationRecipe, large = false): HTMLElement {

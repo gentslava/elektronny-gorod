@@ -27,3 +27,21 @@ export function initReveal(): void {
   );
   targets.forEach((el) => io.observe(el));
 }
+
+/**
+ * Показать секцию элемента сразу, без перехода. Нужен перед прокруткой к
+ * элементу: пока секция не появилась, она сдвинута вниз, и прокрутка
+ * промахнулась бы на величину сдвига.
+ */
+export function revealNow(el: Element): void {
+  let node = el.closest<HTMLElement>("[data-reveal]");
+  while (node) {
+    if (!node.classList.contains("in")) {
+      node.style.transition = "none";
+      node.classList.add("in");
+      void node.offsetHeight;
+      node.style.transition = "";
+    }
+    node = node.parentElement?.closest<HTMLElement>("[data-reveal]") ?? null;
+  }
+}
