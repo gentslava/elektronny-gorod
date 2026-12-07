@@ -41,12 +41,12 @@ from .coordinator import (
     async_add_cameras_as_discovered,
 )
 from .device import (
-    MANUFACTURER,
     dedupe_access_controls,
     intercom_device_info,
     place_device_id,
     place_display_name,
     place_identifier,
+    place_manufacturer,
 )
 from .history import (
     access_history_unique_id,
@@ -244,7 +244,7 @@ class ElektronnyGorodPlaceHistoryEvent(
         self._attr_device_info = DeviceInfo(
             identifiers={place_identifier(place_id)},
             name=place_display_name(coordinator.data, place_id),
-            manufacturer=MANUFACTURER,
+            manufacturer=place_manufacturer(coordinator.data, place_id),
             model="Place",
         )
 
@@ -320,6 +320,7 @@ class ElektronnyGorodAccessHistoryEvent(
             access_control_id,
             entrance_id,
             lock_info["name"],
+            place_manufacturer(coordinator.data, place_id),
             via_device_id,
         )
 
@@ -382,12 +383,14 @@ class ElektronnyGorodCameraHistoryEvent(
         place_id = camera_info.get("place_id")
         access_control_id = camera_info.get("access_control_id")
         entrance_id = camera_info.get("entrance_id")
+        manufacturer = place_manufacturer(coordinator.data, place_id)
         if source == "intercom" and place_id and access_control_id:
             self._attr_device_info = intercom_device_info(
                 place_id,
                 access_control_id,
                 entrance_id,
                 camera_info.get("name") or camera_id,
+                manufacturer,
                 via_device_id,
             )
         else:
@@ -396,7 +399,7 @@ class ElektronnyGorodCameraHistoryEvent(
             self._attr_device_info = DeviceInfo(
                 identifiers={(DOMAIN, f"camera_{camera_id}")},
                 name=camera_info.get("name") or camera_id,
-                manufacturer=MANUFACTURER,
+                manufacturer=manufacturer,
                 model=model,
                 suggested_area=area,
             )
@@ -468,6 +471,7 @@ class ElektronnyGorodDoorbellEvent(
             self._access_control_id,
             self._entrance_id,
             self._name,
+            place_manufacturer(coordinator.data, self._place_id),
             via_device_id,
         )
 

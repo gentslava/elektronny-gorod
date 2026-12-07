@@ -25,7 +25,7 @@ from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN, LOGGER, SIGNAL_DOOR_OPENED
-from .device import intercom_device_info, place_device_id
+from .device import intercom_device_info, place_device_id, place_manufacturer
 from .coordinator import ElektronnyGorodConfigEntry, ElektronnyGorodUpdateCoordinator
 from .entity_migration import lock_unique_id
 
@@ -104,6 +104,7 @@ class ElektronnyGorodLock(
             self._access_control_id,
             self._entrance_id,
             self._name,
+            place_manufacturer(coordinator.data, self._place_id),
             via_device_id,
         )
 
