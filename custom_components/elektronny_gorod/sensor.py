@@ -293,7 +293,8 @@ class ElektronnyGorodDaysToBlockSensor(
     """Days-to-block из /finance response (A-57).
 
     Backend возвращает `daysToBlock` int — дней до автоматической блокировки
-    аккаунта оператором при отсутствии оплаты. Полезно для automation:
+    аккаунта оператором при отсутствии оплаты, либо `null`, пока блокировка
+    не запланирована (значение сенсора `unknown`). Полезно для automation:
     «if days_to_block <= 3 → уведомить + (опц.) кликнуть button.pay».
     """
 
@@ -323,12 +324,11 @@ class ElektronnyGorodDaysToBlockSensor(
 
     @property
     def available(self) -> bool:
-        info = self._balance_info
-        return (
-            super().available
-            and info is not None
-            and info.get("days_to_block") is not None
-        )
+        # `daysToBlock: null` — штатный ответ, пока блокировка не
+        # запланирована (`blockType: "NOT_BLOCKED"`): это `unknown`, а не
+        # недоступность. Недоступную сущность диалог «Работоспособность»
+        # HA 2026.12 показывает как проблему интеграции (A-155).
+        return super().available and self._balance_info is not None
 
     @property
     def native_value(self) -> int | None:
