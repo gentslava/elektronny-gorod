@@ -4,7 +4,8 @@
 // и живут в localStorage этого браузера; без хранилища работают до перезагрузки.
 // Значения попадают на страницу только текстом (textContent), не разметкой.
 // Заготовка-список (событие звонка, `list` в entity-hints.ts) принимает
-// несколько ID: в коде каждый становится своим пунктом списка YAML.
+// несколько ID — по строке на каждый, под последней тихая строка «+ ещё
+// дверь»: в коде каждый ID становится своим пунктом списка YAML.
 
 import { DOMAIN_NAMES, ENTITY_HINTS, type EntityHint } from "../data/entity-hints";
 
@@ -210,6 +211,67 @@ if (typeof window !== "undefined") {
 
 let forms = 0;
 
+/** Сколько строк поле-список показывает без прокрутки. */
+export const MAX_LINES = 10;
+
+const px = (value: string): number => parseFloat(value) || 0;
+
+/**
+ * Высота поля-списка по содержимому: от одной строки до MAX_LINES, дальше —
+ * прокрутка. Пустое поле — по примеру в нём (два ID), чтобы пример не
+ * обрезался. Строка «+ ещё дверь» стоит в нижнем отступе поля, поэтому её
+ * высота входит в высоту сама. `field-sizing: content` здесь не годится:
+ * Safari его не знает.
+ */
+function fitHeight(input: HTMLTextAreaElement): boolean {
+  const style = getComputedStyle(input);
+  const line = px(style.lineHeight) || px(style.fontSize) * 1.4;
+  const pad = px(style.paddingTop) + px(style.paddingBottom);
+  const border = px(style.borderTopWidth) + px(style.borderBottomWidth);
+  input.style.height = "auto";
+  // Пустое — по строкам примера: значение не трогаем (история правки, курсор).
+  const content = input.value ? input.scrollHeight : input.placeholder.split("\n").length * line + pad;
+  const max = line * MAX_LINES + pad;
+  const height = Math.min(Math.max(content, line + pad), max);
+  // scrollHeight — с внутренними отступами, без рамки.
+  input.style.height = `${style.boxSizing === "border-box" ? height + border : height - pad}px`;
+  input.style.overflowY = content > max ? "auto" : "hidden";
+  return content > max;
+}
+
+/**
+ * Пересчёт высоты при смене ширины поля (окно, колонка, раскрытая карточка) и
+ * после загрузки шрифта. Один наблюдатель на все поля. Наблюдается только
+ * поле на странице: убранное наблюдатель отпускает (его размер при этом
+ * меняется на ноль), вернувшееся подхватывает следующий пересчёт.
+ */
+const widths = new WeakMap<Element, { width: number; on: boolean; fit: () => void }>();
+let observer: ResizeObserver | null = null;
+
+function watchWidth(input: HTMLTextAreaElement, fit: () => void): void {
+  if (typeof ResizeObserver === "undefined") return;
+  const seen = widths.get(input) ?? { width: -1, on: false, fit };
+  widths.set(input, seen);
+  if (seen.on || !input.isConnected) return;
+  observer ??= new ResizeObserver((entries) => {
+    for (const { target, contentRect } of entries) {
+      const state = widths.get(target);
+      if (!state) continue;
+      if (!target.isConnected) {
+        observer?.unobserve(target);
+        state.on = false;
+        continue;
+      }
+      // Своя смена высоты — не повод мерить заново.
+      if (state.width === contentRect.width) continue;
+      state.width = contentRect.width;
+      state.fit();
+    }
+  });
+  observer.observe(input);
+  seen.on = true;
+}
+
 const text = (tag: string, className: string, content: string): HTMLElement => {
   const el = document.createElement(tag);
   el.className = className;
@@ -324,10 +386,44 @@ export function entityFill(placeholders: string[]): HTMLElement {
     // как вспомогательный текст в формах HA: поле ближе к заголовку.
     const how = list ? text("p", "ent-where", list.how) : null;
     if (how) how.id = `${id}-how`;
-    // Список растёт по строкам: все вписанные ID видны без прокрутки.
-    const fit = (): void => {
-      if (input instanceof HTMLTextAreaElement) input.rows = Math.max(2, input.value.split("\n").length);
+    // Тихая строка «+ ещё дверь» внутри поля, под последним ID: видно, что
+    // значений может быть несколько. Это кнопка поверх нижнего отступа поля,
+    // а не текст в нём: значение и код остаются байт в байт.
+    let next: HTMLButtonElement | null = null;
+    if (list) {
+      next = text("button", "ent-next", `+ ещё ${list.more}`) as HTMLButtonElement;
+      next.type = "button";
+      next.setAttribute("aria-label", `Добавить ещё ${list.more}`);
+    }
+    // Строка не нужна у пустого поля — там пример — и пока курсор стоит на
+    // пустой последней строке: она и есть следующая.
+    const showNext = (room = true): void => {
+      if (!next) return;
+      const last = input.value.slice(input.value.lastIndexOf("\n") + 1);
+      const on = room && Boolean(input.value.trim()) && !(document.activeElement === input && !last.trim());
+      next.hidden = !on;
+      input.classList.toggle("has-next", on);
     };
+    // Список растёт по содержимому — по визуальным строкам, а не по `\n`:
+    // длинный ID переносится по ширине и тоже занимает строки.
+    const fit = (): void => {
+      if (!(input instanceof HTMLTextAreaElement)) return;
+      showNext();
+      watchWidth(input, fit);
+      // Больше MAX_LINES — поле прокручивается, и строка легла бы поверх
+      // текста: её нет. Прокрутка от неё не зависит — отступ входит и в
+      // содержимое, и в предел.
+      if (fitHeight(input) && next && !next.hidden) {
+        showNext(false);
+        fitHeight(input);
+      }
+    };
+    if (input instanceof HTMLTextAreaElement) {
+      input.rows = 1;
+      // Поле встаёт на страницу после сборки блока; шрифт меняет переносы.
+      queueMicrotask(fit);
+      void document.fonts?.ready.then(fit);
+    }
     const suggest = document.createElement("button");
     suggest.type = "button";
     suggest.className = "ent-suggest";
@@ -363,6 +459,23 @@ export function entityFill(placeholders: string[]): HTMLElement {
       fit();
       showError(message);
     });
+    if (next) {
+      // Ушли с поля — пустые строки в конце не нужны: «+ ещё дверь» встаёт
+      // сразу под последним ID. Видна она поэтому только под занятой строкой.
+      input.addEventListener("blur", () => {
+        input.value = input.value.trimEnd();
+        fit();
+      });
+      // «+ ещё дверь» — с новой строки, курсор в конце. Нажатие не уводит
+      // фокус из поля: клавиатура телефона не прячется.
+      next.addEventListener("mousedown", (e) => e.preventDefault());
+      next.addEventListener("click", () => {
+        input.value += "\n";
+        input.focus();
+        input.setSelectionRange(input.value.length, input.value.length);
+        fit();
+      });
+    }
     // Образец ставится только нажатием.
     suggest.addEventListener("click", () => {
       const value = suggest.dataset.value;
@@ -372,7 +485,14 @@ export function entityFill(placeholders: string[]): HTMLElement {
       setEntity(placeholder, value);
       input.focus();
     });
-    field.append(label, input, ...(how ? [how] : []), suggest, error);
+    // Поле и «+ ещё дверь» — в общей обёртке: строка стоит поверх его низа.
+    let box: HTMLElement = input;
+    if (next) {
+      box = document.createElement("div");
+      box.className = "ent-box";
+      box.append(input, next);
+    }
+    field.append(label, box, ...(how ? [how] : []), suggest, error);
     fields.append(field);
     return { input, placeholder, example, suggest, showError, fit };
   });

@@ -68,6 +68,9 @@ function type(el: Field, value: string, commit = false): void {
   if (commit) el.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
+/** Тихая строка «+ ещё дверь» поля-списка. */
+const nextOf = (el: Field): HTMLButtonElement => el.parentElement!.querySelector<HTMLButtonElement>(".ent-next")!;
+
 const codeText = (root: ParentNode): string => root.querySelector("pre code")!.textContent ?? "";
 const marks = (root: ParentNode): string[] => [...root.querySelectorAll("pre code mark")].map((m) => m.textContent ?? "");
 /**
@@ -201,7 +204,11 @@ describe("страница сценария", () => {
     expect(doors.tagName).toBe("TEXTAREA");
     expect(doors.placeholder).toBe("event.podezd_doorbell_call\nevent.kalitka_doorbell_call");
     const how = code.querySelector<HTMLElement>(`#${doors.id}-how`)!;
-    expect(how.textContent).toBe("У каждой двери своё событие: впишите все, по одному в строке или через запятую.");
+    expect(how.textContent).toBe("Каждая дверь — с новой строки");
+    // Синих кнопок-ссылок у поля нет: только тихая строка внутри, у пустого
+    // поля скрытая — там пример.
+    expect(doors.closest(".ent-field")!.querySelectorAll("button:not([hidden])")).toHaveLength(0);
+    expect(nextOf(doors).hidden).toBe(true);
     // Описание поля — его короткая подсказка; свёрнутые шаги — нет.
     expect(doors.getAttribute("aria-describedby")).toBe(how.id);
     // Колонки — тоже список: звонок объявляют все.
@@ -209,7 +216,7 @@ describe("страница сценария", () => {
     expect(speaker.tagName).toBe("TEXTAREA");
     expect(speaker.placeholder).toBe(TWO_SPEAKERS);
     const speakers = code.querySelector<HTMLElement>(`#${speaker.id}-how`)!;
-    expect(speakers.textContent).toBe("Звонок объявят все вписанные колонки: ID по одному в строке или через запятую.");
+    expect(speakers.textContent).toBe("Каждая колонка — с новой строки");
     expect(speaker.getAttribute("aria-describedby")).toBe(speakers.id);
 
     // Рецепт смешанный — дверь и колонки: в «Где найти имена?» шаги к двери,
@@ -395,6 +402,92 @@ describe("страница сценария", () => {
   });
 });
 
+describe("«+ ещё дверь» внутри поля-списка", () => {
+  it("тихая строка под последним ID: кнопка с подписью, у пустого поля и одиночного её нет", async () => {
+    const code = await scenarioPage();
+    const doors = input(code, EVENT);
+    const next = nextOf(doors);
+    expect(next.tagName).toBe("BUTTON");
+    expect(next.type).toBe("button");
+    expect(next.textContent).toBe("+ ещё дверь");
+    expect(next.getAttribute("aria-label")).toBe("Добавить ещё дверь");
+    expect(next.hidden).toBe(true);
+    expect(doors.classList.contains("has-next")).toBe(false);
+    // Поле и строка — в общей обёртке, строка после поля.
+    expect(next.parentElement).toBe(doors.parentElement);
+    expect(doors.nextElementSibling).toBe(next);
+    type(doors, "event.podezd_doorbell_call");
+    expect(next.hidden).toBe(false);
+    expect(doors.classList.contains("has-next")).toBe(true);
+    expect(nextOf(input(code, STATION)).textContent).toBe("+ ещё колонка");
+    expect(nextOf(input(code, STATION)).getAttribute("aria-label")).toBe("Добавить ещё колонка");
+    // Одиночное поле — без строки и обёртки.
+    const lock = await scenarioPage(bedside).then((c) => input(c, LOCK));
+    expect(lock.parentElement!.querySelector(".ent-next")).toBeNull();
+    expect(lock.parentElement!.classList.contains("ent-field")).toBe(true);
+  });
+
+  it("нажатие: с новой строки и фокус в конец; ушли с поля — пустые строки в конце убраны", async () => {
+    const code = await scenarioPage();
+    const doors = input(code, EVENT) as HTMLTextAreaElement;
+    type(doors, "event.podezd_doorbell_call");
+    doors.blur();
+    const next = nextOf(doors);
+    expect(next.hidden).toBe(false);
+    // Нажатие не уводит фокус из поля.
+    const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    next.dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(true);
+    next.click();
+    expect(doors.value).toBe("event.podezd_doorbell_call\n");
+    expect(document.activeElement).toBe(doors);
+    expect(doors.selectionStart).toBe(doors.value.length);
+    expect(doors.selectionEnd).toBe(doors.value.length);
+    // Курсор на пустой последней строке — строка не дублирует её.
+    expect(next.hidden).toBe(true);
+    // Значение то же: в коде одна дверь.
+    expect(fill.entityValues()[EVENT]).toBe("event.podezd_doorbell_call");
+
+    // Ушли с поля, ничего не вписав, — пустая строка в конце убрана,
+    // «+ ещё дверь» снова сразу под ID.
+    doors.blur();
+    expect(doors.value).toBe("event.podezd_doorbell_call");
+    expect(next.hidden).toBe(false);
+
+    // Поле в фокусе, последняя строка занята — строка видна; нажатие без
+    // смены фокуса — третья строка, курсор на ней, строка скрыта.
+    type(doors, "event.podezd_doorbell_call\nevent.kalitka_doorbell_call");
+    expect(document.activeElement).toBe(doors);
+    expect(next.hidden).toBe(false);
+    next.click();
+    expect(doors.value).toBe("event.podezd_doorbell_call\nevent.kalitka_doorbell_call\n");
+    expect(doors.selectionStart).toBe(doors.value.length);
+    expect(next.hidden).toBe(true);
+    expect(doors.classList.contains("has-next")).toBe(false);
+  });
+
+  it("текст строки не попадает ни в значение, ни в код, ни в копию: байт в байт", async () => {
+    const code = await scenarioPage();
+    const doors = input(code, EVENT);
+    type(doors, "event.podezd_doorbell_call");
+    nextOf(doors).click();
+    type(doors, `${doors.value}event.kalitka_doorbell_call`);
+    nextOf(doors).click();
+    expect(doors.value).toBe(`${TWO_DOORS}\n`);
+    expect(doors.value).not.toContain("+ ещё");
+    expect(fill.entityValues()[EVENT]).toBe(TWO_DOORS);
+    expect(localStorage.getItem(KEY)).not.toContain("+ ещё");
+    const expected = replaced(station.yaml, { [EVENT]: TWO_DOORS });
+    expect(codeText(code)).toBe(expected);
+    expect(codeText(code)).not.toContain("+ ещё");
+    code.querySelector<HTMLButtonElement>(".code-copy")!.click();
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalled());
+    const copied = String(writeText.mock.calls[0]?.[0]);
+    expect(copied).toBe(expected);
+    expect(copied).not.toContain("+ ещё");
+  });
+});
+
 describe("значения общие", () => {
   it("вписанное на одной странице подставлено на другой после загрузки", async () => {
     let code = await scenarioPage();
@@ -404,7 +497,6 @@ describe("значения общие", () => {
     const other = AUTOMATIONS.find((r) => r.id === "push-with-camera")!;
     code = await scenarioPage(other);
     expect(input(code, EVENT).value).toBe(TWO_DOORS);
-    expect(input(code, EVENT).getAttribute("rows")).toBe("2");
     expect(codeText(code)).toBe(replaced(other.yaml, { [EVENT]: TWO_DOORS }));
     expect(marks(code)).toEqual(TWO_DOORS.split("\n"));
   });
@@ -491,9 +583,85 @@ describe("значения общие", () => {
     expect(speaker.value).toBe("media_player.");
     doors.dispatchEvent(new Event("change", { bubbles: true }));
     expect(doors.value).toBe(TWO_DOORS);
-    // Список растёт по строкам.
-    type(doors, `${TWO_DOORS}\nevent.dvor_doorbell_call`, true);
-    expect(doors.getAttribute("rows")).toBe("3");
+  });
+
+  // Владелец: три длинных ID в колонке ~450 px — поле росло по `\n`, а длинный
+  // ID переносится по ширине и занимает две строки: появлялась прокрутка, а
+  // пустая строка давала пустоту внизу. Высота — по scrollHeight.
+  it("поле-список растёт по визуальным строкам до MAX_LINES, дальше прокрутка; уменьшается обратно", async () => {
+    // Раскладку happy-dom не считает: строка 20 px, отступы 8 + 8, в строке
+    // 30 символов — длинный ID без `\n` занимает две строки. «+ ещё дверь»
+    // стоит в нижнем отступе: с ней он 8 + 28.
+    const style = document.createElement("style");
+    style.textContent =
+      ".ent-field textarea { line-height: 20px; padding: 8px 12px; border: 0; box-sizing: border-box; } .ent-field textarea.has-next { padding-bottom: 36px; }";
+    try {
+      const code = await scenarioPage();
+      document.head.append(style);
+      const doors = input(code, EVENT) as HTMLTextAreaElement;
+      const pad = (): number => {
+        const css = getComputedStyle(doors);
+        return parseFloat(css.paddingTop) + parseFloat(css.paddingBottom);
+      };
+      Object.defineProperty(doors, "scrollHeight", {
+        configurable: true,
+        get: () => doors.value.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 30)), 0) * 20 + pad(),
+      });
+      const height = (): number => parseFloat(doors.style.height);
+      // n строк значения и строка «+ ещё дверь» под ними.
+      const lines = (n: number): number => n * 20 + 16 + 28;
+      const bare = (n: number): number => n * 20 + 16;
+      const long = (door: string): string => `event.${door}_ochen_dlinnoe_imia_doorbell_call`;
+      expect(doors.getAttribute("rows")).toBe("1");
+      expect(doors.style.resize).toBe("");
+
+      // Пустое — по примеру на две двери, без «+ ещё дверь».
+      type(doors, "");
+      expect(nextOf(doors).hidden).toBe(true);
+      expect(height()).toBe(bare(2));
+      // Короткий ID — одна строка, без пустоты.
+      type(doors, "event.dvor_doorbell_call");
+      expect(height()).toBe(lines(1));
+      // Длинный ID без `\n` — две визуальные строки, прокрутки нет.
+      type(doors, long("podezd"));
+      expect(height()).toBe(lines(2));
+      expect(doors.style.overflowY).toBe("hidden");
+      // Три длинных — шесть строк.
+      const three = ["podezd", "kalitka", "dvor"].map(long).join("\n");
+      type(doors, three);
+      expect(height()).toBe(lines(6));
+      // Шесть длинных — двенадцать строк: предел MAX_LINES, дальше прокрутка.
+      // Строка «+ ещё дверь» легла бы поверх прокручиваемого текста — её нет.
+      const six = ["a", "b", "c", "d", "e", "f"].map((d) => long(`dver_${d}`)).join("\n");
+      type(doors, six);
+      expect(fill.MAX_LINES).toBe(10);
+      expect(height()).toBe(bare(10));
+      expect(doors.style.overflowY).toBe("auto");
+      expect(nextOf(doors).hidden).toBe(true);
+      expect(doors.classList.contains("has-next")).toBe(false);
+      // Удалили — поле уменьшается, строка вернулась.
+      type(doors, three);
+      expect(height()).toBe(lines(6));
+      expect(doors.style.overflowY).toBe("hidden");
+      // Курсор на пустой последней строке — она и есть следующая: строки
+      // «+ ещё дверь» нет, высота — по строкам значения.
+      type(doors, `${three}\n`);
+      expect(nextOf(doors).hidden).toBe(true);
+      expect(height()).toBe(bare(7));
+      // Ушли с поля — имена целиком, «+ ещё дверь» снова под последним.
+      doors.blur();
+      doors.dispatchEvent(new Event("change", { bubbles: true }));
+      expect(doors.value).toBe(three);
+      expect(height()).toBe(lines(6));
+      // Значение из хранилища и «Сбросить» — тоже пересчёт.
+      localStorage.setItem(KEY, JSON.stringify({ [EVENT]: "event.dvor_doorbell_call" }));
+      fill.reloadEntities();
+      expect(height()).toBe(lines(1));
+      code.querySelector<HTMLButtonElement>(".ent-reset")!.click();
+      expect(height()).toBe(bare(2));
+    } finally {
+      style.remove();
+    }
   });
 
   it("«Сбросить» очищает и недописанное поле с ошибкой", async () => {
@@ -604,13 +772,13 @@ describe("подписи, примеры и ошибки по делу", () => {
     const phone = input(code, "notify.mobile_app_YOUR_PHONE");
     expect(phone.closest(".ent-field")?.querySelector(".ent-where")).toBeNull();
     expect(phone.hasAttribute("aria-describedby")).toBe(false);
-    // У списка дверей — короткая подсказка «по одному в строке».
+    // У списка дверей — короткая подсказка «с новой строки».
     const described = input(code, EVENT)
       .getAttribute("aria-describedby")!
       .split(" ")
       .map((id) => document.getElementById(id)?.textContent ?? "")
       .join(" ");
-    expect(described).toContain("по одному в строке");
+    expect(described).toContain("Каждая дверь — с новой строки");
     expect(described).not.toContain("Инструментарий");
     // Шаги называют только поля этого рецепта.
     expect(help.querySelector("li:nth-child(2)")?.textContent).toBe(
@@ -673,7 +841,7 @@ describe("образец по двери", () => {
     const page = await scenarioPage(bedside);
     type(input(page, LOCK), "podezd");
     const code = await scenarioPage();
-    const chip = (ph: string) => input(code, ph).parentElement!.querySelector<HTMLButtonElement>(".ent-suggest")!;
+    const chip = (ph: string) => input(code, ph).closest(".ent-field")!.querySelector<HTMLButtonElement>(".ent-suggest")!;
 
     expect(chip(EVENT).hidden).toBe(false);
     expect(chip(EVENT).textContent).toBe("Подставить event.podezd_doorbell_call");
@@ -696,7 +864,7 @@ describe("образец по двери", () => {
     const page = await scenarioPage(bedside);
     type(input(page, LOCK), "lock.podezd");
     const code = await scenarioPage();
-    const chip = () => input(code, EVENT).parentElement!.querySelector<HTMLButtonElement>(".ent-suggest")!;
+    const chip = () => input(code, EVENT).closest(".ent-field")!.querySelector<HTMLButtonElement>(".ent-suggest")!;
     type(input(code, EVENT), "event.");
     expect(chip().hidden).toBe(true);
     code.querySelector<HTMLButtonElement>(".ent-reset")!.click();
