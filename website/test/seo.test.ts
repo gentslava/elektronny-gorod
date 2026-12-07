@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { project } from "../src/data/project";
-import { PAGES, SCENARIOS_PATH, SITE_URL, VERIFICATION } from "../seo/config";
+import { DESCRIPTION_MAX, PAGES, SCENARIOS_PATH, SITE_URL, TITLE_MAX, VERIFICATION } from "../seo/config";
 import { extractFaq, htmlToText, seo } from "../seo/plugin";
 import {
   configPlugins,
@@ -59,6 +59,12 @@ describe("метаданные страниц", () => {
       const values = rendered.map(({ html }) => read(html));
       expect(new Set(values).size).toBe(values.length);
     }
+  });
+
+  // Длиннее поисковики обрезают сниппет на полуслове (docs/seo.md).
+  it.each(rendered)("$page.file: title и description — в пределах длины", ({ html }) => {
+    expect(htmlToText(one(html, /<title>([^<]*)<\/title>/g)).length).toBeLessThanOrEqual(TITLE_MAX);
+    expect(htmlToText(meta(html, "name", "description")).length).toBeLessThanOrEqual(DESCRIPTION_MAX);
   });
 
   it.each(withFaq)("$page.file: в title и H1 есть ключ страницы", ({ page, html }) => {

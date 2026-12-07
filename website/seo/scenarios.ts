@@ -11,7 +11,7 @@ import {
 import { icon, type IconName } from "../src/lib/icons";
 import { recipeIconHtml } from "../src/lib/recipe-icons";
 import { orderRecipes } from "../src/lib/recipe-link";
-import { PAGES, SCENARIOS_PATH, SOFTWARE_APPLICATION } from "./config";
+import { DESCRIPTION_MAX, PAGES, SCENARIOS_PATH, SOFTWARE_APPLICATION, TITLE_MAX } from "./config";
 
 const BRANDS = "Дом.ру и Электронный город";
 const INSTALL_URL =
@@ -40,23 +40,36 @@ const jsonLd = (data: unknown): string =>
 export const scenarioUrl = (recipe: AutomationRecipe): string =>
   `%SITE_URL%${SCENARIOS_PATH}${recipe.id}/`;
 
-/** title страницы: запрос, бренды и Home Assistant. */
-export const scenarioTitle = (recipe: AutomationRecipe): string =>
-  `${recipe.seo} — ${BRANDS} в Home Assistant`;
+/**
+ * title страницы: запрос, бренды и Home Assistant; если с брендами длиннее
+ * TITLE_MAX — без брендов (они остаются в description и на странице).
+ * Слишком длинный `seo` роняет сборку, а не обрезается в выдаче.
+ */
+export function scenarioTitle(recipe: AutomationRecipe): string {
+  const title = [`${recipe.seo} — ${BRANDS} в Home Assistant`, `${recipe.seo} — Home Assistant`].find(
+    (t) => t.length <= TITLE_MAX,
+  );
+  if (!title) throw new Error(`Сценарии: seo «${recipe.seo}» не помещается в title (${TITLE_MAX})`);
+  return title;
+}
+
+const DESCRIPTION_TAIL = `Код для Home Assistant: ${BRANDS}.`;
 
 /**
- * description: первые предложения объяснения сценария, пока помещаются, и
- * бренды. Предложения не режутся посередине — сниппет читается целиком.
+ * description: первые предложения объяснения сценария, пока всё помещается
+ * в DESCRIPTION_MAX, и бренды. Предложения не режутся посередине — сниппет
+ * читается целиком; если не помещается и первое, сборка падает.
  */
 export function scenarioDescription(recipe: AutomationRecipe): string {
   const sentences = recipe.story.match(/[^.!?]+[.!?]+/g)?.map((s) => s.trim()) ?? [recipe.story];
   let text = "";
   for (const sentence of sentences) {
     const next = text ? `${text} ${sentence}` : sentence;
-    if (text && next.length > 120) break;
+    if (`${next} ${DESCRIPTION_TAIL}`.length > DESCRIPTION_MAX) break;
     text = next;
   }
-  return `${text} Готовый YAML для Home Assistant: ${BRANDS}.`;
+  if (!text) throw new Error(`Сценарии: первое предложение «${recipe.id}» не помещается в description`);
+  return `${text} ${DESCRIPTION_TAIL}`;
 }
 
 const GROUPS: { title: string; test: (r: AutomationRecipe) => boolean }[] = [
@@ -373,10 +386,10 @@ export function renderScenarioPage(recipe: AutomationRecipe): string {
 
 /* ---------------- Хаб ---------------- */
 
-export const HUB_TITLE = `Готовые сценарии для домофона ${BRANDS} в Home Assistant`;
+export const HUB_TITLE = "Сценарии домофона Дом.ру и Электронного города в Home Assistant";
 export const HUB_H1 = "Готовые сценарии для домофона";
 export const HUB_DESCRIPTION =
-  `Автоматизации и панели для домофона ${BRANDS} в Home Assistant: пуш с кадром и кнопкой «Открыть», Яндекс Станция и «Алиса, открой», свет, планшет в прихожей, напоминания о балансе. Готовый YAML.`;
+  "Автоматизации для домофона Дом.ру и Электронного города в Home Assistant: пуш с кадром, «Алиса, открой», свет, планшет в прихожей, баланс. Готовый YAML.";
 
 export function hubJsonLd(): unknown[] {
   const url = `%SITE_URL%${SCENARIOS_PATH}`;

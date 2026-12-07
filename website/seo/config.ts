@@ -40,6 +40,14 @@ export interface SitePage {
   generated?: boolean;
 }
 
+/**
+ * Длина title и description (docs/seo.md): дальше поисковики обрезают
+ * сниппет. Проверяет seo.test.ts для всех страниц; генератор страниц
+ * сценариев под них подгоняет текст.
+ */
+export const TITLE_MAX = 70;
+export const DESCRIPTION_MAX = 180;
+
 /** Раздел страниц сценариев: хаб и страница на каждый сценарий. */
 export const SCENARIOS_PATH = "scenarios/";
 

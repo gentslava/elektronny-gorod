@@ -65,19 +65,18 @@ describe("состав", () => {
 });
 
 describe.each(pages)("страница $recipe.id", ({ recipe, page, html }) => {
-  it("title и description — под запрос, с брендами и Home Assistant", () => {
-    const title = html.match(/<title>([^<]*)<\/title>/)?.[1] ?? "";
-    const description = html.match(/<meta name="description" content="([^"]*)"/)?.[1] ?? "";
+  // Длину title и description проверяет seo.test.ts: бренды не всегда
+  // помещаются в title, поэтому они обязательны в description.
+  it("title — запрос и Home Assistant, description — с брендами", () => {
+    const title = decode(html.match(/<title>([^<]*)<\/title>/)?.[1] ?? "");
+    const description = decode(html.match(/<meta name="description" content="([^"]*)"/)?.[1] ?? "");
 
     expect(page).toBeDefined();
-    expect(decode(title).startsWith(recipe.seo)).toBe(true);
-    for (const text of [title, description]) {
-      expect(text).toMatch(/Home Assistant/);
-      expect(text).toMatch(/Дом\.ру/);
-      expect(text).toMatch(/Электронн/);
-    }
-    // Длиннее поисковики обрезают сниппет на полуслове.
-    expect(decode(description).length).toBeLessThanOrEqual(200);
+    expect(title.startsWith(`${recipe.seo} — `)).toBe(true);
+    expect(title).toMatch(/Home Assistant$/);
+    expect(description).toMatch(/Home Assistant/);
+    expect(description).toMatch(/Дом\.ру/);
+    expect(description).toMatch(/Электронн/);
   });
 
   it("H1 — заголовок сценария, под ним его объяснение", () => {
