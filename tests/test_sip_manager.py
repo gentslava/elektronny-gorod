@@ -102,6 +102,7 @@ async def test_register_and_hold_uses_official_app_registration_profile() -> Non
     assert protocol_cls.call_args.kwargs["fcm_call_id"] == "FCM-CALL"
     assert protocol_cls.call_args.kwargs["accept_sdp"] is True
     assert protocol_cls.call_args.kwargs["include_contact_transport"] is False
+    assert protocol_cls.call_args.kwargs["push_app_id"] == "erth"
 
 
 @pytest.mark.parametrize(
@@ -448,3 +449,66 @@ async def test_async_answer_fallback_cancel_releases_held() -> None:
 
     assert mgr._held is None
     held.release.assert_called_once()
+
+
+class _WireTransport:
+    """UDP-транспорт, который только записывает отправленные датаграммы."""
+
+    def __init__(self) -> None:
+        self.sent: list[bytes] = []
+
+    def get_extra_info(self, name: str):
+        return ("192.0.2.2", 5066) if name == "sockname" else None
+
+    def sendto(self, data: bytes, addr: tuple | None = None) -> None:
+        self.sent.append(data)
+
+    def close(self) -> None:
+        pass
+
+
+@pytest.mark.parametrize(
+    ("brand_code", "app_id"),
+    [("ntk", "com.novotelecom.domophone"), ("erth", "erth")],
+)
+async def test_register_on_the_wire_carries_the_app_of_the_manager(
+    brand_code: str, app_id: str
+) -> None:
+    """`push_app_id` менеджера доходит до байтов REGISTER (A-156).
+
+    Протокол настоящий: проверяется не аргумент конструктора, а то, что
+    ушло в сокет. Регистратор не отвечает — hold отменяется по таймауту,
+    но REGISTER к этому моменту уже отправлен.
+    """
+    wire = _WireTransport()
+
+    async def _open_endpoint(factory, **_kwargs):
+        protocol = factory()
+        protocol.connection_made(wire)
+        return wire, protocol
+
+    loop = asyncio.get_running_loop()
+    with patch(
+        "custom_components.elektronny_gorod.sip.manager.socket.gethostbyname",
+        return_value="192.0.2.1",
+    ), patch(
+        "custom_components.elektronny_gorod.sip.manager._outbound_ip",
+        return_value="192.0.2.2",
+    ), patch(
+        "custom_components.elektronny_gorod.sip.manager.REGISTER_TIMEOUT", 0.01
+    ), patch.object(
+        loop, "create_datagram_endpoint", AsyncMock(side_effect=_open_endpoint)
+    ):
+        manager = SipManager(fcm_token="FCM", push_app_id=app_id)
+        held = await manager.register_and_hold(
+            AsyncMock(
+                return_value={"login": "user", "password": "secret", "realm": "sip.test"}
+            ),
+            fcm_call_id="FCM-CALL",
+        )
+
+    assert held is False
+    register = wire.sent[0].decode()
+    assert register.startswith("REGISTER ")
+    contact = next(line for line in register.split("\r\n") if line.startswith("Contact:"))
+    assert f";app-id={app_id};pn-type=google;" in contact
