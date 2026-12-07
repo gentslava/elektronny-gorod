@@ -2,10 +2,10 @@
 
 # Dom.ru and Elektronny Gorod Intercom for Home Assistant
 
-A free, open-source integration that brings **intercoms, cameras and locks** from Dom.ru (ER-Telecom, the Umnyy Dom.ru app) and Elektronny Gorod (Novotelecom, the My Home app) into Home Assistant. When a guest rings the doorbell you instantly see the video, hear the audio, talk back and open the door with a single tap, even when you're away from home. Installs through HACS; there is no need to pick the operator.
+A free, open-source integration that brings **intercoms, cameras and locks** from Dom.ru (ER-Telecom, the Umnyy Dom.ru app) and Elektronny Gorod (Novotelecom, the My Home app) into Home Assistant. When a guest rings the doorbell you instantly see the video, hear the audio, talk back and open the door with a single tap, even when you're away from home. Installs in a couple of clicks from the Home Assistant Marketplace; there is no need to pick the operator.
 
 <p>
-  <a href="https://hacs.xyz"><img src="https://img.shields.io/badge/HACS-Default-41BDF5" alt="HACS Default"/></a>
+  <a href="https://www.home-assistant.io/integrations/marketplace/"><img src="https://img.shields.io/badge/Marketplace-Home%20Assistant-41BDF5" alt="Home Assistant Marketplace"/></a>
   <img src="https://img.shields.io/github/v/release/gentslava/domru-elektronny-gorod?label=release&color=blue" alt="Release"/>
   <img src="https://img.shields.io/badge/Home%20Assistant-2026.12%2B-blue?logo=home-assistant" alt="Home Assistant"/>
   <img src="https://img.shields.io/github/license/gentslava/domru-elektronny-gorod?color=green" alt="License"/>
@@ -71,7 +71,7 @@ The integration mirrors the APIs of the official My Home and Umnyy Dom.ru apps: 
 - **Honest errors:** the lock, answering a call and do-not-disturb report failures, and a token revoked by the operator leads to a re-authentication prompt instead of removing the integration.
 - **SMS sign-in like the app:** the form names the reason for a refusal — wrong code, rate limit, maintenance, operator refusal, no connection.
 
-To upgrade: first update Home Assistant to 2026.12.0 or newer, then the integration through HACS, and restart. Re-authentication is not required. All changes, breaking changes and what was verified are in [`docs/releases/5.0.0.md`](docs/releases/5.0.0.md).
+To upgrade: first update Home Assistant to 2026.12.0 or newer, then the integration through the Marketplace, and restart. Re-authentication is not required. All changes, breaking changes and what was verified are in [`docs/releases/5.0.0.md`](docs/releases/5.0.0.md).
 
 ## What was in 4.1.0
 
@@ -98,6 +98,12 @@ The full overview of features introduced in 4.0.0, their limitations, and initia
 
 ## Installation
 
+### Via the Marketplace
+
+<a href="https://my.home-assistant.io/redirect/hacs_repository/?owner=gentslava&repository=domru-elektronny-gorod&category=integration" target="_blank"><img src="https://my.home-assistant.io/badges/hacs_repository.svg" alt="Open your Home Assistant instance and open a repository inside the Marketplace." /></a>
+
+Since Home Assistant 2026.11, HACS is built into Home Assistant as the **Marketplace**: go to **Settings → Marketplace**, search for "Дом.ру и Электронный город" (Dom.ru and Elektronny Gorod) and install it. The integration setup opens right away, no restart needed; updates still apply after a restart.
+
 ### Manually
 
 Copy the `custom_components/elektronny_gorod` directory to your Home Assistant `config/custom_components` directory.
@@ -108,10 +114,6 @@ cp -r domru-elektronny-gorod/custom_components/elektronny_gorod YOUR_HASS_CONFIG
 ```
 
 Restart Home Assistant.
-
-
-### Via [HACS](https://hacs.xyz/)
-<a href="https://my.home-assistant.io/redirect/hacs_repository/?owner=gentslava&repository=domru-elektronny-gorod&category=integration" target="_blank"><img src="https://my.home-assistant.io/badges/hacs_repository.svg" alt="Open your Home Assistant instance and open a repository inside the Home Assistant Community Store." /></a>
 
 ### Before you start
 
@@ -169,7 +171,7 @@ What happens on removal:
 - the push token is unbound at the operator, so intercom calls stop reaching this Home Assistant;
 - streams named `eg_<camera id>` **stay in the go2rtc configuration** — the integration does not delete them. If go2rtc is used for this integration only, those entries can be removed from `go2rtc.yaml` by hand.
 
-To remove the integration itself rather than one account: open "Дом.ру и Электронный город" (Dom.ru and Elektronny Gorod) in HACS and choose "Remove", or delete the `custom_components/elektronny_gorod` directory for a manual install. Restart Home Assistant afterwards.
+To remove the integration itself rather than one account: open "Дом.ру и Электронный город" (Dom.ru and Elektronny Gorod) in the Marketplace and remove it, or delete the `custom_components/elektronny_gorod` directory for a manual install. Restart Home Assistant afterwards.
 
 ## Features
 
@@ -194,7 +196,7 @@ Entity types created: `camera` (regular and active-call video), `lock` (open the
 > **go2rtc:** The integration can use an existing
 > [go2rtc](https://github.com/AlexxIT/go2rtc) instance. If you do not have one,
 > the easiest option is to install
-> [WebRTC Camera](https://github.com/AlexxIT/WebRTC) through HACS: the component
+> [WebRTC Camera](https://github.com/AlexxIT/WebRTC) through the Marketplace: the component
 > downloads and runs go2rtc inside Home Assistant automatically.
 
 ## Camera connection via go2rtc
@@ -219,11 +221,11 @@ You can use an existing go2rtc instance, such as an add-on, container or server 
 
 For a separate container or server, use a hostname or local IP address that is reachable from Home Assistant. Use `127.0.0.1` only when go2rtc runs in the same environment as Home Assistant Core.
 
-#### If you do not have go2rtc: install WebRTC Camera through HACS
+#### If you do not have go2rtc: install WebRTC Camera through the Marketplace
 
 [WebRTC Camera](https://github.com/AlexxIT/WebRTC) downloads and runs its own go2rtc automatically, so you do not need a separate add-on or a manually installed binary:
 
-1. Open **HACS → Integrations**, search for **WebRTC**, and install the component.
+1. Open **Settings → Marketplace**, search for **WebRTC**, and install the component.
 2. Restart Home Assistant.
 3. Open **Settings → Devices & services → Add integration → WebRTC**.
 4. Enable go2rtc in the integration settings for your operator account and keep the default address `http://127.0.0.1:1984`.
@@ -330,7 +332,7 @@ Alice announces which door is ringing and plays a ringtone until the door is ope
 
 Requirements:
 
-1. The [Yandex.Station](https://github.com/AlexxIT/YandexStation) integration (HACS) with the speaker in local mode, so it can play a file by URL.
+1. The [Yandex.Station](https://github.com/AlexxIT/YandexStation) integration (from the Marketplace) with the speaker in local mode, so it can play a file by URL.
 2. A ringtone: any mp3 at `/config/www/doorbell_ring.mp3`, about a minute long; the call ends earlier on its own. The speaker downloads it from `http://YOUR_HA_IP:8123/local/doorbell_ring.mp3`, so use the Home Assistant address in your local network.
 3. Two scenarios in the "Дом с Алисой" app. For each one: Scenarios → +, "If" — "Phrase", "Then" — your speaker → "Run command" with the text `ничего не делай` ("do nothing"). The command then reaches Home Assistant silently as a `yandex_scenario` event. The scenario name must match the name in the automation:
    - «Домофон открыть» — phrases «открой», «открой дверь», «открывай»;

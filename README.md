@@ -2,10 +2,10 @@
 
 # Домофон Дом.ру и Электронный город для Home Assistant
 
-Бесплатная интеграция с открытым кодом подключает **домофоны, камеры и замки** Дом.ру (ЭР-Телеком, приложение «Умный Дом.ру») и Электронного города (Новотелеком, приложение «Мой Дом») к Home Assistant. Гость позвонил в дверь — вы мгновенно видите видео, слышите звук, отвечаете голосом и открываете дверь одним касанием, даже если вы не дома. Установка через HACS, оператора выбирать не нужно.
+Бесплатная интеграция с открытым кодом подключает **домофоны, камеры и замки** Дом.ру (ЭР-Телеком, приложение «Умный Дом.ру») и Электронного города (Новотелеком, приложение «Мой Дом») к Home Assistant. Гость позвонил в дверь — вы мгновенно видите видео, слышите звук, отвечаете голосом и открываете дверь одним касанием, даже если вы не дома. Установка в пару кликов через Marketplace Home Assistant, оператора выбирать не нужно.
 
 <p>
-  <a href="https://hacs.xyz"><img src="https://img.shields.io/badge/HACS-Default-41BDF5" alt="HACS Default"/></a>
+  <a href="https://www.home-assistant.io/integrations/marketplace/"><img src="https://img.shields.io/badge/Marketplace-Home%20Assistant-41BDF5" alt="Home Assistant Marketplace"/></a>
   <img src="https://img.shields.io/github/v/release/gentslava/domru-elektronny-gorod?label=release&color=blue" alt="Release"/>
   <img src="https://img.shields.io/badge/Home%20Assistant-2026.12%2B-blue?logo=home-assistant" alt="Home Assistant"/>
   <img src="https://img.shields.io/github/license/gentslava/domru-elektronny-gorod?color=green" alt="License"/>
@@ -71,7 +71,7 @@
 - **Честные ошибки:** замок, ответ на звонок и «не беспокоить» сообщают о неудаче, а отозванный оператором токен приводит к уведомлению «Войти заново» вместо удаления интеграции.
 - **Вход по SMS как в приложении:** форма называет причину отказа — неверный код, лимит, плановые работы, отказ оператора, нет связи.
 
-Как обновиться: сначала Home Assistant до 2026.12.0 или новее, затем интеграция через HACS и перезапуск. Переавторизация не нужна. Все изменения, breaking changes и что проверено — в [`docs/releases/5.0.0.md`](docs/releases/5.0.0.md).
+Как обновиться: сначала Home Assistant до 2026.12.0 или новее, затем интеграция через Marketplace и перезапуск. Переавторизация не нужна. Все изменения, breaking changes и что проверено — в [`docs/releases/5.0.0.md`](docs/releases/5.0.0.md).
 
 ## Что было в 4.1.0
 
@@ -98,6 +98,12 @@
 
 ## Установка
 
+### Через Marketplace
+
+<a href="https://my.home-assistant.io/redirect/hacs_repository/?owner=gentslava&repository=domru-elektronny-gorod&category=integration" target="_blank"><img src="https://my.home-assistant.io/badges/hacs_repository.svg" alt="Откройте ваш экземпляр Home Assistant и откройте репозиторий в Marketplace." /></a>
+
+С Home Assistant 2026.11 бывший HACS встроен в Home Assistant как **Marketplace**: **Настройки → Marketplace**, найдите «Дом.ру и Электронный город» и установите. Сразу откроется настройка интеграции, перезапуск не нужен; обновления пока применяются после перезапуска.
+
 ### Вручную
 
 Скопируйте директорию `custom_components/elektronny_gorod` в директорию `config/custom_components` вашего Home Assistant.
@@ -108,10 +114,6 @@ cp -r domru-elektronny-gorod/custom_components/elektronny_gorod YOUR_HASS_CONFIG
 ```
 
 Перезапустите Home Assistant.
-
-
-### Через [HACS](https://hacs.xyz/)
-<a href="https://my.home-assistant.io/redirect/hacs_repository/?owner=gentslava&repository=domru-elektronny-gorod&category=integration" target="_blank"><img src="https://my.home-assistant.io/badges/hacs_repository.svg" alt="Откройте ваш экземпляр Home Assistant и откройте репозиторий в магазине Home Assistant Community." /></a>
 
 ### Что нужно до начала
 
@@ -169,7 +171,7 @@ go2rtc не обязателен. Без него камеры работают,
 - push-токен отвязывается у оператора, звонки в домофон перестают приходить на этот Home Assistant;
 - потоки вида `eg_<идентификатор камеры>` **остаются в конфигурации go2rtc** — интеграция их не удаляет. Если go2rtc используется только для неё, эти строки можно убрать вручную из `go2rtc.yaml`.
 
-Чтобы убрать саму интеграцию, а не только учётную запись: в HACS откройте «Дом.ру и Электронный город» и выберите «Удалить», либо, при ручной установке, удалите директорию `custom_components/elektronny_gorod`. После этого перезапустите Home Assistant.
+Чтобы убрать саму интеграцию, а не только учётную запись: в Marketplace откройте «Дом.ру и Электронный город» и удалите её, либо, при ручной установке, удалите директорию `custom_components/elektronny_gorod`. После этого перезапустите Home Assistant.
 
 ## Возможности
 
@@ -194,7 +196,7 @@ go2rtc не обязателен. Без него камеры работают,
 > **go2rtc:** Интеграция может использовать уже работающий экземпляр
 > [go2rtc](https://github.com/AlexxIT/go2rtc). Если его ещё нет, самый простой
 > вариант — установить [WebRTC Camera](https://github.com/AlexxIT/WebRTC) через
-> HACS: компонент сам загрузит и запустит go2rtc внутри Home Assistant.
+> Marketplace: компонент сам загрузит и запустит go2rtc внутри Home Assistant.
 
 ## Подключение камер через go2rtc
 
@@ -217,11 +219,11 @@ go2rtc не обязателен. Без него камеры работают,
 
 Для отдельного контейнера или сервера используйте его имя хоста либо локальный IP-адрес, доступный из Home Assistant. Адрес `127.0.0.1` подходит только тогда, когда go2rtc запущен в том же окружении, что и Home Assistant Core.
 
-#### Если go2rtc ещё нет: WebRTC Camera через HACS
+#### Если go2rtc ещё нет: WebRTC Camera через Marketplace
 
 [WebRTC Camera](https://github.com/AlexxIT/WebRTC) автоматически загружает и запускает собственный go2rtc, поэтому отдельный add-on или ручная установка бинарного файла не нужны:
 
-1. Откройте **HACS → Интеграции**, найдите **WebRTC** и установите компонент.
+1. Откройте **Настройки → Marketplace**, найдите **WebRTC** и установите компонент.
 2. Перезапустите Home Assistant.
 3. Откройте **Настройки → Устройства и службы → Добавить интеграцию → WebRTC**.
 4. В настройках интеграции включите go2rtc и оставьте стандартный адрес `http://127.0.0.1:1984`.
@@ -328,7 +330,7 @@ automation:
 
 Что нужно:
 
-1. Интеграция [Yandex.Station](https://github.com/AlexxIT/YandexStation) (HACS) с колонкой в локальном режиме: так она проигрывает файл по ссылке.
+1. Интеграция [Yandex.Station](https://github.com/AlexxIT/YandexStation) (из Marketplace) с колонкой в локальном режиме: так она проигрывает файл по ссылке.
 2. Мелодия вызова — любой mp3 в `/config/www/doorbell_ring.mp3`. Длина около минуты; вызов сам заканчивается раньше. Колонка скачивает её по адресу `http://YOUR_HA_IP:8123/local/doorbell_ring.mp3`, поэтому нужен адрес Home Assistant в локальной сети.
 3. Два сценария в приложении «Дом с Алисой». Для каждого: «Сценарии → +», в «Если» — «Фраза», в «Тогда» — ваша колонка → «Выполнить команду» с текстом `ничего не делай`. Так команда беззвучно уходит в Home Assistant событием `yandex_scenario`. Имя сценария должно совпадать с именем в автоматизации:
    - «Домофон открыть» — фразы «открой», «открой дверь», «открывай»;
