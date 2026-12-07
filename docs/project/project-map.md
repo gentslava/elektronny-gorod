@@ -121,7 +121,8 @@ elektronny-gorod/
 │   ├── prerelease.yaml            ← PR pre-release: сборка zip в артефакт (pull_request)
 │   ├── prerelease-publish.yaml    ← публикация pre-release `pr-N` (workflow_run)
 │   ├── prerelease-cleanup.yaml    ← удаление pre-release при закрытии PR
-│   └── website.yml                ← build + GitHub Pages deploy
+│   ├── website.yml                ← build + деплой сайта в корень gh-pages
+│   └── website-preview.yml        ← предпросмотр сайта PR в gh-pages/pr-preview/pr-N/
 │
 ├── .agents/                       ← canonical cross-tool contracts
 │   ├── roles/                     ← полные role contracts
@@ -309,7 +310,8 @@ elektronny-gorod/
 | [`prerelease-publish.yaml`](../../.github/workflows/prerelease-publish.yaml) | завершение `PR Pre-Release` | публикует pre-release `pr-N`; запуск для внешнего fork-PR требует одобрения |
 | [`prerelease-cleanup.yaml`](../../.github/workflows/prerelease-cleanup.yaml) | PR closed (не из форка) | удаляет pre-release и тег `pr-N`; пререлиз форка — вручную |
 | [`release.yaml`](../../.github/workflows/release.yaml) | release published | zip + GH release + автокоммит версии |
-| [`website.yml`](../../.github/workflows/website.yml) | push `master` с `website/**` / dispatch | typecheck + Vitest + Vite build → GitHub Pages |
+| [`website.yml`](../../.github/workflows/website.yml) | push `master` с `website/**` / релиз / dispatch | typecheck + Vitest + Vite build → корень ветки `gh-pages` (GitHub Pages), `pr-preview/` не трогает |
+| [`website-preview.yml`](../../.github/workflows/website-preview.yml) | PR с `website/**` (включая draft; не из форка) | typecheck + Vitest + сборка с `noindex` → `gh-pages/pr-preview/pr-N/`, ссылка в комментарии PR; удаление при закрытии PR |
 
 Backend, integration frontend и website checks настроены; состав suite и инварианты ведутся в [`testing/strategy.md`](../testing/strategy.md), текущие числа даёт CI.
 

@@ -59,7 +59,7 @@ Quality gates:
 | Краткий английский обзор | [`info.md`](../../info.md), производен от README и release notes; текущий HACS его не показывает — карточка репозитория в HACS рендерит `README.md` | разработчик | читатель репозитория |
 | Контент продуктового сайта | [`website/index.html`](../../website/index.html) + [`website/src/data/*`](../../website/src/data/) | разработчик сайта | GitHub Pages visitor |
 | Версия и release link сайта | [`manifest.json:version`](../../custom_components/elektronny_gorod/manifest.json#L18) + latest `docs/releases/X.Y.Z.md`; производные поля перечислены в [`website/docs/sync.md`](../../website/docs/sync.md) | release/docs owner | `website/index.html`, `website/src/data/project.ts` |
-| Публикация продуктового сайта | [`.github/workflows/website.yml`](../../.github/workflows/website.yml) | GitHub Actions | GitHub Pages |
+| Публикация продуктового сайта | [`.github/workflows/website.yml`](../../.github/workflows/website.yml), предпросмотр PR — [`.github/workflows/website-preview.yml`](../../.github/workflows/website-preview.yml) | GitHub Actions → ветка `gh-pages` | GitHub Pages |
 | Общий agent contract | [`AGENTS.md`](../../AGENTS.md) | Lead Architect | все agents и adapters |
 | Agent roles | [`.agents/roles/*.md`](../../.agents/roles/) | owner роли | Claude/Codex adapters |
 | Engineering/process rules | [`.agents/rules/*.md`](../../.agents/rules/) | owner правила | все agents |
