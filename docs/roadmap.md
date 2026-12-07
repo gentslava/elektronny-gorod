@@ -306,7 +306,7 @@ Quality gates:
 - [x] Производитель устройств — оператор адреса по `place.operatorId`: «Дом.ру» или «Электронный город».
 - [x] PR с именем влить непосредственно перед тегом 5.0 — [PR #125](https://github.com/gentslava/domru-elektronny-gorod/pull/125), merge `187d970`.
 - [x] Репозиторий переименован в `domru-elektronny-gorod`; ссылки, адрес сайта и переадресации старых адресов — сделаны.
-- [ ] После релиза — PR в `hacs/default`, `git remote set-url` в клонах, ресурс нового адреса в Google Search Console (чек-лист ADR-0017).
+- [ ] После релиза — PR в `hacs/default`, `git remote set-url` в клонах, подтверждение корня хоста в Google Search Console (чек-лист ADR-0017).
 - [ ] Bridge: имя образа и App по §4 ADR-0017 до первой публикации; GitHub Releases для Bridge в этом репозитории не выпускаются.
 
 ## Принципы

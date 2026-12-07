@@ -104,7 +104,7 @@
 
 ```bash
 git clone https://github.com/gentslava/domru-elektronny-gorod.git
-cp -r elektronny-gorod/custom_components/elektronny_gorod YOUR_HASS_CONFIG_DIR/custom_components/
+cp -r domru-elektronny-gorod/custom_components/elektronny_gorod YOUR_HASS_CONFIG_DIR/custom_components/
 ```
 
 Перезапустите Home Assistant.

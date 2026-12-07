@@ -48,7 +48,7 @@
 
 ## Кабинеты поисковиков
 
-**Google Search Console** подтверждена HTML-файлом `public/google55c1f013ef2e75d1.html` (ресурс-префикс `https://gentslava.github.io/domru-elektronny-gorod/`). Файл копируется в корень сборки как есть и в `sitemap.xml` не попадает. **Удалять или переименовывать его нельзя:** Google периодически перепроверяет файл, и без него права в Search Console слетят. Поэтому `VERIFICATION.google` пуст — мета-тег не нужен.
+**Google Search Console** подтверждается HTML-файлом `google55c1f013ef2e75d1.html` на корне хоста: ресурс-префикс `https://gentslava.github.io/` покрывает и адрес проекта, файл лежит в корневом репозитории `gentslava.github.io`. Прежний ресурс-префикс `https://gentslava.github.io/elektronny-gorod/` подтверждался копией `public/google55c1f013ef2e75d1.html`: она копируется в корень сборки как есть и в `sitemap.xml` не попадает. **Удалять или переименовывать его нельзя:** Google периодически перепроверяет файл, и без него права в Search Console слетят. Поэтому `VERIFICATION.google` пуст — мета-тег не нужен.
 
 **Корень хоста** — отдельный репозиторий [`gentslava.github.io`](https://github.com/gentslava/gentslava.github.io): Яндекс.Вебмастер и `robots.txt` работают только с корня хоста, а не с подпапки проекта. В нём лежат:
 
