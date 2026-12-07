@@ -50,7 +50,7 @@ const input = Object.fromEntries(
 
 export default defineConfig({
   // Относительная база: сайт работает и на своём домене, и в подпапке
-  // GitHub Pages (gentslava.github.io/elektronny-gorod/).
+  // GitHub Pages (gentslava.github.io/domru-elektronny-gorod/).
   base: "./",
   // Порядок значим: SEO-плагин вставляет JSON-LD с плейсхолдерами версий,
   // плагин версий подставляет их и проверяет, что ничего не осталось.

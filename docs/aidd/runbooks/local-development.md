@@ -37,7 +37,7 @@ Quality gates:
 ### 1. Клонировать репо
 
 ```bash
-git clone https://github.com/gentslava/HA-ElektronnyGorod.git elektronny-gorod
+git clone https://github.com/gentslava/domru-elektronny-gorod.git elektronny-gorod
 cd elektronny-gorod
 ```
 

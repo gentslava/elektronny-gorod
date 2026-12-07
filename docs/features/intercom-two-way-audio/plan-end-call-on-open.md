@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** открытие двери звонящей панели и «Отклонить» в HA останавливают звонок на самой панели, а не только гасят экран HA ([#98](https://github.com/gentslava/elektronny-gorod/issues/98), [A-120](../../audit/project-audit.md)).
+**Goal:** открытие двери звонящей панели и «Отклонить» в HA останавливают звонок на самой панели, а не только гасят экран HA ([#98](https://github.com/gentslava/domru-elektronny-gorod/issues/98), [A-120](../../audit/project-audit.md)).
 
 **Architecture:** панель отпускает вызов только после `200 OK` какого-либо ответвления, поэтому держимый вызов завершается последовательностью `200 OK` → ждать `ACK` → `BYE` (новый `SipManager.async_end`). Сервис `hangup` переходит на неё; замок после успешного открытия шлёт dispatcher-сигнал, контроллер завершает вызов, если звонит та же панель. Тихий `release` остаётся для путей, где вызов уже закончен в другом месте или интеграция выгружается.
 

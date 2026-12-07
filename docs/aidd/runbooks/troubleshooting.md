@@ -95,7 +95,7 @@ Quality gates:
 
 ## Когда эскалировать
 
-- Если симптом не покрыт выше — issue в [GitHub](https://github.com/gentslava/HA-ElektronnyGorod/issues).
+- Если симптом не покрыт выше — issue в [GitHub](https://github.com/gentslava/domru-elektronny-gorod/issues).
 - Перед открытием issue — поискать существующие открытые.
 
 ## Что не помогает пользователю

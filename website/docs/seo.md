@@ -48,11 +48,11 @@
 
 ## Кабинеты поисковиков
 
-**Google Search Console** подтверждена HTML-файлом `public/google55c1f013ef2e75d1.html` (ресурс-префикс `https://gentslava.github.io/elektronny-gorod/`). Файл копируется в корень сборки как есть и в `sitemap.xml` не попадает. **Удалять или переименовывать его нельзя:** Google периодически перепроверяет файл, и без него права в Search Console слетят. Поэтому `VERIFICATION.google` пуст — мета-тег не нужен.
+**Google Search Console** подтверждена HTML-файлом `public/google55c1f013ef2e75d1.html` (ресурс-префикс `https://gentslava.github.io/domru-elektronny-gorod/`). Файл копируется в корень сборки как есть и в `sitemap.xml` не попадает. **Удалять или переименовывать его нельзя:** Google периодически перепроверяет файл, и без него права в Search Console слетят. Поэтому `VERIFICATION.google` пуст — мета-тег не нужен.
 
 **Корень хоста** — отдельный репозиторий [`gentslava.github.io`](https://github.com/gentslava/gentslava.github.io): Яндекс.Вебмастер и `robots.txt` работают только с корня хоста, а не с подпапки проекта. В нём лежат:
 
-- `robots.txt` — разрешает обход и указывает `Sitemap: https://gentslava.github.io/elektronny-gorod/sitemap.xml`;
+- `robots.txt` — разрешает обход и указывает `Sitemap: https://gentslava.github.io/domru-elektronny-gorod/sitemap.xml`;
 - `yandex_bdee252d909ceab3.html` — подтверждение прав в Яндекс.Вебмастере на `gentslava.github.io`. **Удалять или переименовывать его нельзя**, по той же причине, что и файл Google;
 - `index.html` — страница проектов со ссылками на главную и обе страницы операторов, чтобы роботы находили их и с корня хоста.
 - `favicon.ico`, `icon-192.png`, `apple-touch-icon.png` и разметка `WebSite` с названием «Домофон в Home Assistant». **Иконку и название сайта в выдаче Google берёт только с главной хоста**, иконка из подпапки проекта не используется, SVG не поддерживается. Без них выдача показывала глобус и «GitHub Pages documentation». Иконки — растровые копии `public/favicon.svg`; `og:site_name` страниц проекта совпадает с названием.
