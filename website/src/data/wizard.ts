@@ -5,7 +5,6 @@ import { project } from "./project";
 
 export type WizardAnswers = {
   hasHA?: "yes" | "no";
-  hasHACS?: "yes" | "no" | "what";
   wantAudio?: "yes" | "no";
   wantTalk?: "yes" | "no";
   hasHTTPS?: "yes" | "no" | "dontknow";
@@ -31,17 +30,6 @@ export const QUESTIONS: WizardQuestion[] = [
       { value: "no", label: "Нет" },
     ],
     visible: () => true,
-  },
-  {
-    id: "hasHACS",
-    title: "HACS установлен?",
-    hint: "HACS — каталог дополнений для Home Assistant. Через него устанавливается интеграция.",
-    options: [
-      { value: "yes", label: "Да" },
-      { value: "no", label: "Нет" },
-      { value: "what", label: "Не знаю" },
-    ],
-    visible: (a) => a.hasHA === "yes",
   },
   {
     id: "wantAudio",
@@ -107,11 +95,7 @@ export function visibleQuestions(a: WizardAnswers): WizardQuestion[] {
 
 /** Пока ветка не выбрана, прогресс учитывает её возможные вопросы. */
 export function progressQuestions(a: WizardAnswers): WizardQuestion[] {
-  return visibleQuestions({
-    ...a,
-    hasHA: a.hasHA ?? "yes",
-    wantTalk: a.wantTalk ?? "yes",
-  });
+  return visibleQuestions({ ...a, wantTalk: a.wantTalk ?? "yes" });
 }
 
 export function isComplete(a: WizardAnswers): boolean {
@@ -133,28 +117,17 @@ export function buildPlan(a: WizardAnswers): WizardPlan {
     });
   }
 
-  if (a.hasHA === "no" || a.hasHACS === "no" || a.hasHACS === "what") {
-    steps.push({
-      title: "Установите HACS",
-      detail:
-        a.hasHACS === "what"
-          ? "HACS — каталог дополнений внутри Home Assistant. Его нужно установить один раз. Потом обновления можно ставить из интерфейса."
-          : "Установите HACS по официальной инструкции. Это нужно сделать один раз. Потом обновления можно ставить из интерфейса.",
-      link: { href: project.hacsDocs, label: "Инструкция HACS" },
-    });
-  }
-
   steps.push({
-    title: "Добавьте интеграцию в HACS",
+    title: "Установите интеграцию из Marketplace",
     detail:
-      "Кнопка откроет ваш Home Assistant с уже подставленным репозиторием. Установите интеграцию и перезапустите Home Assistant.",
-    link: { href: project.hacsDeepLink, label: "Открыть в HACS" },
+      "Marketplace — каталог дополнений внутри Home Assistant: Настройки → Marketplace, раздел виден администратору. Кнопка откроет в нём страницу интеграции. Установите её — перезапуск не нужен, сразу откроется настройка.",
+    link: { href: project.marketplaceDeepLink, label: "Открыть в Marketplace" },
   });
 
   steps.push({
     title: "Войдите в аккаунт Дом.ру или Электронного города",
     detail:
-      "Откройте Настройки → Устройства и службы → Добавить интеграцию → «Дом.ру и Электронный город». Введите номер телефона или договора. Затем выберите договор и введите код из СМС. Если у вас задан пароль, вместо выбора договора и СМС понадобится он. Логин и код вводятся только внутри вашего Home Assistant — сайт их не видит.",
+      "В открывшейся настройке введите номер телефона или договора. Затем выберите договор и введите код из СМС. Если у вас задан пароль, вместо выбора договора и СМС понадобится он. Если окно закрылось, кнопка ниже откроет его снова. Логин и код вводятся только внутри вашего Home Assistant — сайт их не видит.",
     link: { href: project.configFlowDeepLink, label: "Открыть настройку" },
   });
 
@@ -220,7 +193,7 @@ export function buildPlan(a: WizardAnswers): WizardPlan {
 
   notes.push(
     "Дом.ру и Электронный город работают одинаково — выбирать оператора не нужно. В один Home Assistant можно добавить несколько аккаунтов и договоров.",
-    "Обновления приходят через HACS. После обновления перенастраивать интеграцию не нужно.",
+    "Обновления приходят через Marketplace и применяются после перезапуска Home Assistant. Перенастраивать интеграцию не нужно.",
   );
 
   return { steps, unlocks, notes, skipped };

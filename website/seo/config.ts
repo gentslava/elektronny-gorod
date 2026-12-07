@@ -68,7 +68,7 @@ export const SOFTWARE_APPLICATION = {
   description:
     "Открытая интеграция домофонов, камер и замков Дом.ру (ЭР-Телеком, приложение «Умный Дом.ру») и Электронного города (Новотелеком, приложение «Мой Дом») с Home Assistant: событие звонка в реальном времени, видео и разговор с гостем, открытие двери, история вызовов, архив камер, баланс.",
   keywords:
-    "домофон, Home Assistant, Дом.ру, Умный Дом.ру, ЭР-Телеком, domru, Электронный город, Мой Дом, Новотелеком, HACS, видеодомофон, умный дом",
+    "домофон, Home Assistant, Дом.ру, Умный Дом.ру, ЭР-Телеком, domru, Электронный город, Мой Дом, Новотелеком, Marketplace, HACS, видеодомофон, умный дом",
   operatingSystem: "Home Assistant %MIN_HA%+",
   applicationCategory: "SmartHomeApplication",
   softwareVersion: "%APP_VERSION%",

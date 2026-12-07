@@ -59,11 +59,11 @@
 - **Паттерн demo harness** из `frontend/demo/index.html`: заглушки `ha-card` + `ha-camera-stream`, mock `hass`, фазы `idle|ringing|connecting|active|ended|error`.
 - Гостевое фото `pencil/images/generated-*.png` — сгенерированное, без PII.
 - Demo-стенды `frontend/demo/index.html` и `history.html` — источник скриншотов экрана звонка и истории в обеих темах (см. `sync.md`).
-- Официальные deep links my.home-assistant.io (HACS repository, config flow) — уже используются в README.
+- Официальные deep links my.home-assistant.io (`hacs_repository`, config flow) — уже используются в README. С Home Assistant 2026.11 кнопка `hacs_repository` открывает репозиторий во встроенном Marketplace.
 
 ### Сегменты пользователей → задачи сайта
 
-1. **HA-пользователь с HACS** → мгновенный CTA «Установить в HACS», deep link.
+1. **HA-пользователь** → мгновенный CTA «Установить через Marketplace», deep link. С Home Assistant 2026.11 HACS встроен в ядро как Marketplace, отдельно его не ставят, поэтому мастер про HACS не спрашивает.
 2. **Новичок с домофоном** → объяснение «что это» за 5 секунд, мастер установки от нуля («нет Home Assistant» — честный ответ, что нужно сначала).
 3. **Продвинутый** → advanced-слой: события, сервисы, SIP, go2rtc, RTSP, сущности.
 4. **Владелец настенной панели** → сцена wall-panel, blueprint-ы экрана вызова.

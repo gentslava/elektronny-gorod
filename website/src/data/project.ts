@@ -27,13 +27,13 @@ export const project = {
     "https://github.com/gentslava/domru-elektronny-gorod/blob/master/docs/features/mobile-app-parity/history-card.md",
   releaseNotesLatest: `https://github.com/gentslava/domru-elektronny-gorod/blob/master/docs/releases/${manifest.version}.md`,
   // Официальные deep links my.home-assistant.io — уже используются в README.
-  hacsDeepLink:
+  // Кнопка hacs_repository открывает репозиторий в Marketplace Home Assistant.
+  marketplaceDeepLink:
     "https://my.home-assistant.io/redirect/hacs_repository/?owner=gentslava&repository=domru-elektronny-gorod&category=integration",
   configFlowDeepLink:
     "https://my.home-assistant.io/redirect/config_flow_start/?domain=elektronny_gorod",
   boosty: "https://boosty.to/gentslava",
   yoomoney: "https://yoomoney.ru/to/410011558436973",
-  hacsDocs: "https://hacs.xyz/docs/use/",
   haInstallDocs: "https://www.home-assistant.io/installation/",
   go2rtc: "https://github.com/AlexxIT/go2rtc",
 } as const;

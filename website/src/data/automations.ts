@@ -195,7 +195,7 @@ export const AUTOMATIONS: AutomationRecipe[] = [
       "lock.YOUR_INTERCOM",
     ],
     requires: [
-      "Интеграция Yandex.Station (HACS), колонка в локальном режиме",
+      "Интеграция Yandex.Station (из Marketplace), колонка в локальном режиме",
       "Мелодия вызова в /config/www/doorbell_ring.mp3",
       "Сценарии «Домофон открыть» и «Домофон отбой» в «Доме с Алисой»: фраза → колонка → «Выполнить команду: ничего не делай»",
     ],
