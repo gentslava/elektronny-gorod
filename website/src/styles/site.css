@@ -290,10 +290,22 @@ div.flow-req { margin: 0 0 14px; }
 .ent-more > summary:hover { color: var(--accent); }
 .ent-more > summary:focus-visible { outline-offset: 2px; border-radius: 6px; }
 .ent-more .ent-fill { padding: 4px 0 6px; }
-.ent-fill .ent-hint { margin: 10px 0 0; color: var(--ink-3); font-size: 14px; line-height: 1.5; }
+.ent-hint { margin-top: 10px; color: var(--ink-2); font-size: 14px; line-height: 1.5; }
+.ent-fill .ent-hint p { margin: 8px 0 0; color: inherit; font-size: inherit; }
+.ent-fill .ent-hint .ent-hint-lead { margin: 0; }
+.ent-hint ol { margin: 6px 0 0; padding-left: 20px; display: grid; gap: 4px; }
+.ent-fill .ent-where { margin: 0; color: var(--ink-2); font-size: 13.5px; line-height: 1.45; }
+.ent-suggest { justify-self: start; display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px; max-width: 100%; padding: 6px 10px; border: 0; border-radius: 10px; background: var(--accent-tint); color: var(--accent-strong); font-size: 13.5px; font-weight: 500; text-align: left; }
+.ent-suggest[hidden] { display: none; }
+.ent-suggest code { font-size: 12.5px; overflow-wrap: anywhere; }
+.ent-suggest:hover { color: var(--accent); }
+.ent-suggest:focus-visible { outline-offset: 2px; }
 .ent-fields { display: grid; gap: 12px; margin-top: 14px; }
 .ent-field { display: grid; gap: 6px; min-width: 0; }
-.ent-field label code { color: var(--ink-2); font-size: 12.5px; }
+.ent-field label { display: grid; gap: 2px; min-width: 0; }
+.ent-name { color: var(--ink); font-size: 14.5px; font-weight: 500; line-height: 1.4; }
+.ent-field label code { color: var(--ink-3); font-size: 12px; }
+.ent-field input::placeholder { color: var(--ink-3); opacity: 1; }
 .ent-field input { width: 100%; min-width: 0; padding: 10px 14px; border: 0; border-radius: 12px; background: var(--soft); color: var(--ink); font: 14px/1.4 var(--font-mono); }
 .ent-field input:focus-visible { outline-offset: 0; }
 .ent-field input[aria-invalid="true"] { box-shadow: inset 0 0 0 1.5px var(--danger); }
