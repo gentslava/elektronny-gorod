@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-// Острова в настоящем DOM: прямая ссылка на сценарий и кнопка Marketplace в
-// плане мастера. Чистая логика адреса — в recipe-link.test.ts; здесь
+// Острова в настоящем DOM: прямая ссылка на сценарий, содержимое сценария и
+// кнопка Marketplace в плане мастера. Чистая логика адреса — в recipe-link.test.ts; здесь
 // проверяется, что остров её применяет: открывает строку, отмечает выбор,
 // прокручивает и откликается на смену адреса.
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
@@ -28,14 +28,16 @@ function trackListeners(target: Window | Document): void {
 /** Элементы, к которым прокрутили, по порядку. */
 const scrolledTo = (): Element[] => scroll.mock.contexts as Element[];
 
-function mount(first?: string): void {
-  const attr = first ? ` data-first="${first}"` : "";
+function mount(first?: string, scenarios?: string): void {
+  const attr = (first ? ` data-first="${first}"` : "") + (scenarios ? ` data-scenarios="${scenarios}"` : "");
+  // Статичный список — как его вставляет сборка (seo/scenarios.ts).
+  const list = scenarios ? `<ul class="auto-static"><li><a href="${scenarios}${STATION}/">Станция</a></li></ul>` : "";
   document.body.innerHTML = `
     <main>
       <section id="features"><a id="alice-link" href="#alice">как настроить</a></section>
       <section id="automations"><div class="wrap" data-reveal>
         <h2>Готовые сценарии</h2>
-        <div class="auto-rows" id="auto-rows"${attr}></div>
+        <div class="auto-rows" id="auto-rows"${attr}>${list}</div>
       </div></section>
     </main>`;
 }
@@ -154,6 +156,37 @@ describe("сценарии: смена адреса", () => {
     expect(click.defaultPrevented).toBe(true);
     expect(row(STATION).open).toBe(true);
     expect(scrolledTo()).toContain(heading());
+  });
+});
+
+describe("сценарии: содержимое", () => {
+  it("заменяет статичный список сборки и ведёт на страницы сценариев", () => {
+    mount(STATION, "../scenarios/");
+    initAutomations();
+
+    expect(document.querySelector(".auto-static")).toBeNull();
+    expect(document.querySelectorAll(".auto-row")).toHaveLength(AUTOMATIONS.length);
+    for (const recipe of AUTOMATIONS) {
+      const link = row(recipe.id).querySelector<HTMLAnchorElement>("a.auto-page");
+      expect(link?.getAttribute("href")).toBe(`../scenarios/${recipe.id}/`);
+    }
+  });
+
+  it("без data-scenarios ссылок на страницы нет", () => {
+    mount(STATION);
+    initAutomations();
+    expect(document.querySelector("a.auto-page")).toBeNull();
+  });
+
+  it("«Понадобится» — список, пункт на компонент", () => {
+    mount(STATION);
+    initAutomations();
+    const station = AUTOMATIONS.find((r) => r.id === STATION)!;
+    const items = [...row(STATION).querySelectorAll(".flow-req li")].map((li) => li.textContent);
+
+    expect(station.requires.length).toBeGreaterThan(1);
+    expect(items).toEqual(station.requires);
+    expect(row(STATION).querySelector(".flow-req")?.textContent).not.toContain("; ");
   });
 });
 

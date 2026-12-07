@@ -18,12 +18,12 @@ npm run dev        # http://localhost:5173, страницы операторо�
 
 ```bash
 npm run typecheck  # tsc --noEmit
-npm test           # vitest: compat / wizard / scenario / automations / recipe-link / islands-dom / sync / seo
+npm test           # vitest: compat / wizard / scenario / automations / recipe-link / islands-dom / sync / seo / scenario-pages
 npm run build      # прод-сборка в dist/
 npm run preview    # http://localhost:4173 — сборка как в проде
 ```
 
-Тесты покрывают критическую интерактивную логику: движок совместимости, ветвление мастера установки, timeline hero-сценария валидацию библиотеки автоматизаций (реальные сервисы, плейсхолдеры без PII) и прямые ссылки на сценарий (`#alice`). `islands-dom.test.ts` запускает острова сценариев и мастера в DOM happy-dom: открытие и выбор сценария по адресу, прокрутку, смену адреса, событие кнопки Marketplace в плане. `seo.test.ts` стережёт поисковую разметку: уникальные title/description/H1/canonical, JSON-LD и его совпадение с видимым FAQ, состав `sitemap.xml`, теги верификации и отсутствие PII в тексте страниц.
+Тесты покрывают критическую интерактивную логику: движок совместимости, ветвление мастера установки, timeline hero-сценария валидацию библиотеки автоматизаций (реальные сервисы, плейсхолдеры без PII) и прямые ссылки на сценарий (`#alice`). `islands-dom.test.ts` запускает острова сценариев и мастера в DOM happy-dom: открытие и выбор сценария по адресу, прокрутку, смену адреса, событие кнопки Marketplace в плане. `seo.test.ts` стережёт поисковую разметку: уникальные title/description/H1/canonical, JSON-LD и его совпадение с видимым FAQ, состав `sitemap.xml`, теги верификации и отсутствие PII в тексте страниц. `scenario-pages.test.ts` собирает сайт во временный каталог и проверяет страницы сценариев: каждая в `dist/` и `sitemap.xml`, JSON-LD совпадает с видимым, YAML есть в HTML без JS, хаб и статичные списки ссылаются на все сценарии, страница не тянет остров и карточку вызова.
 
 ## Структура
 
@@ -32,14 +32,17 @@ website/
 ├── index.html            # главная: статичный контент (SEO) + разметка секций
 ├── domru/index.html      # страница Дом.ру (сценарии, без живой карточки)
 ├── elektronny-gorod/index.html  # страница Электронного города (сценарии, без живой карточки)
+│                         # scenarios/ и scenarios/<id>/ — без файлов: собираются из src/data/automations.ts
 ├── public/               # шрифты, favicon, og.jpg, изображения демо, файл верификации Google
 ├── seo/
 │   ├── config.ts         #   SITE_URL, список страниц, коды верификации, JSON-LD приложения
 │   ├── plugin.ts         #   Vite-плагин: JSON-LD, FAQPage из видимого FAQ, sitemap.xml, llms.txt
+│   ├── scenarios.ts      #   Vite-плагин страниц сценариев: хаб, страница на сценарий, статичный список
 │   └── llms.txt          #   шаблон llms.txt
 ├── src/
 │   ├── main.ts           # главная: общая основа + «острова»; сбой демо не ломает страницу
 │   ├── subpage.ts        # страницы операторов: общая основа и сценарии
+│   ├── scenario-page.ts  # страницы сценариев: общая основа и копирование YAML
 │   ├── styles/           # tokens.css (дизайн-токены, темы) + site.css
 │   ├── data/             # единственный источник данных сайта:
 │   │   ├── project.ts        #   ссылки, версии, entity/сервисы
@@ -55,7 +58,7 @@ website/
 
 ## Многостраничность
 
-Сайт собирается Vite в режиме multi-page: входы `build.rollupOptions.input` строятся из списка `PAGES` в `seo/config.ts`, из того же списка плагин собирает `sitemap.xml`. Новая страница — это каталог с `index.html` и строка в `PAGES`; что ещё проверить, описано в [`docs/seo.md`](docs/seo.md).
+Сайт собирается Vite в режиме multi-page: входы `build.rollupOptions.input` строятся из списка `PAGES` в `seo/config.ts`, из того же списка плагин собирает `sitemap.xml`. Новая страница — это каталог с `index.html` и строка в `PAGES`; что ещё проверить, описано в [`docs/seo.md`](docs/seo.md). Страницы сценариев в `PAGES` помечены `generated`: файлов у них нет, разметку отдаёт плагин `seo/scenarios.ts` — в сборке как виртуальные входы Rollup, на dev-сервере через middleware. Новый сценарий в `src/data/automations.ts` — новая страница автоматически.
 
 `base: "./"` относительный, поэтому страница в подкаталоге ссылается на общие файлы через `../` (`../src/styles/site.css`, `../fonts/…`, `../favicon.svg`, `../assets/…`), и сборка работает и в подпапке GitHub Pages, и на собственном домене. Стили общие; страницы операторов подключают `src/subpage.ts` — тему, появление секций, продуктовые события и библиотеку сценариев, без тяжёлой карточки вызова.
 

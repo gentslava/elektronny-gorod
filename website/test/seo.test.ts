@@ -7,23 +7,27 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { project } from "../src/data/project";
-import { PAGES, SITE_URL, VERIFICATION } from "../seo/config";
+import { PAGES, SCENARIOS_PATH, SITE_URL, VERIFICATION } from "../seo/config";
 import { extractFaq, htmlToText, seo } from "../seo/plugin";
 import {
   configPlugins,
   findPlugin,
   jsonLdBlocks,
+  pageSource,
   readSite,
   renderPage,
 } from "./render";
 
 const rendered = await Promise.all(
-  PAGES.map(async (page) => ({
-    page,
-    source: readSite(page.file),
-    html: await renderPage(readSite(page.file)),
-  })),
+  PAGES.map(async (page) => {
+    const source = await pageSource(page);
+    return { page, source, html: await renderPage(source) };
+  }),
 );
+/** Страницы сценариев (хаб и сами сценарии) — собираются из данных. */
+const isScenario = (path: string) => path.startsWith(SCENARIOS_PATH);
+/** Страницы с разделом «Вопросы»: главная и операторы. */
+const withFaq = rendered.filter(({ page }) => !isScenario(page.path));
 
 const one = (html: string, re: RegExp): string => {
   const all = [...html.matchAll(re)].map((m) => m[1] ?? "");
@@ -57,7 +61,7 @@ describe("метаданные страниц", () => {
     }
   });
 
-  it.each(rendered)("$page.file: в title и H1 есть ключ страницы", ({ page, html }) => {
+  it.each(withFaq)("$page.file: в title и H1 есть ключ страницы", ({ page, html }) => {
     const title = one(html, /<title>([^<]*)<\/title>/g);
     const h1 = htmlToText(one(html, /<h1>([\s\S]*?)<\/h1>/g));
     const key =
@@ -96,7 +100,7 @@ describe("JSON-LD", () => {
     }
   });
 
-  it.each(rendered)("$page.file: FAQPage повторяет видимые вопросы", ({ source, html }) => {
+  it.each(withFaq)("$page.file: FAQPage повторяет видимые вопросы", ({ source, html }) => {
     // Видимые вопросы читаются из исходника отдельно от плагина: так тест
     // ловит и потерю вопроса трансформацией, и её ручное дублирование.
     // Вопрос — голый <details>; блоки с class (сценарии, «Не работает») — нет.
@@ -162,7 +166,7 @@ describe("JSON-LD", () => {
     expect(extractFaq(html)).toEqual([{ question: "Вопрос", answer: "Ответ" }]);
   });
 
-  it.each(rendered.filter(({ page }) => page.path))(
+  it.each(withFaq.filter(({ page }) => page.path))(
     "$page.file: BreadcrumbList ведёт с главной на эту страницу",
     ({ page, html }) => {
       const [crumbs] = byType(html, "BreadcrumbList");
@@ -192,8 +196,11 @@ describe("состав страниц", () => {
       return e.name === "index.html" ? [`${dir}${e.name}`] : [];
     });
 
+  // Сгенерированных страниц на диске нет: файл с тем же путём плагин молча
+  // подменил бы своей разметкой — равенство списков ловит и это.
   it("каждый index.html сайта перечислен в PAGES", () => {
-    expect(indexFiles().sort()).toEqual(PAGES.map((p) => p.file).sort());
+    const onDisk = PAGES.filter((p) => !p.generated).map((p) => p.file);
+    expect(indexFiles().sort()).toEqual(onDisk.sort());
   });
 
   it.each(rendered)("$page.file: ссылки на страницы сайта ведут на PAGES", ({ page, html }) => {

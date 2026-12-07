@@ -2,6 +2,8 @@
 // коды верификации и описание приложения для JSON-LD. Правила — в
 // docs/seo.md, порядок действий при смене домена — в docs/sync.md.
 
+import { AUTOMATIONS } from "../src/data/automations";
+
 /**
  * Абсолютный адрес публикации, всегда со слешем на конце. От него строятся
  * canonical, og:url, og:image, JSON-LD, sitemap.xml и llms.txt — в разметке
@@ -31,7 +33,30 @@ export interface SitePage {
   path: string;
   /** HTML-файл страницы относительно `website/`. */
   file: string;
+  /**
+   * Страница собирается из данных (seo/scenarios.ts), файла на диске нет:
+   * `file` — путь, под которым она попадёт в сборку.
+   */
+  generated?: boolean;
 }
+
+/** Раздел страниц сценариев: хаб и страница на каждый сценарий. */
+export const SCENARIOS_PATH = "scenarios/";
+
+/**
+ * Страницы сценариев — по одной на каждую запись src/data/automations.ts,
+ * плюс хаб со списком. Новый сценарий в данных — новая страница в сборке и
+ * в sitemap.xml без правок здесь.
+ */
+const SCENARIO_PAGES: readonly SitePage[] = [
+  { id: "scenarios", path: SCENARIOS_PATH, file: `${SCENARIOS_PATH}index.html`, generated: true },
+  ...AUTOMATIONS.map((recipe) => ({
+    id: `scenario-${recipe.id}`,
+    path: `${SCENARIOS_PATH}${recipe.id}/`,
+    file: `${SCENARIOS_PATH}${recipe.id}/index.html`,
+    generated: true,
+  })),
+];
 
 /**
  * Все HTML-страницы сборки. Из этого списка собираются входы Rollup и
@@ -46,6 +71,7 @@ export const PAGES: readonly SitePage[] = [
     path: "elektronny-gorod/",
     file: "elektronny-gorod/index.html",
   },
+  ...SCENARIO_PAGES,
 ];
 
 /**

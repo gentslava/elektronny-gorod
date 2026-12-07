@@ -7,29 +7,10 @@ import {
   type AutomationRecipe,
 } from "../data/automations";
 import { codeBlock } from "../lib/code-block";
-import { icon, type IconName } from "../lib/icons";
+import { icon } from "../lib/icons";
+import { recipeIconParts } from "../lib/recipe-icons";
 import { orderRecipes, recipeFromHash } from "../lib/recipe-link";
 import { revealNow } from "../lib/reveal";
-
-const RECIPE_ICONS: Record<string, [IconName, string]> = {
-  "push-with-camera": ["image", "var(--warn)"],
-  "push-on-ring": ["bell", "var(--warn)"],
-  "missed-call": ["missed", "var(--danger)"],
-  "hallway-light": ["bulb", "var(--warn)"],
-  "yandex-station": ["speaker", "var(--accent)"],
-  "mute-media": ["music", "var(--accent)"],
-  "family-notify": ["users", "var(--accent)"],
-  "logbook-entry": ["book", "var(--ink-2)"],
-  "tablet-call-screen": ["tablet", "var(--accent)"],
-  "camera-panel": ["grid", "var(--accent)"],
-  "locks-panel": ["lockI", "var(--success)"],
-  "face-known": ["smile", "var(--accent)"],
-  "night-dnd": ["moonI", "var(--ink-2)"],
-  "bedside-button": ["bed", "var(--success)"],
-  "low-balance": ["wallet", "var(--warn)"],
-  "days-to-block": ["alert", "var(--danger)"],
-  "evening-snapshot": ["image", "var(--ink-2)"],
-};
 
 /** С этой ширины сценарии — список слева и открытый сценарий справа. */
 export const SPLIT_QUERY = "(min-width: 961px)";
@@ -44,6 +25,10 @@ export function initAutomations(): void {
   // первым свой сценарий из data-first.
   const recipes = orderRecipes(AUTOMATIONS, root.dataset.first);
   const ids = recipes.map((r) => r.id);
+  // Статичный список из сборки — для поиска и без JS; остров его заменяет.
+  root.querySelector(".auto-static")?.remove();
+  const pages = root.dataset.scenarios;
+  const body = (recipe: AutomationRecipe) => recipeBody(recipe, pages);
 
   const split = matchMedia(SPLIT_QUERY);
   const layout = document.createElement("div");
@@ -57,7 +42,7 @@ export function initAutomations(): void {
   list.appendChild(root);
   layout.append(list, view);
 
-  const rows = recipes.map(renderRow);
+  const rows = recipes.map((recipe) => renderRow(recipe, body(recipe)));
   rows.forEach((row) => root.appendChild(row));
   let selected = 0;
   let expanded = false;
@@ -81,7 +66,7 @@ export function initAutomations(): void {
     });
     const recipe = recipes[index];
     if (recipe && rendered !== index) {
-      view.replaceChildren(renderView(recipe));
+      view.replaceChildren(renderView(recipe, body(recipe)));
       rendered = index;
     }
   };
@@ -150,22 +135,31 @@ export function initAutomations(): void {
 }
 
 function recipeIcon(recipe: AutomationRecipe, large = false): HTMLElement {
-  const [iconName, color] = RECIPE_ICONS[recipe.id] ?? ["wand", "var(--accent)"];
+  const { svg, color } = recipeIconParts(recipe.id);
   const anchor = document.createElement("span");
   anchor.className = large ? "ic lg" : "ic";
   anchor.style.setProperty("--c", color);
-  anchor.innerHTML = icon(iconName);
+  anchor.innerHTML = svg;
   return anchor;
 }
 
-function recipeBody(recipe: AutomationRecipe): HTMLElement[] {
+/** Содержимое сценария; `pages` — путь к страницам сценариев от текущей. */
+function recipeBody(recipe: AutomationRecipe, pages?: string): HTMLElement[] {
   const story = document.createElement("p");
   story.textContent = recipe.story;
   const out: HTMLElement[] = [story];
   if (recipe.requires.length) {
-    const requires = document.createElement("p");
+    const requires = document.createElement("div");
     requires.className = "flow-req";
-    requires.textContent = `Понадобится: ${recipe.requires.join("; ")}.`;
+    const label = document.createElement("p");
+    label.textContent = "Понадобится:";
+    const list = document.createElement("ul");
+    for (const item of recipe.requires) {
+      const li = document.createElement("li");
+      li.textContent = item;
+      list.appendChild(li);
+    }
+    requires.append(label, list);
     out.push(requires);
   }
   if (recipe.kind === "dashboard") {
@@ -175,10 +169,17 @@ function recipeBody(recipe: AutomationRecipe): HTMLElement[] {
     out.push(hint);
   }
   out.push(codeBlock(recipe.yaml, recipe.id));
+  if (pages !== undefined) {
+    const link = document.createElement("a");
+    link.className = "auto-page";
+    link.href = `${pages}${recipe.id}/`;
+    link.textContent = "Страница сценария →";
+    out.push(link);
+  }
   return out;
 }
 
-function renderView(recipe: AutomationRecipe): HTMLElement {
+function renderView(recipe: AutomationRecipe, content: HTMLElement[]): HTMLElement {
   const card = document.createElement("article");
   card.className = "auto-card";
   const head = document.createElement("div");
@@ -191,11 +192,11 @@ function renderView(recipe: AutomationRecipe): HTMLElement {
   const titles = document.createElement("div");
   titles.append(title, diff);
   head.append(recipeIcon(recipe, true), titles);
-  card.append(head, ...recipeBody(recipe));
+  card.append(head, ...content);
   return card;
 }
 
-function renderRow(recipe: AutomationRecipe): HTMLDetailsElement {
+function renderRow(recipe: AutomationRecipe, content: HTMLElement[]): HTMLDetailsElement {
   const row = document.createElement("details");
   row.className = "row auto-row";
   row.name = "automations";
@@ -214,7 +215,7 @@ function renderRow(recipe: AutomationRecipe): HTMLDetailsElement {
 
   const body = document.createElement("div");
   body.className = "body";
-  body.append(...recipeBody(recipe));
+  body.append(...content);
   row.append(summary, body);
   return row;
 }

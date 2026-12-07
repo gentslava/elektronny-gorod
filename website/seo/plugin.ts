@@ -13,6 +13,7 @@ import {
   type SitePage,
   type SiteVerification,
 } from "./config";
+import { scenarioLlmsList } from "./scenarios";
 
 export interface FaqEntry {
   question: string;
@@ -143,8 +144,11 @@ export function sitemapXml(
 
 const LLMS_TEMPLATE = fileURLToPath(new URL("./llms.txt", import.meta.url));
 
+/** llms.txt: шаблон seo/llms.txt и список страниц сценариев из данных. */
 export function llmsTxt(siteUrl: string): string {
-  return readFileSync(LLMS_TEMPLATE, "utf8").replaceAll("%SITE_URL%", siteUrl);
+  return readFileSync(LLMS_TEMPLATE, "utf8")
+    .replace("%SCENARIOS%", scenarioLlmsList())
+    .replaceAll("%SITE_URL%", siteUrl);
 }
 
 export function renderSeoHead(

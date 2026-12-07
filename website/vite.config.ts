@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { PAGES } from "./seo/config";
 import { seo } from "./seo/plugin";
+import { scenarioPages } from "./seo/scenarios";
 
 // Реальный production-бандл карточки вызова из интеграции (Lit вшит).
 // Сайт демонстрирует именно shipped-артефакт, а не копию интерфейса.
@@ -52,9 +53,10 @@ export default defineConfig({
   // Относительная база: сайт работает и на своём домене, и в подпапке
   // GitHub Pages (gentslava.github.io/domru-elektronny-gorod/).
   base: "./",
-  // Порядок значим: SEO-плагин вставляет JSON-LD с плейсхолдерами версий,
-  // плагин версий подставляет их и проверяет, что ничего не осталось.
-  plugins: [seo(), versionPlaceholders()],
+  // Порядок значим: страницы сценариев и их статичный список собираются
+  // первыми, SEO-плагин вставляет JSON-LD с плейсхолдерами версий, плагин
+  // версий подставляет их и проверяет, что ничего не осталось.
+  plugins: [scenarioPages(), seo(), versionPlaceholders()],
   resolve: {
     alias: { "@card-bundle": CARD_BUNDLE },
   },

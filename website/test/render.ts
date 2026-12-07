@@ -18,6 +18,27 @@ export const readSite = (relative: string) =>
 
 type HtmlHook = (html: string) => string;
 
+interface GeneratorPlugin {
+  configResolved(config: { root: string }): void;
+  resolveId(id: string): string | null;
+  load(id: string): string | null;
+}
+
+/**
+ * Исходник страницы, как его видит сборка: файл с диска или разметка,
+ * которую отдаёт плагин страниц сценариев из vite.config (resolveId + load).
+ */
+export async function pageSource(page: { file: string; generated?: boolean }): Promise<string> {
+  if (!page.generated) return readSite(page.file);
+  const plugin = (await findPlugin("eg-scenario-pages")) as unknown as GeneratorPlugin | undefined;
+  if (!plugin) throw new Error("В vite.config нет плагина eg-scenario-pages");
+  plugin.configResolved({ root: siteRoot });
+  const id = plugin.resolveId(`${siteRoot}${page.file}`);
+  const html = id ? plugin.load(id) : null;
+  if (!html) throw new Error(`Плагин не отдал страницу ${page.file}`);
+  return html;
+}
+
 export async function configPlugins(): Promise<ConfigPlugin[]> {
   const config = (await import("../vite.config")).default;
   return ((config as { plugins?: unknown[] }).plugins ?? []) as ConfigPlugin[];
