@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 // «Замените на свои»: поля вместо чипов-заготовок. Вписанное имя подставляется
 // в код вживую и копируется ровно как видно; значения общие для всех
-// сценариев и страниц (localStorage), «Сбросить» возвращает заготовки. Без JS
+// сценариев и страниц (localStorage), «Сбросить» возвращает заготовки. Событие
+// звонка — список на все двери: в коде каждый ID — свой пункт. Без JS
 // остаются чипы — это проверяет scenario-pages.test.ts по HTML сборки.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -12,11 +13,13 @@ import { renderScenarioPage } from "../seo/scenarios";
 
 const KEY = "eg-entity-ids";
 const station = AUTOMATIONS.find((r) => r.id === "yandex-station")!;
+const bedside = AUTOMATIONS.find((r) => r.id === "bedside-button")!;
 // Явно вымышленные имена.
 const LOCK = "lock.YOUR_INTERCOM";
 const EVENT = "event.YOUR_INTERCOM_doorbell_call";
-const STATE = "sensor.YOUR_INTERCOM_call_state";
 const STATION = "media_player.YOUR_STATION";
+const BUTTON = "binary_sensor.YOUR_BUTTON";
+const TWO_DOORS = "event.podezd_doorbell_call\nevent.kalitka_doorbell_call";
 
 type Fill = typeof import("../src/lib/entity-fill");
 let fill: Fill;
@@ -51,10 +54,13 @@ async function island(desktop = false): Promise<void> {
   initAutomations();
 }
 
-const input = (root: ParentNode, placeholder: string): HTMLInputElement =>
-  root.querySelector<HTMLInputElement>(`input[data-placeholder="${placeholder}"]`)!;
+type Field = HTMLInputElement | HTMLTextAreaElement;
+const FIELD = ".ent-fill [data-placeholder]";
+const input = (root: ParentNode, placeholder: string): Field =>
+  root.querySelector<Field>(`.ent-fill [data-placeholder="${placeholder}"]`)!;
+const fields = (root: ParentNode): Field[] => [...root.querySelectorAll<Field>(FIELD)];
 
-function type(el: HTMLInputElement, value: string, commit = false): void {
+function type(el: Field, value: string, commit = false): void {
   el.focus();
   el.value = value;
   el.dispatchEvent(new Event("input", { bubbles: true }));
@@ -63,9 +69,22 @@ function type(el: HTMLInputElement, value: string, commit = false): void {
 
 const codeText = (root: ParentNode): string => root.querySelector("pre code")!.textContent ?? "";
 const marks = (root: ParentNode): string[] => [...root.querySelectorAll("pre code mark")].map((m) => m.textContent ?? "");
-/** Ожидаемый код: заготовка целым словом → имя. */
+/**
+ * Ожидаемый код: заготовка целым словом → имя; заготовка-список (стоит
+ * пунктом `- `) → по пункту на ID с тем же отступом.
+ */
 const replaced = (text: string, values: Record<string, string>): string =>
-  Object.entries(values).reduce((acc, [ph, v]) => acc.split(ph).join(v), text);
+  Object.entries(values).reduce(
+    (acc, [ph, v]) =>
+      acc
+        .split("\n")
+        .map((line) => {
+          const item = new RegExp(`^( *- )${ph.replace(/\./g, "\\.")}$`).exec(line);
+          return item ? v.split("\n").map((id) => item[1] + id).join("\n") : line.split(ph).join(v);
+        })
+        .join("\n"),
+    text,
+  );
 
 /** Хранилище в памяти: в Node 22+ глобальный localStorage без файла пуст и закрывает DOM-овский. */
 class MemoryStorage {
@@ -113,12 +132,32 @@ describe("ввод имени", () => {
   it("чужой домен и недопустимые символы — ошибка, значения нет", async () => {
     const { normalizeEntity } = await load();
     expect(normalizeEntity(LOCK, "switch.podezd")).toMatchObject({ value: null, error: expect.stringContaining("lock.") });
-    for (const bad of ["Podezd", "lock.Podezd", "lock.", "lock.po-dezd", "lock.po dezd", "lock.a.b", "<b>x</b>"]) {
+    for (const bad of ["Podezd", "lock.Podezd", "lock.", "lock.po-dezd", "lock.po dezd", "lock.a.b", "<b>x</b>", "lock.a\nlock.b"]) {
       const result = normalizeEntity(LOCK, bad);
       expect(result.value, bad).toBeNull();
       expect(result.error, bad).toBeTruthy();
     }
     expect(normalizeEntity("notify.mobile_app_YOUR_PHONE", "mobile_app_pixel").value).toBe("notify.mobile_app_pixel");
+  });
+
+  it("список: строки, запятые, пробелы; без домена — дописан; повтор — один раз", async () => {
+    const { normalizeEntity } = await load();
+    expect(normalizeEntity(EVENT, "event.podezd_doorbell_call")).toEqual({ value: "event.podezd_doorbell_call" });
+    expect(normalizeEntity(EVENT, "event.podezd_doorbell_call\nevent.kalitka_doorbell_call")).toEqual({ value: TWO_DOORS });
+    expect(normalizeEntity(EVENT, " podezd_doorbell_call, kalitka_doorbell_call ;")).toEqual({ value: TWO_DOORS });
+    expect(normalizeEntity(EVENT, "event.podezd_doorbell_call\n\n  event.kalitka_doorbell_call\n")).toEqual({ value: TWO_DOORS });
+    expect(normalizeEntity(EVENT, "podezd_doorbell_call event.podezd_doorbell_call")).toEqual({ value: "event.podezd_doorbell_call" });
+    expect(normalizeEntity(EVENT, " \n , ")).toEqual({ value: null });
+  });
+
+  it("список: один неверный ID — значения нет, ошибка называет его", async () => {
+    const { normalizeEntity } = await load();
+    expect(normalizeEntity(EVENT, "event.podezd_doorbell_call\ncamera.kalitka")).toEqual({
+      value: null,
+      error:
+        "«camera.kalitka»: это камера (camera). Сюда — события «Вызов домофона» всех дверей (event), например event.podezd_doorbell_call. У домофона есть камера и событие с одинаковым названием: нужно событие на устройстве двери.",
+    });
+    expect(normalizeEntity(EVENT, "event.a, event.").error).toBe("«event.»: нужен объект event, например event.podezd_doorbell_call.");
   });
 
   it("заготовка заменяется только целым словом", async () => {
@@ -128,60 +167,91 @@ describe("ввод имени", () => {
       "a: lock.podezd\nb: lock.YOUR_INTERCOM_2\nc: xlock.YOUR_INTERCOM\nd: 'lock.podezd'",
     );
   });
+
+  it("список встаёт пунктами YAML с отступом заготовки", async () => {
+    const { applyEntities, fillSegments } = await load();
+    const text = "      - trigger: state\n        entity_id:\n          - event.YOUR_INTERCOM_doorbell_call\n        not_from:\n          - unknown";
+    expect(applyEntities(text, [EVENT], { [EVENT]: TWO_DOORS })).toBe(
+      "      - trigger: state\n        entity_id:\n          - event.podezd_doorbell_call\n          - event.kalitka_doorbell_call\n        not_from:\n          - unknown",
+    );
+    // Подсвечены только ID, не отступ между ними.
+    expect(fillSegments(text, [EVENT], { [EVENT]: TWO_DOORS }).filter((s) => s.filled).map((s) => s.text)).toEqual(
+      TWO_DOORS.split("\n"),
+    );
+  });
 });
 
 describe("страница сценария", () => {
   it("чипы стали полями: подпись по смыслу, заготовка мелко, пример в пустом поле", async () => {
     const code = await scenarioPage();
     expect(code.querySelector(".scn-ents")).toBeNull();
-    const fields = [...code.querySelectorAll<HTMLInputElement>(".ent-fill input")];
-    expect(fields.map((i) => i.dataset.placeholder)).toEqual(station.entities);
-    const names = fields.map((field) => {
+    const hint = code.querySelector(".ent-hint")!;
+    expect(fields(code).map((i) => i.dataset.placeholder)).toEqual(station.entities);
+    const names = fields(code).map((field) => {
       const ph = field.dataset.placeholder!;
       const label = code.querySelector<HTMLLabelElement>(`label[for="${field.id}"]`)!;
       expect(label.querySelector("code")?.textContent).toBe(ph);
-      expect(field.placeholder).toBe(ENTITY_HINTS[ph]!.example);
-      expect(field.getAttribute("aria-describedby")).toBe(code.querySelector(".ent-hint")!.id);
       return label.querySelector(".ent-name")?.textContent;
     });
-    expect(names).toEqual([
-      "Событие «Вызов домофона» (event)",
-      "Датчик «Состояние вызова» (sensor)",
-      "Колонка с Алисой (media_player)",
-      "Замок домофона (lock)",
-    ]);
-    const guide = code.querySelector(".ent-hint")!;
-    expect([...guide.querySelectorAll("li")].map((li) => li.textContent)).toEqual([
-      "Настройки → Устройства и службы → «Дом.ру и Электронный город» → устройство вашей двери (подъезд или калитка). Не «Вызов домофона»: это камера звонка, отдельное устройство.",
-      "На странице двери: «Замок» — для поля lock, «Вызов домофона» в разделе «События» — для event, «Состояние вызова» — для sensor.",
+    expect(names).toEqual(["События «Вызов домофона» всех дверей (event)", "Колонка с Алисой (media_player)"]);
+
+    // Событие звонка — многострочное поле: пример на две двери и как вписать.
+    const doors = input(code, EVENT);
+    expect(doors.tagName).toBe("TEXTAREA");
+    expect(doors.placeholder).toBe("event.podezd_doorbell_call\nevent.kalitka_doorbell_call");
+    const how = code.querySelector<HTMLElement>(`#${doors.id}-how`)!;
+    expect(how.textContent).toBe("У каждой двери своё событие: впишите все, по одному в строке или через запятую.");
+    expect(doors.getAttribute("aria-describedby")).toBe(`${hint.id} ${how.id}`);
+    const speaker = input(code, STATION);
+    expect(speaker.tagName).toBe("INPUT");
+    expect(speaker.placeholder).toBe(ENTITY_HINTS[STATION]!.example);
+    expect(speaker.getAttribute("aria-describedby")).toBe(hint.id);
+
+    expect([...hint.querySelectorAll("li")].map((li) => li.textContent)).toEqual([
+      "Настройки → Устройства и службы → «Дом.ру и Электронный город» → устройство каждой вашей двери по очереди (подъезд, калитка). Не «Вызов домофона»: это камера звонка, отдельное устройство.",
+      "На странице двери: «Вызов домофона» в разделе «События» — для event.",
       "Нажмите на объект → ⚙ → «Идентификатор объекта» → скопируйте.",
     ]);
-    expect(guide.textContent).toContain("lock.podezd, event.podezd_doorbell_call, sensor.podezd_call_state");
+    expect(hint.textContent).toContain("Обычно имена одной двери начинаются одинаково: lock.podezd и event.podezd_doorbell_call.");
     const reset = code.querySelector<HTMLButtonElement>(".ent-reset")!;
     expect(reset.type).toBe("button");
     expect(reset.textContent).toBe("Сбросить");
   });
 
-  it("код обновляется вживую, имя подсвечено, прочие заготовки на месте", async () => {
+  it("одна дверь: шаги про устройство вашей двери, поле однострочное", async () => {
+    const code = await scenarioPage(bedside);
+    expect(fields(code).every((f) => f.tagName === "INPUT")).toBe(true);
+    expect(code.querySelector(".ent-hint li")?.textContent).toContain("→ устройство вашей двери (подъезд, калитка)");
+    expect(code.querySelector(".ent-hint li:nth-child(2)")?.textContent).toBe("На странице двери: «Замок» — для поля lock.");
+  });
+
+  it("код обновляется вживую, имя подсвечено, две двери — два пункта", async () => {
     const code = await scenarioPage();
-    type(input(code, LOCK), "lock.podezd");
+    type(input(code, EVENT), TWO_DOORS);
     type(input(code, STATION), "stantsiya_kukhnya");
 
-    const expected = replaced(station.yaml, { [LOCK]: "lock.podezd", [STATION]: "media_player.stantsiya_kukhnya" });
+    const expected = replaced(station.yaml, { [EVENT]: TWO_DOORS, [STATION]: "media_player.stantsiya_kukhnya" });
     expect(codeText(code)).toBe(expected);
+    expect(codeText(code)).toContain(
+      "        entity_id:\n          - event.podezd_doorbell_call\n          - event.kalitka_doorbell_call\n        # восстановление",
+    );
     const shown = marks(code);
-    expect(shown.filter((m) => m === "lock.podezd")).toHaveLength(station.yaml.split(LOCK).length - 1);
     expect(shown.filter((m) => m === "media_player.stantsiya_kukhnya")).toHaveLength(station.yaml.split(STATION).length - 1);
-    expect(codeText(code)).toContain(EVENT);
+    expect(shown.filter((m) => m.startsWith("event."))).toEqual(TWO_DOORS.split("\n"));
     expect(codeText(code)).toContain("YOUR_HA_IP");
     expect(codeText(code)).toContain("scenario_name: Домофон открыть");
-    // Строки на месте: подстановка не ломает перенос.
-    expect(code.querySelectorAll("pre code .cl")).toHaveLength(station.yaml.split("\n").length);
+    // Строка на каждый перевод строки, с висячим отступом новой строки списка.
+    const lines = [...code.querySelectorAll<HTMLElement>("pre code .cl")];
+    expect(lines).toHaveLength(station.yaml.split("\n").length + 1);
+    expect(lines.map((l) => l.textContent).join("")).toBe(expected);
+    const second = lines.find((l) => l.textContent === "          - event.kalitka_doorbell_call\n")!;
+    expect(second.style.getPropertyValue("--i")).toBe("12");
+    expect(second.querySelector("mark")?.textContent).toBe("event.kalitka_doorbell_call");
   });
 
   it("«Копировать» — подставленный текст байт в байт, как на экране", async () => {
     const code = await scenarioPage();
-    const values = { [EVENT]: "event.podezd_doorbell_call", [STATE]: "sensor.podezd_call_state", [STATION]: "media_player.stantsiya", [LOCK]: "lock.podezd" };
+    const values = { [EVENT]: TWO_DOORS, [STATION]: "media_player.stantsiya" };
     for (const [ph, v] of Object.entries(values)) type(input(code, ph), v);
     code.querySelector<HTMLButtonElement>(".code-copy")!.click();
     await vi.waitFor(() => expect(writeText).toHaveBeenCalled());
@@ -189,47 +259,62 @@ describe("страница сценария", () => {
     expect(copied).toBe(replaced(station.yaml, values));
     expect(copied).toBe(codeText(code));
     expect(copied).not.toMatch(/↪|↳/);
-    expect(copied).not.toMatch(/\b(?:lock|media_player)\.YOUR_|event\.YOUR_INTERCOM_doorbell_call/);
+    expect(copied).not.toMatch(/YOUR_(?!HA_IP)/);
   });
 
   it("ошибка: подсказка у поля, связана через aria-describedby, в коде заготовка", async () => {
     const code = await scenarioPage();
-    const lock = input(code, LOCK);
-    type(lock, "lock.podezd");
-    type(lock, "switch.podezd", true);
+    const speaker = input(code, STATION);
+    type(speaker, "media_player.stantsiya");
+    type(speaker, "switch.stantsiya", true);
 
-    const error = code.querySelector<HTMLElement>(`#${lock.id}-err`)!;
+    const error = code.querySelector<HTMLElement>(`#${speaker.id}-err`)!;
     expect(error.hidden).toBe(false);
-    expect(error.textContent).toContain("lock.");
-    expect(lock.getAttribute("aria-invalid")).toBe("true");
-    expect(lock.getAttribute("aria-describedby")?.split(" ")).toContain(error.id);
+    expect(error.textContent).toContain("media_player.");
+    expect(speaker.getAttribute("aria-invalid")).toBe("true");
+    expect(speaker.getAttribute("aria-describedby")?.split(" ")).toContain(error.id);
     expect(codeText(code)).toBe(station.yaml);
     expect(marks(code)).toEqual([]);
 
-    type(lock, "podezd");
+    type(speaker, "stantsiya");
     expect(error.hidden).toBe(true);
-    expect(lock.getAttribute("aria-invalid")).toBe("false");
-    expect(lock.getAttribute("aria-describedby")?.split(" ")).not.toContain(error.id);
-    expect(codeText(code)).toContain("lock.podezd");
+    expect(speaker.getAttribute("aria-invalid")).toBe("false");
+    expect(speaker.getAttribute("aria-describedby")?.split(" ")).not.toContain(error.id);
+    expect(codeText(code)).toContain("media_player.stantsiya");
+  });
+
+  it("ошибка в списке: в коде заготовка, подсказка про список остаётся связанной", async () => {
+    const code = await scenarioPage();
+    const doors = input(code, EVENT);
+    type(doors, "event.podezd_doorbell_call\ncamera.kalitka", true);
+    const error = code.querySelector<HTMLElement>(`#${doors.id}-err`)!;
+    expect(error.textContent).toMatch(/^«camera\.kalitka»: это камера \(camera\)/);
+    expect(doors.getAttribute("aria-describedby")?.split(" ")).toEqual([
+      code.querySelector(".ent-hint")!.id,
+      `${doors.id}-how`,
+      error.id,
+    ]);
+    expect(codeText(code)).toBe(station.yaml);
   });
 
   it("неверный ввод без ухода с поля ошибку не показывает", async () => {
     const code = await scenarioPage();
-    const lock = input(code, LOCK);
-    type(lock, "switch.");
-    expect(code.querySelector<HTMLElement>(`#${lock.id}-err`)!.hidden).toBe(true);
+    const speaker = input(code, STATION);
+    type(speaker, "switch.");
+    expect(code.querySelector<HTMLElement>(`#${speaker.id}-err`)!.hidden).toBe(true);
   });
 
   it("«Сбросить»: поля пусты, в коде заготовки, хранилище чисто", async () => {
     const code = await scenarioPage();
-    type(input(code, LOCK), "podezd");
-    type(input(code, EVENT), "event.podezd_doorbell_call");
+    type(input(code, STATION), "stantsiya");
+    type(input(code, EVENT), TWO_DOORS);
     expect(localStorage.getItem(KEY)).not.toBeNull();
 
     code.querySelector<HTMLButtonElement>(".ent-reset")!.click();
-    expect([...code.querySelectorAll<HTMLInputElement>(".ent-fill input")].map((i) => i.value)).toEqual(station.entities.map(() => ""));
+    expect(fields(code).map((i) => i.value)).toEqual(station.entities.map(() => ""));
     expect(codeText(code)).toBe(station.yaml);
     expect(marks(code)).toEqual([]);
+    expect(code.querySelectorAll("pre code .cl")).toHaveLength(station.yaml.split("\n").length);
     expect(localStorage.getItem(KEY)).toBeNull();
     code.querySelector<HTMLButtonElement>(".code-copy")!.click();
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(station.yaml));
@@ -239,14 +324,15 @@ describe("страница сценария", () => {
 describe("значения общие", () => {
   it("вписанное на одной странице подставлено на другой после загрузки", async () => {
     let code = await scenarioPage();
-    type(input(code, LOCK), "podezd");
-    expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual({ [LOCK]: "lock.podezd" });
+    type(input(code, EVENT), "podezd_doorbell_call, kalitka_doorbell_call");
+    expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual({ [EVENT]: TWO_DOORS });
 
     const other = AUTOMATIONS.find((r) => r.id === "push-with-camera")!;
     code = await scenarioPage(other);
-    expect(input(code, LOCK).value).toBe("lock.podezd");
-    expect(codeText(code)).toBe(replaced(other.yaml, { [LOCK]: "lock.podezd" }));
-    expect(marks(code)).toContain("lock.podezd");
+    expect(input(code, EVENT).value).toBe(TWO_DOORS);
+    expect(input(code, EVENT).getAttribute("rows")).toBe("2");
+    expect(codeText(code)).toBe(replaced(other.yaml, { [EVENT]: TWO_DOORS }));
+    expect(marks(code)).toEqual(TWO_DOORS.split("\n"));
   });
 
   it("остров: имя из одной карточки — в коде и полях остальных", async () => {
@@ -266,6 +352,18 @@ describe("значения общие", () => {
     // Рецепт без этой заготовки не меняется.
     const without = AUTOMATIONS.find((r) => !r.entities.includes(LOCK))!;
     expect(codeText(document.getElementById(`recipe-${without.id}`)!)).toBe(without.yaml);
+  });
+
+  it("остров: список дверей — во всех сценариях на звонке", async () => {
+    await island();
+    const users = AUTOMATIONS.filter((r) => r.entities.includes(EVENT));
+    expect(users.length).toBeGreaterThan(5);
+    type(input(document.getElementById(`recipe-${users[0]!.id}`)!, EVENT), TWO_DOORS);
+    for (const recipe of users) {
+      const row = document.getElementById(`recipe-${recipe.id}`)!;
+      expect(codeText(row), recipe.id).toBe(replaced(recipe.yaml, { [EVENT]: TWO_DOORS }));
+      expect(input(row, EVENT).value, recipe.id).toBe(TWO_DOORS);
+    }
   });
 
   it("остров на десктопе: открытая карточка тоже подставляет", async () => {
@@ -293,7 +391,7 @@ describe("значения общие", () => {
 
     const rerender = vi.spyOn(Element.prototype, "replaceChildren");
     const view = document.querySelector<HTMLElement>(".auto-view")!;
-    const ph = view.querySelector<HTMLInputElement>(".ent-fill input")!.dataset.placeholder!;
+    const ph = view.querySelector<Field>(FIELD)!.dataset.placeholder!;
     type(input(view, ph), `${ph.split(".")[0]}.vymyshlennoe_imya`);
     type(input(view, ph), `${ph.split(".")[0]}.drugoe_imya`);
 
@@ -304,46 +402,56 @@ describe("значения общие", () => {
     expect(removed.map((code) => code.textContent)).toEqual(before);
   });
 
-  it("набранное не стирается правкой соседнего поля; ушли с поля — имя целиком", async () => {
+  it("набранное не стирается правкой соседнего поля; ушли с поля — имена целиком", async () => {
     const code = await scenarioPage();
-    const lock = input(code, LOCK);
-    type(lock, "podezd");
-    expect(lock.value).toBe("podezd");
-    const station = input(code, STATION);
-    type(station, "media_player.");
-    type(input(code, EVENT), "event.podezd_doorbell_call");
-    expect(lock.value).toBe("podezd");
-    expect(station.value).toBe("media_player.");
-    lock.dispatchEvent(new Event("change", { bubbles: true }));
-    expect(lock.value).toBe("lock.podezd");
+    const doors = input(code, EVENT);
+    type(doors, "podezd_doorbell_call, kalitka_doorbell_call");
+    expect(doors.value).toBe("podezd_doorbell_call, kalitka_doorbell_call");
+    const speaker = input(code, STATION);
+    type(speaker, "media_player.");
+    expect(doors.value).toBe("podezd_doorbell_call, kalitka_doorbell_call");
+    expect(speaker.value).toBe("media_player.");
+    doors.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(doors.value).toBe(TWO_DOORS);
+    // Список растёт по строкам.
+    type(doors, `${TWO_DOORS}\nevent.dvor_doorbell_call`, true);
+    expect(doors.getAttribute("rows")).toBe("3");
   });
 
   it("«Сбросить» очищает и недописанное поле с ошибкой", async () => {
     const code = await scenarioPage();
-    const lock = input(code, LOCK);
-    type(lock, "switch.podezd", true);
+    const speaker = input(code, STATION);
+    type(speaker, "switch.stantsiya", true);
     code.querySelector<HTMLButtonElement>(".ent-reset")!.click();
-    expect(lock.value).toBe("");
-    expect(code.querySelector<HTMLElement>(`#${lock.id}-err`)!.hidden).toBe(true);
-    expect(lock.getAttribute("aria-invalid")).toBe("false");
+    expect(speaker.value).toBe("");
+    expect(code.querySelector<HTMLElement>(`#${speaker.id}-err`)!.hidden).toBe(true);
+    expect(speaker.getAttribute("aria-invalid")).toBe("false");
   });
 
   it("другая вкладка сменила значения — страница подхватывает", async () => {
     const code = await scenarioPage();
-    localStorage.setItem(KEY, JSON.stringify({ [LOCK]: "lock.iz_vkladki" }));
+    localStorage.setItem(KEY, JSON.stringify({ [STATION]: "media_player.iz_vkladki", [EVENT]: TWO_DOORS }));
     window.dispatchEvent(new StorageEvent("storage", { key: KEY }));
-    expect(input(code, LOCK).value).toBe("lock.iz_vkladki");
-    expect(codeText(code)).toContain("lock.iz_vkladki");
+    expect(input(code, STATION).value).toBe("media_player.iz_vkladki");
+    expect(input(code, EVENT).value).toBe(TWO_DOORS);
+    expect(codeText(code)).toBe(replaced(station.yaml, { [STATION]: "media_player.iz_vkladki", [EVENT]: TWO_DOORS }));
   });
 });
 
 describe("хранилище — чужие данные", () => {
   it("непроверенные значения и мусор не попадают в код", async () => {
-    localStorage.setItem(KEY, JSON.stringify({ [LOCK]: "<img src=x onerror=alert(1)>", [STATION]: "media_player.stantsiya", [EVENT]: 5, "x": "y" }));
+    localStorage.setItem(
+      KEY,
+      JSON.stringify({ [EVENT]: "event.a\n<img src=x onerror=alert(1)>", [STATION]: "media_player.stantsiya", [LOCK]: "lock.a\nlock.b", [BUTTON]: 5, "x": "y" }),
+    );
     const code = await scenarioPage();
     expect(fill.entityValues()).toEqual({ [STATION]: "media_player.stantsiya" });
-    expect(input(code, LOCK).value).toBe("");
+    expect(input(code, EVENT).value).toBe("");
     expect(code.querySelector("pre code img, pre code mark *")).toBeNull();
+
+    localStorage.setItem(KEY, JSON.stringify({ [EVENT]: "event.a, event.b" }));
+    await load();
+    expect(fill.entityValues()).toEqual({ [EVENT]: "event.a\nevent.b" });
 
     localStorage.setItem(KEY, "{не json");
     await load();
@@ -357,13 +465,15 @@ describe("хранилище — чужие данные", () => {
       });
     }
     const code = await scenarioPage();
-    type(input(code, LOCK), "podezd");
-    expect(codeText(code)).toContain("lock.podezd");
+    type(input(code, STATION), "stantsiya");
+    expect(codeText(code)).toContain("media_player.stantsiya");
   });
 
   it("имя вставляется текстом, не разметкой", async () => {
     const code = await scenarioPage();
-    type(input(code, LOCK), "podezd");
+    type(input(code, EVENT), TWO_DOORS);
+    type(input(code, STATION), "stantsiya");
+    expect(marks(code).length).toBeGreaterThan(2);
     for (const mark of code.querySelectorAll("pre code mark")) {
       expect(mark.className).toBe("ent-val");
       expect(mark.children).toHaveLength(0);
@@ -381,28 +491,26 @@ describe("подписи, примеры и ошибки по делу", () => {
       expect(hint.label.length, ph).toBeGreaterThan(3);
       expect(hint.example, ph).not.toMatch(/YOUR_|FAMILY_/);
       expect(normalizeEntity(ph, hint.example).value, ph).toBe(hint.example);
+      if (hint.list) expect(normalizeEntity(ph, hint.list).value, ph).toBe(hint.list);
     }
   });
 
   it("камера вместо события: что ввели и что нужно", async () => {
     const { normalizeEntity } = await load();
     expect(normalizeEntity(EVENT, "camera.vyzov_domofona").error).toBe(
-      "Это камера (camera). Сюда — событие «Вызов домофона» (event), например event.podezd_doorbell_call. У домофона есть камера и событие с одинаковым названием: нужно событие на устройстве двери.",
-    );
-    expect(normalizeEntity(STATE, "camera.vyzov_domofona").error).toBe(
-      "Это камера (camera). Сюда — датчик «Состояние вызова» (sensor), например sensor.podezd_call_state.",
+      "«camera.vyzov_domofona»: это камера (camera). Сюда — события «Вызов домофона» всех дверей (event), например event.podezd_doorbell_call. У домофона есть камера и событие с одинаковым названием: нужно событие на устройстве двери.",
     );
     expect(normalizeEntity(LOCK, "climate.zal").error).toBe(
       "Это объект climate. Сюда — замок домофона (lock), например lock.podezd.",
     );
-    expect(normalizeEntity(EVENT, "Вызов домофона").error).toBe("Нужен объект event, например event.podezd_doorbell_call.");
+    expect(normalizeEntity(LOCK, "Вызов домофона").error).toBe("Нужен объект lock, например lock.podezd.");
   });
 
   it("ошибка в одном поле не переносит значение в соседние", async () => {
     const code = await scenarioPage();
     type(input(code, EVENT), "camera.vyzov_domofona", true);
-    expect(code.querySelector(`#${input(code, EVENT).id}-err`)?.textContent).toContain("Это камера (camera)");
-    for (const ph of [STATE, STATION, LOCK]) expect(input(code, ph).value, ph).toBe("");
+    expect(code.querySelector(`#${input(code, EVENT).id}-err`)?.textContent).toContain("это камера (camera)");
+    expect(input(code, STATION).value).toBe("");
     expect(codeText(code)).toBe(station.yaml);
   });
 
@@ -420,6 +528,7 @@ describe("подписи, примеры и ошибки по делу", () => {
     expect(phone).not.toContain("Идентификатор объекта");
     const event = described(EVENT);
     expect(event).toContain("«Идентификатор объекта»");
+    expect(event).toContain("по одному в строке");
     expect(event).not.toContain("Инструментарий");
     expect(input(code, "notify.mobile_app_YOUR_PHONE").previousElementSibling?.className).toBe("ent-where");
     // Шаги называют только поля этого рецепта.
@@ -437,59 +546,53 @@ describe("подписи, примеры и ошибки по делу", () => {
 
   it("мобильные атрибуты и своё имя у каждого поля", async () => {
     const code = await scenarioPage();
-    const fields = [...code.querySelectorAll<HTMLInputElement>(".ent-fill input")];
-    for (const field of fields) {
-      expect(field.type).toBe("text");
+    const all = fields(code);
+    for (const field of all) {
       expect(field.getAttribute("autocomplete")).toBe("off");
       expect(field.getAttribute("autocapitalize")).toBe("none");
       expect(field.getAttribute("autocorrect")).toBe("off");
       expect(field.getAttribute("spellcheck")).toBe("false");
-      expect(field.getAttribute("enterkeyhint")).toBe("done");
       expect(field.getAttribute("inputmode")).toBe("text");
     }
-    expect(new Set(fields.map((f) => f.name)).size).toBe(fields.length);
-    expect(fields.every((f) => f.name)).toBe(true);
+    // Однострочное — «Готово»; список — Enter переводит строку.
+    expect((input(code, STATION) as HTMLInputElement).type).toBe("text");
+    expect(input(code, STATION).getAttribute("enterkeyhint")).toBe("done");
+    expect(input(code, EVENT).getAttribute("enterkeyhint")).toBe("enter");
+    expect(new Set(all.map((f) => f.name)).size).toBe(all.length);
+    expect(all.every((f) => f.name)).toBe(true);
   });
 });
 
 describe("образец по двери", () => {
-  it("из любого поля двери — образцы для двух других", async () => {
+  it("замок ↔ событие звонка; из списка — по первому с известным хвостом", async () => {
     const { doorSuggestion } = await load();
-    const from = (ph: string, value: string) => ({ [ph]: value });
-    expect(doorSuggestion(EVENT, from(LOCK, "lock.podezd"))).toBe("event.podezd_doorbell_call");
-    expect(doorSuggestion(STATE, from(LOCK, "lock.podezd"))).toBe("sensor.podezd_call_state");
-    expect(doorSuggestion(LOCK, from(EVENT, "event.podezd_doorbell_call"))).toBe("lock.podezd");
-    expect(doorSuggestion(STATE, from(EVENT, "event.podezd_doorbell_call"))).toBe("sensor.podezd_call_state");
-    expect(doorSuggestion(LOCK, from(STATE, "sensor.podezd_call_state"))).toBe("lock.podezd");
-    expect(doorSuggestion(EVENT, from(STATE, "sensor.podezd_call_state"))).toBe("event.podezd_doorbell_call");
+    expect(doorSuggestion(EVENT, { [LOCK]: "lock.podezd" })).toBe("event.podezd_doorbell_call");
+    expect(doorSuggestion(LOCK, { [EVENT]: "event.podezd_doorbell_call" })).toBe("lock.podezd");
+    expect(doorSuggestion(LOCK, { [EVENT]: "event.dver\nevent.kalitka_doorbell_call" })).toBe("lock.kalitka");
   });
 
   it("без известного хвоста и для чужих полей образца нет", async () => {
     const { doorSuggestion } = await load();
     expect(doorSuggestion(LOCK, { [EVENT]: "event.dver_zvonok" })).toBeNull();
-    expect(doorSuggestion(LOCK, { [STATE]: "sensor.call_state" })).toBeNull();
+    expect(doorSuggestion(LOCK, { [EVENT]: "event.dver_zvonok\nevent.zvonok" })).toBeNull();
     // Переименованные ID длиннее известного хвоста: имя двери не выделить,
     // обрезка «на длину хвоста» дала бы чушь вроде lock.i.
     expect(doorSuggestion(LOCK, { [EVENT]: "event.individual_name" })).toBeNull();
-    expect(doorSuggestion(STATE, { [EVENT]: "event.individual_name" })).toBeNull();
-    expect(doorSuggestion(LOCK, { [STATE]: "sensor.some_long_state" })).toBeNull();
-    expect(doorSuggestion(EVENT, { [STATE]: "sensor.some_long_state" })).toBeNull();
     expect(doorSuggestion(STATION, { [LOCK]: "lock.podezd" })).toBeNull();
     expect(doorSuggestion("lock.YOUR_GATE", { [LOCK]: "lock.podezd" })).toBeNull();
     expect(doorSuggestion(EVENT, {})).toBeNull();
   });
 
-  it("заполнен замок: у события и датчика — кнопка с образцом, значение не ставится само", async () => {
+  it("замок вписан на другой странице: у событий — кнопка с образцом, значение не ставится само", async () => {
+    const page = await scenarioPage(bedside);
+    type(input(page, LOCK), "podezd");
     const code = await scenarioPage();
-    type(input(code, LOCK), "podezd");
     const chip = (ph: string) => input(code, ph).parentElement!.querySelector<HTMLButtonElement>(".ent-suggest")!;
 
     expect(chip(EVENT).hidden).toBe(false);
     expect(chip(EVENT).textContent).toBe("Подставить event.podezd_doorbell_call");
     expect(chip(EVENT).type).toBe("button");
-    expect(chip(STATE).textContent).toBe("Подставить sensor.podezd_call_state");
     expect(input(code, EVENT).placeholder).toBe("event.podezd_doorbell_call");
-    expect(chip(LOCK).hidden).toBe(true);
     expect(chip(STATION).hidden).toBe(true);
     // Без нажатия — ни в поле, ни в коде, ни в хранилище.
     expect(input(code, EVENT).value).toBe("");
@@ -501,18 +604,17 @@ describe("образец по двери", () => {
     expect(codeText(code)).toContain("event.podezd_doorbell_call");
     expect(codeText(code)).not.toContain(EVENT);
     expect(chip(EVENT).hidden).toBe(true);
-    expect(chip(STATE).hidden).toBe(false);
   });
 
-  it("пока поле правят, кнопка скрыта; «Сбросить» убирает кнопки", async () => {
+  it("пока поле правят, кнопка скрыта; «Сбросить» убирает кнопку", async () => {
+    const page = await scenarioPage(bedside);
+    type(input(page, LOCK), "lock.podezd");
     const code = await scenarioPage();
-    type(input(code, LOCK), "lock.podezd");
-    const chip = (ph: string) => input(code, ph).parentElement!.querySelector<HTMLButtonElement>(".ent-suggest")!;
+    const chip = () => input(code, EVENT).parentElement!.querySelector<HTMLButtonElement>(".ent-suggest")!;
     type(input(code, EVENT), "event.");
-    expect(chip(EVENT).hidden).toBe(true);
+    expect(chip().hidden).toBe(true);
     code.querySelector<HTMLButtonElement>(".ent-reset")!.click();
-    expect(chip(EVENT).hidden).toBe(true);
-    expect(chip(STATE).hidden).toBe(true);
-    expect(input(code, EVENT).placeholder).toBe(ENTITY_HINTS[EVENT]!.example);
+    expect(chip().hidden).toBe(true);
+    expect(input(code, EVENT).placeholder).toBe("event.podezd_doorbell_call\nevent.kalitka_doorbell_call");
   });
 });

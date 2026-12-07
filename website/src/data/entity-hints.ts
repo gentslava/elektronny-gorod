@@ -20,19 +20,20 @@ export interface EntityHint {
    * нет). По заполненному полю двери остальным предлагается образец.
    */
   door?: string;
+  /**
+   * Заготовка — пункт списка YAML на все двери: в поле несколько ID, в коде
+   * каждый становится своим пунктом. Значение — второй пример для поля.
+   */
+  list?: string;
 }
 
 export const ENTITY_HINTS: Readonly<Record<string, EntityHint>> = {
   "event.YOUR_INTERCOM_doorbell_call": {
-    label: "Событие «Вызов домофона»",
+    label: "События «Вызов домофона» всех дверей",
     example: "event.podezd_doorbell_call",
     note: "У домофона есть камера и событие с одинаковым названием: нужно событие на устройстве двери.",
     door: "_doorbell_call",
-  },
-  "sensor.YOUR_INTERCOM_call_state": {
-    label: "Датчик «Состояние вызова»",
-    example: "sensor.podezd_call_state",
-    door: "_call_state",
+    list: "event.kalitka_doorbell_call",
   },
   "lock.YOUR_INTERCOM": { label: "Замок домофона", example: "lock.podezd", door: "" },
   "lock.YOUR_GATE": { label: "Замок калитки", example: "lock.kalitka" },

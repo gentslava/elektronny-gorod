@@ -151,7 +151,7 @@ describe.each(pages)("страница $recipe.id", ({ recipe, page, html }) => 
     const list = html.match(/<ul class="scn-ents">([\s\S]*?)<\/ul>/)?.[1] ?? "";
     expect([...list.matchAll(/<code>([^<]*)<\/code>/g)].map((m) => m[1])).toEqual(recipe.entities);
     // Без JS — чипы и заготовки в коде; поля подстановки строит скрипт страницы.
-    expect(html).not.toMatch(/<input\b|ent-fill|<mark\b/);
+    expect(html).not.toMatch(/<input\b|<textarea\b|ent-fill|<mark\b/);
     expect(decode(section(html, "code"))).toContain(recipe.entities[0]);
   });
 

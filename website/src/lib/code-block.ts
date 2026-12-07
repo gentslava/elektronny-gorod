@@ -54,28 +54,34 @@ export const lineIndent = (line: string): number => /^ *(?:- )*(?:# )?/.exec(lin
  * Код построчно: строка — `<span class="cl">` с отступом в `--i`, перевод
  * строки внутри неё. textContent — ровно копируемый текст: маркер переноса —
  * псевдоэлемент, в тексте его нет. Вписанные имена — `<mark>` с текстом,
- * не разметкой.
+ * не разметкой. Строки считаются уже после подстановки: список дверей
+ * добавляет свои.
  */
 function splitLines(code: HTMLElement, text: string, entities: string[]): void {
-  const values = entityValues();
-  const lines = text.split("\n");
+  const lines: (string | HTMLElement)[][] = [[]];
+  for (const part of fillSegments(text, entities, entityValues())) {
+    if (part.filled) {
+      const mark = document.createElement("mark");
+      mark.className = "ent-val";
+      mark.textContent = part.text;
+      lines[lines.length - 1]?.push(mark);
+      continue;
+    }
+    part.text.split("\n").forEach((piece, i) => {
+      if (i) {
+        lines[lines.length - 1]?.push("\n");
+        lines.push([]);
+      }
+      if (piece) lines[lines.length - 1]?.push(piece);
+    });
+  }
   code.replaceChildren(
-    ...lines.map((line, i) => {
+    ...lines.map((parts) => {
       const span = document.createElement("span");
       span.className = "cl";
-      const indent = lineIndent(line);
+      const indent = lineIndent(parts.map((p) => (typeof p === "string" ? p : p.textContent)).join(""));
       if (indent) span.style.setProperty("--i", String(indent));
-      const end = i < lines.length - 1 ? "\n" : "";
-      for (const part of fillSegments(line + end, entities, values)) {
-        if (!part.filled) {
-          span.append(part.text);
-          continue;
-        }
-        const mark = document.createElement("mark");
-        mark.className = "ent-val";
-        mark.textContent = part.text;
-        span.append(mark);
-      }
+      span.append(...parts);
       return span;
     }),
   );

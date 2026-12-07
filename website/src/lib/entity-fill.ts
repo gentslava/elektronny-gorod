@@ -3,6 +3,8 @@
 // его вживую. Значения общие (ключ — заготовка, например `lock.YOUR_INTERCOM`)
 // и живут в localStorage этого браузера; без хранилища работают до перезагрузки.
 // Значения попадают на страницу только текстом (textContent), не разметкой.
+// Заготовка-список (событие звонка, `list` в entity-hints.ts) принимает
+// несколько ID: в коде каждый становится своим пунктом списка YAML.
 
 import { DOMAIN_NAMES, ENTITY_HINTS, type EntityHint } from "../data/entity-hints";
 
@@ -28,12 +30,29 @@ const kindOf = (domain: string): string => {
 
 const escapeRe = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+/** Заготовка — пункт списка: в поле несколько ID. */
+export const isList = (placeholder: string): boolean => Boolean(ENTITY_HINTS[placeholder]?.list);
+
 /**
  * Ввод посетителя → идентификатор объекта (entity_id). Пусто — заготовка
  * остаётся. Без домена (`podezd`) домен дописывается. Чужой домен или
  * недопустимые символы — ошибка по делу, в коде остаётся заготовка.
+ * У списка ID разделяют строки или запятые; значение — ID по строке, без
+ * повторов; ошибка в одном — в коде остаётся заготовка, как у одиночного.
  */
 export function normalizeEntity(placeholder: string, raw: string): { value: string | null; error?: string } {
+  if (!isList(placeholder)) return normalizeOne(placeholder, raw);
+  const ids: string[] = [];
+  for (const item of raw.split(/[\s,;]+/).filter(Boolean)) {
+    const { value, error = "" } = normalizeOne(placeholder, item);
+    // Ошибка называет, какой из ID не подошёл.
+    if (!value) return { value: null, error: `«${item}»: ${error.charAt(0).toLowerCase()}${error.slice(1)}` };
+    if (!ids.includes(value)) ids.push(value);
+  }
+  return { value: ids.length ? ids.join("\n") : null };
+}
+
+function normalizeOne(placeholder: string, raw: string): { value: string | null; error?: string } {
   const input = raw.trim();
   if (!input) return { value: null };
   const domain = entityDomain(placeholder);
@@ -50,10 +69,10 @@ export function normalizeEntity(placeholder: string, raw: string): { value: stri
 
 /**
  * Образец для пустого поля двери по уже вписанному полю той же двери:
- * `lock.podezd` → `event.podezd_doorbell_call`, `sensor.podezd_call_state` и
- * обратно. Имя двери берётся только по известным хвостам (`door` в данных);
- * у замка это весь ID. Значение не ставится само: у части дверей ID
- * переименованы, образец лишь предлагается.
+ * `lock.podezd` → `event.podezd_doorbell_call` и обратно (из списка событий —
+ * по первому с известным хвостом). Имя двери берётся только по известным
+ * хвостам (`door` в данных); у замка это весь ID. Значение не ставится само:
+ * у части дверей ID переименованы, образец лишь предлагается.
  */
 export function doorSuggestion(placeholder: string, values: EntityValues): string | null {
   const suffix = ENTITY_HINTS[placeholder]?.door;
@@ -61,9 +80,11 @@ export function doorSuggestion(placeholder: string, values: EntityValues): strin
   for (const [other, hint] of Object.entries(ENTITY_HINTS)) {
     const value = values[other];
     if (other === placeholder || hint.door === undefined || !value) continue;
-    const id = value.slice(value.indexOf(".") + 1);
-    const door = hint.door ? (id.endsWith(hint.door) ? id.slice(0, -hint.door.length) : "") : id;
-    if (door) return `${entityDomain(placeholder)}.${door}${suffix}`;
+    for (const item of value.split("\n")) {
+      const id = item.slice(item.indexOf(".") + 1);
+      const door = hint.door ? (id.endsWith(hint.door) ? id.slice(0, -hint.door.length) : "") : id;
+      if (door) return `${entityDomain(placeholder)}.${door}${suffix}`;
+    }
   }
   return null;
 }
@@ -74,7 +95,11 @@ const placeholderRe = (placeholders: string[]): RegExp | null =>
     ? new RegExp(`(?<![\\w.])(${placeholders.map(escapeRe).join("|")})(?!\\w)`, "g")
     : null;
 
-/** Текст кода по кускам: подставленные значения отмечены `filled`. */
+/**
+ * Текст кода по кускам: подставленные значения отмечены `filled`. Список
+ * встаёт пунктами: каждый следующий ID — новой строкой с тем же началом,
+ * что у заготовки (`          - `), — отступ YAML сохраняется.
+ */
 export function fillSegments(
   text: string,
   placeholders: string[],
@@ -87,7 +112,11 @@ export function fillSegments(
   for (const match of text.matchAll(re)) {
     const at = match.index ?? 0;
     if (at > last) out.push({ text: text.slice(last, at), filled: false });
-    out.push({ text: values[match[1] as string] as string, filled: true });
+    const prefix = text.slice(text.lastIndexOf("\n", at - 1) + 1, at);
+    (values[match[1] as string] as string).split("\n").forEach((id, i) => {
+      if (i) out.push({ text: `\n${prefix}`, filled: false });
+      out.push({ text: id, filled: true });
+    });
     last = at + match[0].length;
   }
   if (last < text.length) out.push({ text: text.slice(last), filled: false });
@@ -206,8 +235,10 @@ const ACTION_WHERE =
 const DOOR_OBJECTS: [string, string][] = [
   ["lock.YOUR_INTERCOM", "«Замок» — для поля lock"],
   ["event.YOUR_INTERCOM_doorbell_call", "«Вызов домофона» в разделе «События» — для event"],
-  ["sensor.YOUR_INTERCOM_call_state", "«Состояние вызова» — для sensor"],
 ];
+
+/** Под полем-списком: сколько ID и как их разделять. */
+const LIST_HOW = "У каждой двери своё событие: впишите все, по одному в строке или через запятую.";
 
 function guide(placeholders: string[], id: string): HTMLElement {
   const root = document.createElement("div");
@@ -219,9 +250,10 @@ function guide(placeholders: string[], id: string): HTMLElement {
   );
   if (!objects) return root;
   const door = placeholders.some((p) => ENTITY_HINTS[p]?.door !== undefined);
+  const device = placeholders.some(isList) ? "устройство каждой вашей двери по очереди" : "устройство вашей двери";
   const lines = door
     ? [
-        "Настройки → Устройства и службы → «Дом.ру и Электронный город» → устройство вашей двери (подъезд или калитка). Не «Вызов домофона»: это камера звонка, отдельное устройство.",
+        `Настройки → Устройства и службы → «Дом.ру и Электронный город» → ${device} (подъезд, калитка). Не «Вызов домофона»: это камера звонка, отдельное устройство.`,
         `На странице двери: ${DOOR_OBJECTS.filter(([p]) => placeholders.includes(p))
           .map(([, where]) => where)
           .join(", ")}.`,
@@ -235,9 +267,7 @@ function guide(placeholders: string[], id: string): HTMLElement {
   for (const line of lines) steps.append(text("li", "", line));
   root.append(steps);
   if (door) {
-    root.append(
-      text("p", "", "Обычно имена одной двери начинаются одинаково: lock.podezd, event.podezd_doorbell_call, sensor.podezd_call_state."),
-    );
+    root.append(text("p", "", "Обычно имена одной двери начинаются одинаково: lock.podezd и event.podezd_doorbell_call."));
   }
   return root;
 }
@@ -260,27 +290,38 @@ export function entityFill(placeholders: string[]): HTMLElement {
     const id = `ent-${n}-${i}`;
     const field = document.createElement("div");
     field.className = "ent-field";
-    const { label: what, example } = entityHint(placeholder);
+    const { label: what, example: one, list: another } = entityHint(placeholder);
+    const list = isList(placeholder);
+    // В пустом списке — пример на две двери.
+    const example = list ? `${one}\n${another}` : one;
     const label = document.createElement("label");
     label.htmlFor = id;
     label.append(text("span", "ent-name", `${what} (${entityDomain(placeholder)})`), text("code", "", placeholder));
-    const input = document.createElement("input");
+    // Список — многострочное поле: Enter на телефоне переводит строку.
+    const input = document.createElement(list ? "textarea" : "input");
     input.id = id;
     // Своё имя у каждого поля: автозаполнение браузера не переносит
     // введённое в одном поле в соседние.
     input.name = id;
-    input.type = "text";
+    if (input instanceof HTMLInputElement) input.type = "text";
     input.placeholder = example;
     input.setAttribute("autocomplete", "off");
     input.setAttribute("spellcheck", "false");
     input.setAttribute("autocapitalize", "none");
     input.setAttribute("autocorrect", "off");
-    input.setAttribute("enterkeyhint", "done");
+    input.setAttribute("enterkeyhint", list ? "enter" : "done");
     input.setAttribute("inputmode", "text");
     input.dataset.placeholder = placeholder;
-    // У действия своя подсказка, где его взять: путь к объектам ему не подходит.
+    // У действия своя подсказка, где его взять: путь к объектам ему не
+    // подходит. У списка — как вписать несколько, вдобавок к общей.
     const where = isAction(placeholder) ? text("p", "ent-where", ACTION_WHERE) : null;
     if (where) where.id = `${id}-where`;
+    const how = list ? text("p", "ent-where", LIST_HOW) : null;
+    if (how) how.id = `${id}-how`;
+    // Список растёт по строкам: все вписанные двери видны без прокрутки.
+    const fit = (): void => {
+      if (input instanceof HTMLTextAreaElement) input.rows = Math.max(2, input.value.split("\n").length);
+    };
     const suggest = document.createElement("button");
     suggest.type = "button";
     suggest.className = "ent-suggest";
@@ -293,7 +334,7 @@ export function entityFill(placeholders: string[]): HTMLElement {
       error.textContent = message ?? "";
       error.hidden = !message;
       input.setAttribute("aria-invalid", String(Boolean(message)));
-      const ids = [where ? where.id : hint.id, message ? error.id : ""];
+      const ids = [where ? where.id : hint.id, how ? how.id : "", message ? error.id : ""];
       input.setAttribute("aria-describedby", ids.filter(Boolean).join(" "));
     };
     showError();
@@ -305,10 +346,12 @@ export function entityFill(placeholders: string[]): HTMLElement {
       if (!message) showError();
       sync();
     });
-    // Покинули поле — показать имя целиком: `podezd` станет `lock.podezd`.
+    // Покинули поле — показать имя целиком: `podezd` станет `lock.podezd`,
+    // список — по ID в строке.
     input.addEventListener("change", () => {
       const { value, error: message } = normalizeEntity(placeholder, input.value);
       if (value) input.value = value;
+      fit();
       showError(message);
     });
     // Образец ставится только нажатием.
@@ -320,9 +363,9 @@ export function entityFill(placeholders: string[]): HTMLElement {
       setEntity(placeholder, value);
       input.focus();
     });
-    field.append(label, ...(where ? [where] : []), input, suggest, error);
+    field.append(label, ...(where ? [where] : []), ...(how ? [how] : []), input, suggest, error);
     fields.append(field);
-    return { input, placeholder, example, suggest, showError };
+    return { input, placeholder, example, suggest, showError, fit };
   });
 
   const reset = text("button", "ent-reset", "Сбросить") as HTMLButtonElement;
@@ -342,12 +385,13 @@ export function entityFill(placeholders: string[]): HTMLElement {
   // правка одного поля стирала бы набранное в соседнем.
   function sync(): void {
     const current = entityValues();
-    for (const { input, placeholder, example, suggest, showError } of inputs) {
+    for (const { input, placeholder, example, suggest, showError, fit } of inputs) {
       const value = current[placeholder] ?? null;
       if (normalizeEntity(placeholder, input.value).value !== value) {
         input.value = value ?? "";
         showError();
       }
+      fit();
       const offer = input.value.trim() ? null : doorSuggestion(placeholder, current);
       input.placeholder = offer ?? example;
       suggest.hidden = !offer;
