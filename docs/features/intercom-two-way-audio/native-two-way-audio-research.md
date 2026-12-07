@@ -350,3 +350,29 @@ Labs здесь ограничивает выдаваемый capability и ин
 [android-handler]: https://github.com/home-assistant/android/blob/4b94a8b49022559179d5bc6a4d1b1f50888bd166/app/src/main/kotlin/io/homeassistant/companion/android/frontend/webrtc/FrontendWebRtcHandler.kt
 [android-mapper]: https://github.com/home-assistant/android/blob/4b94a8b49022559179d5bc6a4d1b1f50888bd166/webrtc/src/main/kotlin/io/homeassistant/companion/android/webrtc/core/session/libwebrtc/LibWebRtcMappers.kt#L13-L23
 [android-stable-bus]: https://github.com/home-assistant/android/blob/743db58e8749709c187d33b2192be9fcc149997b/app/src/main/kotlin/io/homeassistant/companion/android/frontend/externalbus/incoming/IncomingExternalBusMessage.kt
+
+## Дополнение 2026-12-07: медиапроба на стенде
+
+Стенд изолированный: Docker, HA 2026.12.0 со встроенным go2rtc 1.9.15, тестовая камера с `two_way_audio=True`, отдельный go2rtc с `exec`-backchannel (1.9.15 и 1.10.0), Chromium с H.264 и виртуальным микрофоном (тон 1 кГц). Прод-HA, оператор и SIP REGISTER не использовались.
+
+**Медиапуть подтверждён.** Кнопка разговора HA → WebRTC → встроенный go2rtc → RTSP `?backchannel=1` → отдельный go2rtc → приёмник:
+
+- **Кодек и кадры.** Браузер шлёт PCMU/8000, потому что в DESCRIBE обратная медиа объявлена только как PCMU. В приёмник приходит голый payload кадрами по 160 байт (20 мс).
+- **Сигнал.** После `g711_to_pcm` — тон 1000 Гц, 98 % энергии в полосе 950–1050 Гц. Подача в `UplinkSink` кусками случайной длины даёт кадры, побайтно равные входу.
+- **Задержки.** От нажатия кнопки до первых байт — 185–215 мс. Первое нажатие пересоздаёт PeerConnection и RTSP-соединение. Повторное включение микрофона — около 125 мс.
+- **Пока микрофон выключен,** go2rtc тишину не шлёт.
+- **Закрытие more-info** закрывает соединение за 270–380 мс.
+- **Звук гостя** (Opus) во время разговора продолжает идти.
+
+**Найдено на стенде, важно для поставки:**
+
+- Фронтенд параллельно с WebRTC запрашивает HLS. Stream worker HA (libavformat) открывает тот же `stream_source()` вторым RTSP-клиентом. `exec`-backchannel привязывается к первому клиенту, сделавшему DESCRIBE, — обычно это libavformat. В трёх контрольных прогонах приёмник получил 0 байт (`exec: Stdin already set`). На стенде это обойдено тем, что тестовая камера отдаёт `?backchannel=1` только провайдеру go2rtc.
+- Когда HA использует внешний go2rtc как провайдер, `go2rtc_client` HA падает на `/api/streams`, пока в том же экземпляре активен `exec`-источник в RTSP-режиме. После этого WebRTC ломается у всех камер. Эта топология не доведена (есть и UDP ICE внутри Docker), сторона провайдера на 1.10.0 не проверена.
+
+**Вывод для выбора.** Вариант A (`exec`) пригоден только как лабораторное доказательство: нужен ручной YAML, один stdin на процесс, обратную медиа перехватывает libavformat, ломается `go2rtc_client`. Для поставки берём вариант C — свой RTSP-backchannel endpoint в интеграции. Требования со стенда:
+
+- обратную медиа отдавать только клиенту с `Require: www.onvif.org/ver20/backchannel` (go2rtc его шлёт, libavformat нет);
+- выдерживать нескольких RTSP-клиентов и переподключение при первом нажатии;
+- объявлять в DESCRIBE ровно PCMU/8000.
+
+В go2rtc 1.9.15 любой `#`-параметр в URL без `#backchannel=1` выключает backchannel. В 1.10.0 backchannel запрашивается, если не задан `backchannel=0`.
