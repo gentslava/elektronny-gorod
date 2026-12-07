@@ -24,6 +24,31 @@ describe("библиотека автоматизаций", () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
+  // «Без звонков с домофона» и «Без уведомлений от УК» доступны, только пока
+  // включён общий «Не беспокоить» (switch.py: available). Включение
+  // недоступного переключателя ничего не делает — сценарий молча не работает.
+  it("зависимый «не беспокоить» включается только после общего", () => {
+    const DEPENDENT = /_dnd_(intercom_calls|management_company_calls)$/;
+    let checked = 0;
+    for (const recipe of AUTOMATIONS) {
+      for (const block of recipe.yaml.split(/\n\s*- alias:/)) {
+        const calls = [
+          ...block.matchAll(/action:\s*switch\.(turn_on|turn_off)\s*\n\s*target:\s*\n\s*entity_id:\s*(\S+)/g),
+        ].map(([, verb, entity]) => ({ verb, entity: entity ?? "" }));
+        calls.forEach((call, i) => {
+          if (call.verb !== "turn_on" || !DEPENDENT.test(call.entity)) return;
+          checked += 1;
+          const rootOn = calls
+            .slice(0, i)
+            .some((c) => c.verb === "turn_on" && c.entity.endsWith("_dnd_root"));
+          expect(rootOn, `${recipe.id}: ${call.entity} без включённого dnd_root`).toBe(true);
+        });
+      }
+    }
+    // Иначе проверка прошла бы вхолостую, сломайся разбор YAML.
+    expect(checked).toBeGreaterThan(0);
+  });
+
   for (const recipe of AUTOMATIONS) {
     describe(recipe.id, () => {
       it("использует только существующие сервисы", () => {

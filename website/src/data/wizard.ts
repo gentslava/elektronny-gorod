@@ -2,6 +2,7 @@
 // UI рендерит вопросы и план, вся ветвящаяся логика — здесь (тестируется vitest).
 
 import { project } from "./project";
+import type { SiteEvent } from "../lib/track";
 
 export type WizardAnswers = {
   hasHA?: "yes" | "no";
@@ -77,7 +78,8 @@ export const QUESTIONS: WizardQuestion[] = [
 export interface PlanStep {
   title: string;
   detail: string;
-  link?: { href: string; label: string };
+  /** `track` — продуктовое событие клика, как `data-track` у кнопок страницы. */
+  link?: { href: string; label: string; track?: SiteEvent };
   optional?: boolean;
 }
 
@@ -121,7 +123,7 @@ export function buildPlan(a: WizardAnswers): WizardPlan {
     title: "Установите интеграцию из Marketplace",
     detail:
       "Marketplace — каталог дополнений внутри Home Assistant: Настройки → Marketplace, раздел виден администратору. Кнопка откроет в нём страницу интеграции. Установите её — перезапуск не нужен, сразу откроется настройка.",
-    link: { href: project.marketplaceDeepLink, label: "Открыть в Marketplace" },
+    link: { href: project.marketplaceDeepLink, label: "Открыть в Marketplace", track: "cta_install" },
   });
 
   steps.push({

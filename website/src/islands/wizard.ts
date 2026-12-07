@@ -136,6 +136,7 @@ export function initWizard(): void {
         link.href = step.link.href;
         link.textContent = `${step.link.label} →`;
         if (step.link.href.startsWith("http")) link.rel = "noopener";
+        if (step.link.track) link.dataset.track = step.link.track;
         body.appendChild(link);
       }
       li.appendChild(body);

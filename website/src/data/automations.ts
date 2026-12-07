@@ -480,17 +480,26 @@ cards:
     category: "standalone",
     title: "Тишина ночью",
     story:
-      "С 23:00 до 7:00 звонки в квартиру выключены. Утром они включатся сами. Уведомления продолжают приходить.",
-    chain: ["23:00 · 07:00", "switch: не беспокоить"],
+      "С 23:00 до 7:00 включён «Не беспокоить» для звонков с домофона: оператор их не присылает — ни в приложение, ни в Home Assistant. Утром режим выключится сам.",
+    chain: ["23:00", "«Не беспокоить» → «Без звонков с домофона»", "07:00 → выключить"],
     difficulty: "easy",
-    entities: ["switch.YOUR_PLACE_dnd_intercom_calls"],
-    requires: [],
+    entities: [
+      "switch.YOUR_PLACE_dnd_root",
+      "switch.YOUR_PLACE_dnd_intercom_calls",
+    ],
+    requires: [
+      "Переключатели адреса «Не беспокоить» и «Без звонков с домофона»: второй доступен, только пока включён первый",
+    ],
     yaml: `automation:
   - alias: "Домофон: тихие часы включить"
     triggers:
       - trigger: time
         at: "23:00:00"
     actions:
+      # «Без звонков с домофона» доступен только при включённом «Не беспокоить»
+      - action: switch.turn_on
+        target:
+          entity_id: switch.YOUR_PLACE_dnd_root
       - action: switch.turn_on
         target:
           entity_id: switch.YOUR_PLACE_dnd_intercom_calls
@@ -502,7 +511,10 @@ cards:
     actions:
       - action: switch.turn_off
         target:
-          entity_id: switch.YOUR_PLACE_dnd_intercom_calls`,
+          entity_id: switch.YOUR_PLACE_dnd_intercom_calls
+      - action: switch.turn_off
+        target:
+          entity_id: switch.YOUR_PLACE_dnd_root`,
   },
   {
     id: "bedside-button",

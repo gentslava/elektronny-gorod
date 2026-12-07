@@ -81,6 +81,15 @@ describe("wizard: сборка плана", () => {
     expect(links.some((l) => l.includes("config_flow_start"))).toBe(true);
   });
 
+  it("кнопка Marketplace в плане считается установкой, как на странице", () => {
+    for (const hasHA of ["yes", "no"] as const) {
+      const step = buildPlan({ ...BASE, hasHA }).steps.find((s) =>
+        s.link?.href.includes("hacs_repository"),
+      );
+      expect(step?.link?.track).toBe("cta_install");
+    }
+  });
+
   it("разговор без HTTPS добавляет шаг настройки HTTPS", () => {
     const plan = buildPlan({ ...BASE, wantTalk: "yes", hasHTTPS: "no" });
     expect(plan.steps.some((s) => s.title.includes("HTTPS"))).toBe(true);

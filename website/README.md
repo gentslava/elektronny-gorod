@@ -18,12 +18,12 @@ npm run dev        # http://localhost:5173, страницы операторо�
 
 ```bash
 npm run typecheck  # tsc --noEmit
-npm test           # vitest: compat / wizard / scenario / automations / recipe-link / sync / seo
+npm test           # vitest: compat / wizard / scenario / automations / recipe-link / islands-dom / sync / seo
 npm run build      # прод-сборка в dist/
 npm run preview    # http://localhost:4173 — сборка как в проде
 ```
 
-Тесты покрывают критическую интерактивную логику: движок совместимости, ветвление мастера установки, timeline hero-сценария валидацию библиотеки автоматизаций (реальные сервисы, плейсхолдеры без PII) и прямые ссылки на сценарий (`#alice`). `seo.test.ts` стережёт поисковую разметку: уникальные title/description/H1/canonical, JSON-LD и его совпадение с видимым FAQ, состав `sitemap.xml`, теги верификации и отсутствие PII в тексте страниц.
+Тесты покрывают критическую интерактивную логику: движок совместимости, ветвление мастера установки, timeline hero-сценария валидацию библиотеки автоматизаций (реальные сервисы, плейсхолдеры без PII) и прямые ссылки на сценарий (`#alice`). `islands-dom.test.ts` запускает острова сценариев и мастера в DOM happy-dom: открытие и выбор сценария по адресу, прокрутку, смену адреса, событие кнопки Marketplace в плане. `seo.test.ts` стережёт поисковую разметку: уникальные title/description/H1/canonical, JSON-LD и его совпадение с видимым FAQ, состав `sitemap.xml`, теги верификации и отсутствие PII в тексте страниц.
 
 ## Структура
 
