@@ -9,6 +9,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { project } from "../src/data/project";
 import { DESCRIPTION_MAX, PAGES, SCENARIOS_PATH, SITE_URL, TITLE_MAX, VERIFICATION } from "../seo/config";
+
+/** Пределы из docs/seo.md — литералами: тест не должен верить константам, которые проверяет. */
+const TITLE_LIMIT = 70;
+const DESCRIPTION_LIMIT = 180;
 import { extractFaq, htmlToText, seo } from "../seo/plugin";
 import {
   configPlugins,
@@ -63,9 +67,14 @@ describe("метаданные страниц", () => {
   });
 
   // Длиннее поисковики обрезают сниппет на полуслове (docs/seo.md).
+  it("пределы генератора — из docs/seo.md", () => {
+    expect(TITLE_MAX).toBe(TITLE_LIMIT);
+    expect(DESCRIPTION_MAX).toBe(DESCRIPTION_LIMIT);
+  });
+
   it.each(rendered)("$page.file: title и description — в пределах длины", ({ html }) => {
-    expect(htmlToText(one(html, /<title>([^<]*)<\/title>/g)).length).toBeLessThanOrEqual(TITLE_MAX);
-    expect(htmlToText(meta(html, "name", "description")).length).toBeLessThanOrEqual(DESCRIPTION_MAX);
+    expect(htmlToText(one(html, /<title>([^<]*)<\/title>/g)).length).toBeLessThanOrEqual(TITLE_LIMIT);
+    expect(htmlToText(meta(html, "name", "description")).length).toBeLessThanOrEqual(DESCRIPTION_LIMIT);
   });
 
   it.each(withFaq)("$page.file: в title и H1 есть ключ страницы", ({ page, html }) => {
