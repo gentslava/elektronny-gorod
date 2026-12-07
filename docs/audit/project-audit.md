@@ -1,4 +1,4 @@
-Status: Active Owner: Lead Architect Agent Last reviewed: 2026-12-07 (A-155 opened: false problems in HA integration health; A-150 resolved: FCM mock warnings not reproducible on `80331f7`; A-154 revised: core two-way audio contract, evaluate in 5.x; PR #128 merged as `13b94f7`: A-150 `category` resolved, Labs two-way audio split out as A-154; release 5.0.0: PR #122 merged as `0348020` — A-140, A-151 resolved, A-150 partially resolved; A-120 confirmed live; PR #126 merged as `707bad5` — A-153 resolved; 2026-12-03: HA 2026.12 minimum slice B on `feat/ha-2026-12-minimum-r2`: A-150 and A-140 remainder REMEDIATION-IN-REVIEW; 2026-12-01: #117: A-18 revised, PR #118 merged as `214ab9f`: A-152 resolved; 2026-11-30: PR #115 merged as `3b90d4f`: A-55, A-128..A-140, A-147..A-149 resolved; pre-release review 4.1.0..2d065a9: A-129..A-146, A-55/A-128 remediation in fix/pre-5.0-hardening, A-127 reconciled with master 2d065a9; review round 1: A-136 absolute session lifetime, A-138 test wait, A-129 answer past the window; CodeRabbit on PR #115: A-128 non-list answer, A-136 eviction of expired sessions; HA 2026.11/2026.12 compatibility: A-147..A-150)
+Status: Active Owner: Lead Architect Agent Last reviewed: 2026-12-07 (5.1 scope: A-155 + A-154 after Labs exit; A-155 opened: false problems in HA integration health; A-150 resolved: FCM mock warnings not reproducible on `80331f7`; A-154 revised: core two-way audio contract, evaluate in 5.x; PR #128 merged as `13b94f7`: A-150 `category` resolved, Labs two-way audio split out as A-154; release 5.0.0: PR #122 merged as `0348020` — A-140, A-151 resolved, A-150 partially resolved; A-120 confirmed live; PR #126 merged as `707bad5` — A-153 resolved; 2026-12-03: HA 2026.12 minimum slice B on `feat/ha-2026-12-minimum-r2`: A-150 and A-140 remainder REMEDIATION-IN-REVIEW; 2026-12-01: #117: A-18 revised, PR #118 merged as `214ab9f`: A-152 resolved; 2026-11-30: PR #115 merged as `3b90d4f`: A-55, A-128..A-140, A-147..A-149 resolved; pre-release review 4.1.0..2d065a9: A-129..A-146, A-55/A-128 remediation in fix/pre-5.0-hardening, A-127 reconciled with master 2d065a9; review round 1: A-136 absolute session lifetime, A-138 test wait, A-129 answer past the window; CodeRabbit on PR #115: A-128 non-list answer, A-136 eviction of expired sessions; HA 2026.11/2026.12 compatibility: A-147..A-150)
 
 Source files:
 - `custom_components/elektronny_gorod/**`
@@ -1683,22 +1683,22 @@ Quality gates:
 
 ### A-154. Встроенный two-way audio камеры ядра как замена своего микрофона
 
-- **Status:** 🔴 **OPEN / backlog** — оценка в 5.x; выхода функции из Labs ждать не нужно.
+- **Status:** 🔴 **OPEN / backlog** — в 5.1 вместе с [A-155](#a-155-работоспособность-интеграции-в-ha-202612-показывает-штатные-состояния-как-проблему); релиз 5.1 ждёт выхода функции из Labs (решение владельца, 2026-12-07).
 - **Severity:** **P3** — сегодня ничего не ломает: собственный uplink-микрофон (ADR-0013) работает.
 - **Area:** `call_camera.py`, `sip/bridge.py`, карточка вызова; [ADR-0013](../decisions/0013-uplink-mic-transport.md).
 - **Evidence:** в HA 2026.11 камера получила встроенный two-way audio в Labs (выделено из [A-150](#a-150-изменения-ядра-202611-и-202612-отложенные-до-подъёма-минимума), где пункт числился отложенной правкой совместимости). По исходникам 2026.12.0 контракт для интеграции один: камера объявляет `CameraEntityCapabilities(two_way_audio=True)` через `_attr_camera_entity_capabilities` (`camera/entity.py`); кнопку разговора фронтенд показывает, только если у камеры есть WebRTC и пользователь включил `camera.two_way_audio` в Labs (`Camera.camera_capabilities`). Голос идёт обратным каналом того же WebRTC-сеанса: у Reolink — через go2rtc в RTSP камеры (поэтому только RTSP), у Matter — напрямую в камеру. Ограничения из [заметок к 2026.11](https://www.home-assistant.io/blog/2026/11/04/release-202611/#talk-back-through-your-cameras): микрофон доступен только по HTTPS, в приложениях Home Assistant по HTTP — пока нет; то же ограничение у нашей карточки.
-- **Что сделать:** ядро само прячет кнопку за переключателем Labs, поэтому объявить возможность у `camera.intercom_call` безопасно и до выхода из Labs. Прототип: проверить, как go2rtc отдаёт обратный канал от WebRTC источнику стрима вызова, и довести голос до SIP uplink (`sip/bridge.py`); затем сравнить с нашим каналом (WS-binary, ADR-0013) по задержке, браузерам и приложениям. Решение — правкой ADR-0013.
+- **Что сделать:** ядро само прячет кнопку за переключателем Labs, поэтому прототип можно делать заранее, а выпускать — в 5.1 после выхода из Labs. Прототип: проверить, как go2rtc отдаёт обратный канал от WebRTC источнику стрима вызова, и довести голос до SIP uplink (`sip/bridge.py`); затем сравнить с нашим каналом (WS-binary, ADR-0013) по задержке, браузерам и приложениям. Решение — правкой ADR-0013.
 
 ### A-155. «Работоспособность» интеграции в HA 2026.12 показывает штатные состояния как проблему
 
-- **Status:** 🔴 **OPEN** — диагноз по живому журналу 5.0.0 (2026-12-07), правок кода нет.
+- **Status:** 🔴 **OPEN** — диагноз по живому журналу 5.0.0 (2026-12-07), правок кода нет; в 5.1 вместе с [A-154](#a-154-встроенный-two-way-audio-камеры-ядра-как-замена-своего-микрофона), отдельного 5.0.1 не будет.
 - **Severity:** **P2** — у каждого пользователя с исправным счётом карточка интеграции пишет «В этой интеграции есть проблема», хотя всё работает; журнал ведёт по ложному следу.
 - **Area:** `sensor.py` (`ElektronnyGorodDaysToBlockSensor.available`), `call_camera.py` (`available`), `camera.py` (fallback после `preload_timeout`).
 - **Evidence:** диалог «Работоспособность» (HA 2026.12) считает недоступные сущности и ошибки журнала интеграции. На живом HA с 5.0.0:
   - `sensor.<адрес>_days_to_block` — `unavailable`, пока счёт не под блокировкой: `available` требует `days_to_block is not None`, а `/finance` отдаёт `daysToBlock: null` при `blockType: "NOT_BLOCKED"` ([api-reference](../architecture/api-reference.md), HAR 9.11.0). То есть сущность недоступна в нормальном состоянии счёта;
   - `camera.intercom_call` — `unavailable` вне вызова намеренно (A-88: иначе Stream worker ретраит мёртвый `eg_intercom_call`), но для диалога это тоже «недоступная сущность»;
   - строка ERROR «go2rtc недоступен (preload_timeout); fallback на direct operator URL. Проверь go2rtc_username/password» при исправном go2rtc: остальные камеры в ту же минуту шли через go2rtc, а у этой камеры оператор не отдавал ни снимок (HTTP 500), ни видео (Stream worker: `End of file` на прямом адресе оператора). `preload_timeout` — go2rtc не дождался продюсера от источника оператора; совет про логин и пароль go2rtc здесь неверен, а уровень ERROR для сбоя на стороне оператора завышен.
-- **Что сделать:** `days_to_block` оставить доступным со значением `unknown`, пока блокировка не запланирована; для камеры вызова найти состояние вне вызова, которое не считается недоступностью и не запускает Stream worker (проверить с `ha-expert`); сообщение после `preload_timeout` и других сбоев источника — WARNING первой строкой серии без совета про учётные данные, совет оставить для отказа go2rtc в авторизации.
+- **Что сделать:** `days_to_block` оставить доступным со значением `unknown`, пока блокировка не запланирована; для камеры вызова найти состояние вне вызова, которое не считается недоступностью и не запускает Stream worker (проверить с `ha-expert`); карточка вызова сейчас сама опирается на `unavailable` и показывает «камера недоступна» (`frontend/src/eg-intercom-call-card.ts`, `_stageState`), поэтому её признак меняется вместе с сущностью; сообщение после `preload_timeout` и других сбоев источника — WARNING первой строкой серии без совета про учётные данные, совет оставить для отказа go2rtc в авторизации.
 
 ## Maintenance rules (повтор)
 
@@ -1735,8 +1735,8 @@ Quality gates:
 | ✅ A-150, ✅ A-140 (slices A и B, PR #122) | подъём минимальной HA до 2026.12.0 в 5.0 отдельным PR ([roadmap](../roadmap.md), [план](../plans/2026-11-30-ha-2026-12-minimum.md)) |
 | ✅ A-151 (PR #119, PR #122) | 5.0, issue #116 ([план](../plans/2026-12-01-issues-116-117.md)) |
 | ✅ A-153 | CI: уборка пререлизов `pr-N` вне итераций, PR #126 |
-| 🔴 A-154 | 5.x: прототип встроенной кнопки разговора на `camera.intercom_call` (Labs ядра) |
-| 🔴 A-155 | 5.0.x: «Работоспособность» без ложных проблем |
+| 🔴 A-154 | 5.1: встроенная кнопка разговора на `camera.intercom_call`, после выхода из Labs |
+| 🔴 A-155 | 5.1: «Работоспособность» без ложных проблем |
 | ✅ A-152 | камеры соседних подъездов (#117) в 5.0, PR #118; follow-up — тип раздела соседей в `settings/screens` после файла диагностики автора |
 
 ## Next reading

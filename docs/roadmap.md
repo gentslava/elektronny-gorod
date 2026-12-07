@@ -1,4 +1,4 @@
-Status: Active Owner: Lead Architect Agent Last reviewed: 2026-12-07 (5.0.0 released, hacs/default rename PR #15842 opened; 2026-12-06: project name «Дом.ру и Электронный город» in 5.0, repo rename after release — ADR-0017; 2026-11-30: backlog reconciled with master d4e0512; HA minimum raise to 2026.12.0 in 5.0 as a separate PR)
+Status: Active Owner: Lead Architect Agent Last reviewed: 2026-12-07 (5.1 scope: A-155 + A-154, no 5.0.1; 5.0.0 released, hacs/default rename PR #15842 opened; 2026-12-06: project name «Дом.ру и Электронный город» in 5.0, repo rename after release — ADR-0017; 2026-11-30: backlog reconciled with master d4e0512; HA minimum raise to 2026.12.0 in 5.0 as a separate PR)
 
 Source files:
 - `audit/project-audit.md` (источник find-ов)
@@ -296,7 +296,7 @@ Quality gates:
 - [x] Остальное из [A-150](audit/project-audit.md#a-150-изменения-ядра-202611-и-202612-отложенные-до-подъёма-минимума): `ConfigEntryError` на unload, `UpdateFailedUnreachable`, удаление ветки повторного добавления (S-14) — slice A, в 5.0.0.
 - [x] `categories` и `connectivity` в manifest — в 5.0.0.
 - [x] Предупреждения моков FCM в тестах — не воспроизводятся, [A-150](audit/project-audit.md#a-150-изменения-ядра-202611-и-202612-отложенные-до-подъёма-минимума) закрыт.
-- [ ] Прототип встроенной кнопки разговора ядра (Labs) — [A-154](audit/project-audit.md#a-154-встроенный-two-way-audio-камеры-ядра-как-замена-своего-микрофона).
+- [ ] Встроенная кнопка разговора ядра — в 5.1, см. ниже.
 - [x] Slice B — минимум `2026.12.0` в `hacs.json`, README, сайте, AGENTS.md и BREAKING-строке CHANGELOG (`2851410`); CI на одном ядре HA 2026.12.0 поверх PHC (`85d1319`) — в 5.0.0 ([PR #122](https://github.com/gentslava/domru-elektronny-gorod/pull/122), merge `0348020`).
 - [ ] Переход CI на PHC под 2026.12, когда он выйдет: удалить `HA_VERSION`, установку ядра поверх PHC и обход импорта в CI и runbook ([`testing/strategy.md`](testing/strategy.md)).
 
@@ -310,6 +310,13 @@ Quality gates:
 - [x] Репозиторий переименован в `domru-elektronny-gorod`; ссылки, адрес сайта и переадресации старых адресов — сделаны.
 - [ ] После релиза — PR в `hacs/default` открыт ([#15842](https://github.com/hacs/default/pull/15842)), ждёт мейнтейнеров; `git remote set-url` в клонах сделан; осталось подтвердить корень хоста в Google Search Console (чек-лист ADR-0017).
 - [ ] Bridge: имя образа и App по §4 ADR-0017 до первой публикации; GitHub Releases для Bridge в этом репозитории не выпускаются.
+
+## 5.1 — «Работоспособность» без ложных проблем и встроенный two-way audio
+
+Отдельного 5.0.1 не будет: всё ниже выходит одним релизом 5.1. Релиз ждёт выхода two-way audio ядра из Labs.
+
+- [ ] «Работоспособность» HA без ложных проблем — [A-155](audit/project-audit.md#a-155-работоспособность-интеграции-в-ha-202612-показывает-штатные-состояния-как-проблему): `days_to_block` со значением `unknown` вместо недоступности, камера вызова вне звонка, честное сообщение после `preload_timeout`.
+- [ ] Встроенная кнопка разговора ядра на `camera.intercom_call` — [A-154](audit/project-audit.md#a-154-встроенный-two-way-audio-камеры-ядра-как-замена-своего-микрофона): прототип можно делать заранее, в релиз — после выхода функции из Labs.
 
 ## Принципы
 
