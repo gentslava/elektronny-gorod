@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { AUTOMATIONS } from "../src/data/automations";
+import { codeBlockHtml } from "../src/lib/code-markup";
 import { orderRecipes } from "../src/lib/recipe-link";
 import { PAGES, SCENARIOS_PATH, SITE_URL } from "../seo/config";
 import { htmlToText } from "../seo/plugin";
@@ -51,6 +52,47 @@ const pages = await Promise.all(
 const hubPage = PAGES.find((p) => p.path === SCENARIOS_PATH);
 const hub = hubPage ? await renderPage(await pageSource(hubPage)) : "";
 
+describe("блок кода: стили", () => {
+  const css = readSite("src/styles/site.css").replace(/\/\*[\s\S]*?\*\//g, "");
+  const rules = (selector: RegExp) =>
+    [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter((m) => selector.test(m[1] ?? "")).map((m) => m[2] ?? "");
+
+  // Высоту кода ограничивает только свёрнутое превью (класс от скрипта):
+  // без JS и на странице сценария код виден целиком, без внутренней прокрутки.
+  it("max-height у кода — только у свёрнутого превью", () => {
+    const limited = [...css.matchAll(/([^{}]+)\{[^}]*max-height[^}]*\}/g)]
+      .map((m) => (m[1] ?? "").trim())
+      .filter((selector) => /\b(pre|code)\b|\.code-block|\.cl\b/.test(selector));
+    expect(limited).toEqual([".code-block.is-folded pre"]);
+  });
+
+  // Маркер переноса — декор: псевдоэлемент без текста, его нет в
+  // textContent и копировании (это проверяет islands-dom.test.ts).
+  it("маркер переноса — псевдоэлемент без текста", () => {
+    const marker = rules(/\.cl::(after|before)/);
+    expect(marker).toHaveLength(1);
+    expect(marker[0]).toMatch(/content: '';/);
+    expect(marker[0]).toMatch(/user-select: none/);
+    expect(marker[0]).toMatch(/pointer-events: none/);
+  });
+
+  it("после копирования иконка меняется на галочку; «Скопировано» только для скринридера", () => {
+    expect(rules(/^\s*\.ic-check, \.ok \.ic-copy\s*$/).join()).toMatch(/display: none/);
+    expect(rules(/^\s*\.ok \.ic-check\s*$/).join()).toMatch(/display: block/);
+    expect(rules(/^\s*\.code-live\s*$/).join()).toMatch(/clip-path: inset\(50%\)/);
+  });
+
+  it("кнопка копирования — не меньше 40×40, на телефоне 44×44", () => {
+    const sizes = rules(/^\s*\.code-btn\s*$/).map((r) => [r.match(/width: (\d+)px/)?.[1], r.match(/height: (\d+)px/)?.[1]]);
+    expect(sizes).toEqual([["40", "40"], ["44", "44"]]);
+  });
+
+  it("с JS код переносится: горизонтальной прокрутки нет", () => {
+    expect(rules(/^\s*\.code-block\.is-ready pre\s*$/).join()).toMatch(/white-space: pre-wrap/);
+    expect(rules(/^\s*\.code-block\.is-ready code\s*$/).join()).toMatch(/overflow-wrap: anywhere/);
+  });
+});
+
 describe("состав", () => {
   it("на каждый сценарий — страница, плюс хаб; лишних нет", () => {
     const generated = PAGES.filter((p) => p.generated).map((p) => p.path).sort();
@@ -84,12 +126,15 @@ describe.each(pages)("страница $recipe.id", ({ recipe, page, html }) => 
     expect(decode(html.match(/<p class="lead">([^<]*)<\/p>/)?.[1] ?? "")).toBe(recipe.story);
   });
 
-  it("код сценария — в HTML, без JS", () => {
-    const code = html.match(/<pre><code>([\s\S]*?)<\/code><\/pre>/)?.[1];
-    expect(code).toBeDefined();
-    expect(decode(code ?? "")).toBe(recipe.yaml);
-    // Кнопку копирования показывает скрипт: без JS она не работала бы.
-    expect(html).toMatch(new RegExp(`<button class="code-copy"[^>]*data-copy="${recipe.id}"[^>]*hidden`));
+  it("код сценария — в HTML целиком, без JS", () => {
+    const block = html.match(/<div class="code-block"[\s\S]*?<\/pre><\/div>/)?.[0] ?? "";
+    expect(block).toBe(codeBlockHtml(recipe.yaml, recipe.id));
+    expect(decode(block.match(/<pre><code>([\s\S]*?)<\/code><\/pre>/)?.[1] ?? "")).toBe(recipe.yaml);
+    // Свёрнутость и перенос включает скрипт; кнопка копирования без JS не работала бы.
+    expect(block).not.toMatch(/is-folded|is-ready|code-more/);
+    const buttons = block.match(/<button[^>]*>/g) ?? [];
+    expect(buttons).toHaveLength(1);
+    for (const button of buttons) expect(button).toMatch(/ hidden>$/);
   });
 
   it("«Понадобится» — список, интеграция первой", () => {

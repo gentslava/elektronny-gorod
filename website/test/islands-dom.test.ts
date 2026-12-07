@@ -1,12 +1,15 @@
 // @vitest-environment happy-dom
-// Острова в настоящем DOM: прямая ссылка на сценарий, содержимое сценария и
-// кнопка Marketplace в плане мастера. Чистая логика адреса — в recipe-link.test.ts; здесь
+// Острова в настоящем DOM: прямая ссылка на сценарий, содержимое сценария,
+// блок кода (свёрнутое превью, перенос строк, копирование) и кнопка
+// Marketplace в плане мастера. Чистая логика адреса — в recipe-link.test.ts; здесь
 // проверяется, что остров её применяет: открывает строку, отмечает выбор,
 // прокручивает и откликается на смену адреса.
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
 import { AUTOMATIONS } from "../src/data/automations";
 import { initAutomations, SPLIT_QUERY } from "../src/islands/automations";
+import { enhanceCodeBlock, FOLD_MIN, lineIndent } from "../src/lib/code-block";
+import { codeBlockHtml } from "../src/lib/code-markup";
 import { initWizard } from "../src/islands/wizard";
 
 const STATION = "yandex-station";
@@ -224,6 +227,151 @@ describe("сценарии: содержимое", () => {
     expect(station.requires.length).toBeGreaterThan(1);
     expect(items).toEqual(station.requires);
     expect(row(STATION).querySelector(".flow-req")?.textContent).not.toContain("; ");
+  });
+});
+
+describe("блок кода", () => {
+  const station = AUTOMATIONS.find((r) => r.id === STATION)!;
+  const short = AUTOMATIONS.find((r) => r.yaml.split("\n").length < FOLD_MIN)!;
+  const card = () => document.querySelector<HTMLElement>(".auto-view .code-block")!;
+  const press = (block: HTMLElement, selector: string) => block.querySelector<HTMLButtonElement>(selector)!.click();
+
+  /** Блок страницы сценария: разметка сборки, затем скрипт страницы. */
+  function staticBlock(text: string): HTMLElement {
+    document.body.innerHTML = `<header class="top"></header><main>${codeBlockHtml(text, "test")}</main>`;
+    const block = document.querySelector<HTMLElement>(".code-block")!;
+    enhanceCodeBlock(block);
+    return block;
+  }
+
+  let writeText: ReturnType<typeof vi.fn>;
+  beforeEach(() => {
+    writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+  });
+
+  it("панель над кодом: «YAML» и одна кнопка-иконка копирования, не внутри кода", () => {
+    const block = staticBlock(station.yaml);
+    const bar = block.querySelector(".code-bar")!;
+    expect(bar.querySelector(".code-lang")?.textContent).toBe("YAML");
+    const buttons = [...bar.querySelectorAll<HTMLButtonElement>("button")];
+    expect(buttons.map((b) => b.className)).toEqual(["code-btn code-copy"]);
+    const copy = buttons[0]!;
+    expect(copy.hidden).toBe(false);
+    expect(copy.getAttribute("aria-label")).toBe("Скопировать код");
+    expect(copy.title).toBe("Скопировать код");
+    expect(copy.querySelector(".ic-copy")).not.toBeNull();
+    expect(copy.textContent?.trim()).toBe("");
+    expect(block.querySelector(".code-live")?.getAttribute("aria-live")).toBe("polite");
+    expect(block.querySelector("pre button")).toBeNull();
+    expect(bar.compareDocumentPosition(block.querySelector("pre")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("страница сценария: код целиком, перенос строк, без свёрнутости", () => {
+    const block = staticBlock(station.yaml);
+    expect(block.classList.contains("is-ready")).toBe(true);
+    expect(block.classList.contains("is-folded")).toBe(false);
+    expect(block.querySelector(".code-more")).toBeNull();
+  });
+
+  it("висячий отступ: продолжение строки — с её отступа", () => {
+    expect(lineIndent("timer:")).toBe(0);
+    expect(lineIndent("    duration: \"00:02:00\"")).toBe(4);
+    expect(lineIndent("  - alias: \"x\"")).toBe(4);
+    expect(lineIndent("  # комментарий")).toBe(4);
+    const block = staticBlock(station.yaml);
+    const lines = [...block.querySelectorAll<HTMLElement>("code .cl")];
+    expect(lines).toHaveLength(station.yaml.split("\n").length);
+    station.yaml.split("\n").forEach((line, i) => {
+      expect(lines[i]?.style.getPropertyValue("--i") || "0").toBe(String(lineIndent(line)));
+    });
+  });
+
+  it.each(AUTOMATIONS)("$id: «Копировать» — исходный текст байт в байт", async (recipe) => {
+    const block = staticBlock(recipe.yaml);
+    // Разбивка на строки и маркер переноса не меняют текст кода.
+    const code = block.querySelector("code")!;
+    expect(code.textContent).toBe(recipe.yaml);
+    expect(code.textContent).not.toContain("↪");
+    expect(code.querySelectorAll(".cl *")).toHaveLength(0);
+    press(block, ".code-copy");
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalled());
+    expect(writeText).toHaveBeenCalledWith(recipe.yaml);
+    expect(String(writeText.mock.calls[0]?.[0])).not.toContain("↪");
+    await vi.waitFor(() => expect(block.querySelector(".code-copy")?.classList.contains("ok")).toBe(true));
+  });
+
+  // Иконку на галочку меняет класс .ok (site.css, проверяет scenario-pages.test.ts).
+  it("после копирования ~2 с галочка и скрытое «Скопировано»; имя кнопки прежнее", async () => {
+    vi.useFakeTimers();
+    try {
+      const block = staticBlock(station.yaml);
+      const copy = block.querySelector<HTMLButtonElement>(".code-copy")!;
+      const live = block.querySelector(".code-live")!;
+      expect(live.textContent).toBe("");
+      press(block, ".code-copy");
+      await vi.advanceTimersByTimeAsync(1900);
+      expect(copy.classList.contains("ok")).toBe(true);
+      expect(live.textContent).toBe("Скопировано");
+      expect(copy.getAttribute("aria-label")).toBe("Скопировать код");
+      await vi.advanceTimersByTimeAsync(200);
+      expect(copy.classList.contains("ok")).toBe(false);
+      expect(live.textContent).toBe("");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("карточка: превью с «Показать целиком», разворот и сворачивание (aria-expanded)", () => {
+    desktop = true;
+    setHash("#alice");
+    mount(STATION);
+    initAutomations();
+    const block = card();
+    const more = block.querySelector<HTMLButtonElement>(".code-more")!;
+
+    expect(block.classList.contains("is-folded")).toBe(true);
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    expect(more.textContent).toBe("Показать целиком");
+    expect(more.getAttribute("aria-controls")).toBe(block.querySelector("pre")?.id);
+
+    more.click();
+    expect(block.classList.contains("is-folded")).toBe(false);
+    expect(block.classList.contains("is-open")).toBe(true);
+    expect(more.getAttribute("aria-expanded")).toBe("true");
+    expect(more.textContent).toBe("Свернуть");
+
+    more.click();
+    expect(block.classList.contains("is-folded")).toBe(true);
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("сворачивание возвращает к началу блока, только если он ушёл за верх экрана", () => {
+    mount(STATION, "../scenarios/");
+    initAutomations();
+    const block = row(STATION).querySelector<HTMLElement>(".code-block")!;
+    const more = block.querySelector<HTMLButtonElement>(".code-more")!;
+    let top = 300;
+    vi.spyOn(block, "getBoundingClientRect").mockImplementation(() => ({ top }) as DOMRect);
+
+    more.click();
+    more.click();
+    expect(scrolledTo()).not.toContain(block);
+
+    more.click();
+    top = -800;
+    more.click();
+    expect(scrolledTo()).toContain(block);
+    // Ссылка на страницу сценария остаётся под кодом.
+    expect(row(STATION).querySelector("a.auto-page")).not.toBeNull();
+  });
+
+  it("короткий код в карточке не сворачивается", () => {
+    mount(short.id);
+    initAutomations();
+    const block = row(short.id).querySelector<HTMLElement>(".code-block")!;
+    expect(block.classList.contains("is-folded")).toBe(false);
+    expect(block.querySelector(".code-more")).toBeNull();
   });
 });
 

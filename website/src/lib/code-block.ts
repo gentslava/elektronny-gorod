@@ -1,51 +1,127 @@
-// Код-блок с иконкой копирования в углу — единый паттерн для всех YAML
-// на сайте (библиотека сценариев, конфигуратор карточки).
+// Блок кода — единый паттерн для YAML сценариев (остров, страницы сценариев).
+// Разметка — code-markup.ts; здесь поведение: перенос строк с висячим
+// отступом (всегда, горизонтальной прокрутки нет), копирование исходного
+// текста и свёрнутое превью в карточках.
 
+import { codeBlockHtml, IC_CHECK, IC_COPY } from "./code-markup";
 import { copyText } from "./copy";
 import { track } from "./track";
 
-export const IC_COPY =
-  `<svg class="ic-copy" viewBox="0 0 16 16" aria-hidden="true"><path d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25Z"/><path d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 11h-7.5A1.75 1.75 0 0 1 5 9.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"/></svg>`;
+export { IC_CHECK, IC_COPY };
 
-export const IC_CHECK =
-  `<svg class="ic-check" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0Z"/></svg>`;
+/** Сколько держится «Скопировано». */
+export const COPIED_MS = 2000;
 
-/** Привязать копирование к кнопке-иконке: смена иконки на ✓ + возврат. */
+/** Блок короче стольких строк в карточке не сворачивается (превью — 16 строк, site.css). */
+export const FOLD_MIN = 19;
+
+/**
+ * Привязать копирование к кнопке: после нажатия иконка на COPIED_MS меняется
+ * на галочку. С `live` результат объявляется в нём (имя кнопки не меняется),
+ * без него — сменой aria-label.
+ */
 export function bindCopyButton(
   btn: HTMLButtonElement,
   getText: () => string,
   trackId: string,
+  live?: HTMLElement | null,
 ): void {
   btn.addEventListener("click", async () => {
     track("automation_copy", { id: trackId });
     const ok = await copyText(getText());
     btn.classList.add(ok ? "ok" : "fail");
-    btn.setAttribute("aria-label", ok ? "Скопировано" : "Не удалось скопировать");
+    if (live) live.textContent = ok ? "Скопировано" : "Не удалось скопировать";
+    else btn.setAttribute("aria-label", ok ? "Скопировано" : "Не удалось скопировать");
     setTimeout(() => {
       btn.classList.remove("ok", "fail");
-      btn.setAttribute("aria-label", "Скопировать YAML");
-    }, 1800);
+      if (live) live.textContent = "";
+      else btn.setAttribute("aria-label", "Скопировать YAML");
+    }, COPIED_MS);
   });
 }
 
-/** Готовый блок: <pre><code>…</code></pre> + иконка копирования в углу. */
-export function codeBlock(text: string, trackId: string): HTMLElement {
-  const wrap = document.createElement("div");
-  wrap.className = "code-wrap";
+/**
+ * Отступ строки для висячего переноса, в символах: ведущие пробелы, маркеры
+ * списка `- ` и комментария `# `. Продолжение перенесённой строки начинается
+ * за ним (плюс поле под маркер переноса, site.css), а не с колонки 0 —
+ * вложенность YAML читается и при переносе.
+ */
+export const lineIndent = (line: string): number => /^ *(?:- )*(?:# )?/.exec(line)?.[0].length ?? 0;
 
-  const pre = document.createElement("pre");
-  const code = document.createElement("code");
-  code.textContent = text;
-  pre.appendChild(code);
+/**
+ * Код построчно: строка — `<span class="cl">` с отступом в `--i`, перевод
+ * строки внутри неё. textContent остаётся исходным текстом байт в байт:
+ * маркер переноса — псевдоэлемент, в тексте его нет.
+ */
+function splitLines(code: HTMLElement, text: string): void {
+  const lines = text.split("\n");
+  code.replaceChildren(
+    ...lines.map((line, i) => {
+      const span = document.createElement("span");
+      span.className = "cl";
+      const indent = lineIndent(line);
+      if (indent) span.style.setProperty("--i", String(indent));
+      span.textContent = i < lines.length - 1 ? `${line}\n` : line;
+      return span;
+    }),
+  );
+}
 
-  const btn = document.createElement("button");
-  btn.type = "button";
-  btn.className = "code-copy";
-  btn.setAttribute("aria-label", "Скопировать YAML");
-  btn.title = "Скопировать";
-  btn.innerHTML = IC_COPY + IC_CHECK;
-  bindCopyButton(btn, () => text, trackId);
+/** Счётчик для id кода, на который указывает aria-controls кнопки. */
+let blocks = 0;
 
-  wrap.append(pre, btn);
-  return wrap;
+const reducedMotion = (): boolean => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/**
+ * Включить поведение блока из codeBlockHtml: перенос строк, копирование и —
+ * с `fold` — свёрнутое превью с кнопкой «Показать целиком». Исходный текст
+ * берётся из кода до разбивки на строки.
+ */
+export function enhanceCodeBlock(block: HTMLElement, { fold = false }: { fold?: boolean } = {}): void {
+  const pre = block.querySelector("pre");
+  const code = pre?.querySelector("code");
+  if (!pre || !code || block.classList.contains("is-ready")) return;
+  const text = code.textContent ?? "";
+  splitLines(code, text);
+  block.classList.add("is-ready");
+
+  const copy = block.querySelector<HTMLButtonElement>(".code-copy");
+  if (copy) {
+    copy.hidden = false;
+    bindCopyButton(copy, () => text, block.dataset.code ?? "", block.querySelector<HTMLElement>(".code-live"));
+  }
+
+  if (!fold || text.split("\n").length < FOLD_MIN) return;
+  pre.id ||= `code-${++blocks}`;
+  const more = document.createElement("button");
+  more.type = "button";
+  more.className = "code-more";
+  more.setAttribute("aria-controls", pre.id);
+  const setOpen = (open: boolean): void => {
+    block.classList.toggle("is-folded", !open);
+    block.classList.toggle("is-open", open);
+    more.setAttribute("aria-expanded", String(open));
+    more.textContent = open ? "Свернуть" : "Показать целиком";
+  };
+  more.addEventListener("click", () => {
+    const open = more.getAttribute("aria-expanded") !== "true";
+    setOpen(open);
+    // Начало блока ушло под шапку или за верх экрана — вернуть к нему: после
+    // сворачивания, и после разворота, если карточка перестала быть липкой.
+    const header = Math.max(0, document.querySelector(".top")?.getBoundingClientRect().bottom ?? 0);
+    if (block.getBoundingClientRect().top < header) {
+      block.scrollIntoView({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" });
+    }
+  });
+  setOpen(false);
+  block.append(more);
+}
+
+/** Готовый блок для острова. */
+export function codeBlock(text: string, trackId: string, options?: { fold?: boolean }): HTMLElement {
+  const holder = document.createElement("div");
+  holder.innerHTML = codeBlockHtml(text, trackId);
+  const block = holder.firstElementChild as HTMLElement;
+  enhanceCodeBlock(block, options);
+  return block;
 }

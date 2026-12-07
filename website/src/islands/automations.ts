@@ -174,7 +174,8 @@ function recipeBody(recipe: AutomationRecipe, pages?: string): HTMLElement[] {
     hint.textContent = "Это код вкладки панели Home Assistant, а не автоматизации.";
     out.push(hint);
   }
-  out.push(codeBlock(recipe.yaml, recipe.id));
+  // В карточке — превью кода с «Показать целиком»; целиком — на странице сценария.
+  out.push(codeBlock(recipe.yaml, recipe.id, { fold: true }));
   if (pages !== undefined) {
     const link = document.createElement("a");
     link.className = "auto-page";

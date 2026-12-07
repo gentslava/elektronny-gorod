@@ -1,16 +1,12 @@
 // Точка входа страниц сценариев (seo/scenarios.ts): общая основа сайта и
-// копирование YAML. Демо и острова здесь не нужны — страница лёгкая, весь
-// текст и код уже в HTML.
+// блок кода (перенос строк, копирование). Демо и острова здесь не нужны —
+// страница лёгкая, весь текст и код уже в HTML. Код на странице не
+// сворачивается: его читают целиком.
 
-import { bindCopyButton } from "./lib/code-block";
+import { enhanceCodeBlock } from "./lib/code-block";
 import { initPage, safe } from "./lib/page";
 
 initPage();
-safe("copy", () => {
-  for (const btn of document.querySelectorAll<HTMLButtonElement>(".code-copy[data-copy]")) {
-    const code = btn.parentElement?.querySelector("code");
-    if (!code) continue;
-    bindCopyButton(btn, () => code.textContent ?? "", btn.dataset.copy ?? "");
-    btn.hidden = false;
-  }
+safe("code", () => {
+  for (const block of document.querySelectorAll<HTMLElement>(".code-block")) enhanceCodeBlock(block);
 });
