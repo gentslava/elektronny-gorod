@@ -295,7 +295,8 @@ Quality gates:
 - [x] Атрибуты `DeviceInfo` вместо конструктора-совместимости и фикстуры `device_info_fields` в тестах — slice A (`10e09c8`, включая камеры соседних подъездов из PR #118), в 5.0.0 (A-147).
 - [x] Остальное из [A-150](audit/project-audit.md#a-150-изменения-ядра-202611-и-202612-отложенные-до-подъёма-минимума): `ConfigEntryError` на unload, `UpdateFailedUnreachable`, удаление ветки повторного добавления (S-14) — slice A, в 5.0.0.
 - [x] `categories` и `connectivity` в manifest — в 5.0.0.
-- [ ] Предупреждения моков FCM в тестах — остаток [A-150](audit/project-audit.md#a-150-изменения-ядра-202611-и-202612-отложенные-до-подъёма-минимума); прототип встроенной кнопки разговора ядра (Labs) — [A-154](audit/project-audit.md#a-154-встроенный-two-way-audio-камеры-ядра-как-замена-своего-микрофона).
+- [x] Предупреждения моков FCM в тестах — не воспроизводятся, [A-150](audit/project-audit.md#a-150-изменения-ядра-202611-и-202612-отложенные-до-подъёма-минимума) закрыт.
+- [ ] Прототип встроенной кнопки разговора ядра (Labs) — [A-154](audit/project-audit.md#a-154-встроенный-two-way-audio-камеры-ядра-как-замена-своего-микрофона).
 - [x] Slice B — минимум `2026.12.0` в `hacs.json`, README, сайте, AGENTS.md и BREAKING-строке CHANGELOG (`2851410`); CI на одном ядре HA 2026.12.0 поверх PHC (`85d1319`) — в 5.0.0 ([PR #122](https://github.com/gentslava/domru-elektronny-gorod/pull/122), merge `0348020`).
 - [ ] Переход CI на PHC под 2026.12, когда он выйдет: удалить `HA_VERSION`, установку ядра поверх PHC и обход импорта в CI и runbook ([`testing/strategy.md`](testing/strategy.md)).
 
