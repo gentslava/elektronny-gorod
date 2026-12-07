@@ -35,6 +35,7 @@ from custom_components.elektronny_gorod.const import (
     CONF_USER_AGENT,
     DOMAIN,
 )
+from custom_components.elektronny_gorod.go2rtc import Go2RtcRequestError
 from custom_components.elektronny_gorod.user_agent import UserAgent
 
 BROKEN_CAMERA_ID = "999"
@@ -97,7 +98,7 @@ def mock_api_broken_camera():
         yield mock_cls
 
 
-def _make_config_entry() -> MockConfigEntry:
+def _make_config_entry(*, use_go2rtc: bool = False) -> MockConfigEntry:
     ua = UserAgent()
     ua.operator_id = "1"
     return MockConfigEntry(
@@ -112,7 +113,7 @@ def _make_config_entry() -> MockConfigEntry:
             CONF_USER_AGENT: json.dumps(ua.json()),
             "account_id": "A1",
             "subscriber_id": "S1",
-            "use_go2rtc": False,
+            "use_go2rtc": use_go2rtc,
             "go2rtc_base_url": "http://127.0.0.1:1984",
             "go2rtc_rtsp_host": "127.0.0.1",
         },
@@ -253,3 +254,140 @@ async def test_per_camera_counters_independent(
         f"Другая broken camera независимо должна выдать WARNING, "
         f"got {records[0].levelname}"
     )
+
+
+# ─── go2rtc не поднял поток: fallback на прямой URL оператора (A-155) ──────
+#
+# Живой журнал 5.0.0: go2rtc исправен, остальные камеры в ту же минуту шли
+# через него, а у одной оператор не отдавал поток. Фоновый refresh ждал прогрев
+# (`PUT /api/preload`) и получил `preload_timeout`; открытие камеры в HA
+# присоединилось к этому refresh и получило прямой URL оператора. В журнале —
+# ERROR с советом проверить логин и пароль go2rtc, хотя они ни при чём.
+
+WORKING_STREAM_URL = "https://example/working.flv"
+
+
+async def _setup_go2rtc_camera(hass: HomeAssistant, *, keep_warm: bool = True):
+    """Камера с исправным источником оператора за go2rtc."""
+    entry = _make_config_entry(use_go2rtc=True)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    cam = _get_camera_entity(hass, f"{DOMAIN}_camera_{OTHER_CAMERA_ID}")
+    assert cam is not None
+    manager = cam._stream_manager
+    assert manager is not None
+    manager.keep_warm = keep_warm
+    manager.client.async_patch_stream = AsyncMock()
+    manager.client.async_enable_preload = AsyncMock(
+        side_effect=Go2RtcRequestError("preload_enable", "timeout")
+    )
+    return entry, cam, manager
+
+
+async def _open_during_background_refresh(hass: HomeAssistant, cam, manager):
+    """HA открывает камеру, пока фоновый refresh ждёт прогрев go2rtc."""
+    background = hass.async_create_task(
+        manager.async_refresh(cam._id, "reconcile")
+    )
+    url = await cam.stream_source()
+    await background
+    await hass.async_block_till_done()
+    return url
+
+
+def _fallback_records(caplog) -> list[logging.LogRecord]:
+    return [
+        r for r in caplog.records
+        if r.name.startswith("custom_components.elektronny_gorod")
+        and "fallback" in r.getMessage()
+    ]
+
+
+async def test_source_failure_behind_go2rtc_warns_without_credentials_advice(
+    hass: HomeAssistant, mock_api_broken_camera, caplog
+):
+    """`preload_timeout` — WARNING без совета про учётные данные go2rtc.
+
+    go2rtc ответил, но не дождался продюсера от источника оператора: логин и
+    пароль go2rtc здесь ни при чём, а ERROR для сбоя на стороне оператора
+    диалог «Работоспособность» HA 2026.12 показывает как проблему интеграции.
+    """
+    entry, cam, manager = await _setup_go2rtc_camera(hass)
+    caplog.set_level(logging.DEBUG, logger="custom_components.elektronny_gorod")
+    caplog.clear()
+
+    url = await _open_during_background_refresh(hass, cam, manager)
+
+    assert url == WORKING_STREAM_URL
+    assert manager.camera_state(cam._id).status == "preload_timeout"
+    records = _fallback_records(caplog)
+    assert len(records) == 1
+    assert records[0].levelno == logging.WARNING
+    assert "preload_timeout" in records[0].getMessage()
+    assert "go2rtc_username" not in records[0].getMessage()
+    # URL оператора несёт токен сессии и в журнал не попадает.
+    assert all(WORKING_STREAM_URL not in r.getMessage() for r in caplog.records)
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_source_failure_series_warns_once_until_go2rtc_serves_again(
+    hass: HomeAssistant, mock_api_broken_camera, caplog
+):
+    """Серия сбоев — одна строка WARNING, дальше DEBUG до первого успеха.
+
+    Камера, у которой оператор не отдаёт поток, открывается снова и снова
+    (карточка, Stream worker); без серии каждая попытка давала бы строку в
+    журнале. Успехом считается поток, отданный через go2rtc.
+    """
+    entry, cam, manager = await _setup_go2rtc_camera(hass)
+    caplog.set_level(logging.DEBUG, logger="custom_components.elektronny_gorod")
+    caplog.clear()
+
+    for _ in range(3):
+        await _open_during_background_refresh(hass, cam, manager)
+    levels = [r.levelno for r in _fallback_records(caplog)]
+    assert levels == [logging.WARNING, logging.DEBUG, logging.DEBUG]
+
+    # Открытие без фонового refresh отдаёт go2rtc URL: прогрев идёт фоном.
+    proxied = await cam.stream_source()
+    await hass.async_block_till_done()
+    assert proxied is not None and proxied.startswith("rtsp://")
+
+    caplog.clear()
+    await _open_during_background_refresh(hass, cam, manager)
+    levels = [r.levelno for r in _fallback_records(caplog)]
+    assert levels == [logging.WARNING]
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_go2rtc_auth_refusal_keeps_credentials_advice(
+    hass: HomeAssistant, mock_api_broken_camera, caplog
+):
+    """go2rtc отказал в авторизации (401) — совет про логин и пароль остаётся.
+
+    Только в этом исходе причина — учётные данные go2rtc в настройках
+    интеграции; go2rtc отвечает 401 на неверный Basic auth (та же проверка в
+    `validate_go2rtc`).
+    """
+    entry, cam, manager = await _setup_go2rtc_camera(hass, keep_warm=False)
+    manager.client.async_patch_stream = AsyncMock(
+        side_effect=Go2RtcRequestError("patch", "http_401")
+    )
+    caplog.set_level(logging.DEBUG, logger="custom_components.elektronny_gorod")
+    caplog.clear()
+
+    url = await cam.stream_source()
+    await hass.async_block_till_done()
+
+    assert url == WORKING_STREAM_URL
+    records = _fallback_records(caplog)
+    assert len(records) == 1
+    assert records[0].levelno == logging.ERROR
+    assert "patch_http_401" in records[0].getMessage()
+    assert "go2rtc_username" in records[0].getMessage()
+    assert all(WORKING_STREAM_URL not in r.getMessage() for r in caplog.records)
+
+    assert await hass.config_entries.async_unload(entry.entry_id)

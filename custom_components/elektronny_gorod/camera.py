@@ -268,6 +268,9 @@ class ElektronnyGorodCamera(
         # A-65: counter consecutive empty stream URL responses для лог-throttling.
         # 1й fail → WARNING, 2й+ подряд → DEBUG, reset на первый success.
         self._consecutive_empty_count: int = 0
+        # A-155: та же серия для прямого URL оператора вместо go2rtc;
+        # сбрасывается, когда поток снова отдаётся через go2rtc.
+        self._consecutive_fallback_count: int = 0
         # A-68: in-flight future для dedup concurrent stream_source() calls.
         # HA Stream worker + Frigate + Lovelace могут одновременно дёргать
         # stream_source — без dedup это создаёт N HTTP к operator + N PATCH в
@@ -714,21 +717,47 @@ class ElektronnyGorodCamera(
         if result is None:
             return stream_url
         if not result.proxied:
-            # `result` не None только когда менеджер существует (см. выше);
-            # анализатор эти два факта не связывает.
-            state = self._stream_manager.camera_state(  # pyright: ignore[reportOptionalMemberAccess]
-                self._id
-            )
+            self._log_go2rtc_fallback()
+            return stream_url
+        self._consecutive_fallback_count = 0
+        return stream_url
+
+    def _log_go2rtc_fallback(self) -> None:
+        """Записать в журнал, почему камера получила прямой URL оператора.
+
+        Совет про учётные данные — только на отказ go2rtc в авторизации:
+        go2rtc отвечает 401 на неверный Basic auth. Остальные исходы
+        (`preload_timeout` — go2rtc не дождался потока от оператора, сбой
+        PATCH или сети) логином и паролем не лечатся, а камера открывается
+        снова и снова: одна строка WARNING на серию, дальше DEBUG до потока
+        через go2rtc (A-155).
+        """
+        # Вызывается только с менеджером (результат refresh есть только у
+        # него); анализатор этого не видит.
+        state = self._stream_manager.camera_state(  # pyright: ignore[reportOptionalMemberAccess]
+            self._id
+        )
+        status = state.status if state is not None else "unknown"
+        if status.endswith("_http_401"):
             LOGGER.error(
-                "Camera %s (%s): go2rtc недоступен (%s); fallback на direct "
-                "operator URL. Проверь go2rtc_username/password в integration "
-                "config.",
+                "Camera %s (%s): go2rtc отказал в авторизации (%s); fallback "
+                "на прямой URL оператора. Проверь go2rtc_username/password в "
+                "настройках интеграции.",
                 self._name,
                 self._id,
-                state.status if state is not None else "unknown",
+                status,
             )
-            return stream_url
-        return stream_url
+            return
+        self._consecutive_fallback_count += 1
+        LOGGER.log(
+            logging.WARNING if self._consecutive_fallback_count == 1
+            else logging.DEBUG,
+            "Camera %s (%s): go2rtc не поднял поток (%s); fallback на прямой "
+            "URL оператора",
+            self._name,
+            self._id,
+            status,
+        )
 
     # ------------------------------------------------------------------ #
     # Coordinator hook                                                   #
