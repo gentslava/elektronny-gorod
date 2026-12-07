@@ -5,7 +5,8 @@ name: PR Pre-Release Cleanup
 # Событие — pull_request, а не pull_request_target: с декабря 2026 GitHub по
 # умолчанию не запускает pull_request_target в публичных репозиториях
 # (прогоны заканчивались startup_failure, A-153). Код PR здесь не выкачивается
-# и не выполняется — job состоит из одного вызова gh.
+# и не выполняется — job состоит из одного вызова gh. На pull_request GitHub не
+# запускает PR с merge-конфликтом: такой брошенный PR чистится вручную.
 #
 # Для PR из форка GitHub выдаёт на pull_request только read-only GITHUB_TOKEN,
 # поэтому такой PR пропускается явно: его пререлиз удаляется вручную
