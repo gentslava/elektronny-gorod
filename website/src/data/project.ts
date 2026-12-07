@@ -14,21 +14,21 @@ export const project = {
   minHomeAssistant: hacs.homeassistant,
   license: "MIT",
   domain: "elektronny_gorod",
-  repo: "https://github.com/gentslava/elektronny-gorod",
-  issues: "https://github.com/gentslava/elektronny-gorod/issues",
-  releases: "https://github.com/gentslava/elektronny-gorod/releases",
+  repo: "https://github.com/gentslava/domru-elektronny-gorod",
+  issues: "https://github.com/gentslava/domru-elektronny-gorod/issues",
+  releases: "https://github.com/gentslava/domru-elektronny-gorod/releases",
   changelog:
-    "https://github.com/gentslava/elektronny-gorod/blob/master/CHANGELOG.md",
+    "https://github.com/gentslava/domru-elektronny-gorod/blob/master/CHANGELOG.md",
   readme:
-    "https://github.com/gentslava/elektronny-gorod/blob/master/README.md",
+    "https://github.com/gentslava/domru-elektronny-gorod/blob/master/README.md",
   callScreenDocs:
-    "https://github.com/gentslava/elektronny-gorod/blob/master/docs/features/intercom-two-way-audio/call-screen-setup.md",
+    "https://github.com/gentslava/domru-elektronny-gorod/blob/master/docs/features/intercom-two-way-audio/call-screen-setup.md",
   historyCardDocs:
-    "https://github.com/gentslava/elektronny-gorod/blob/master/docs/features/mobile-app-parity/history-card.md",
-  releaseNotesLatest: `https://github.com/gentslava/elektronny-gorod/blob/master/docs/releases/${manifest.version}.md`,
+    "https://github.com/gentslava/domru-elektronny-gorod/blob/master/docs/features/mobile-app-parity/history-card.md",
+  releaseNotesLatest: `https://github.com/gentslava/domru-elektronny-gorod/blob/master/docs/releases/${manifest.version}.md`,
   // Официальные deep links my.home-assistant.io — уже используются в README.
   hacsDeepLink:
-    "https://my.home-assistant.io/redirect/hacs_repository/?owner=gentslava&repository=elektronny-gorod&category=integration",
+    "https://my.home-assistant.io/redirect/hacs_repository/?owner=gentslava&repository=domru-elektronny-gorod&category=integration",
   configFlowDeepLink:
     "https://my.home-assistant.io/redirect/config_flow_start/?domain=elektronny_gorod",
   boosty: "https://boosty.to/gentslava",

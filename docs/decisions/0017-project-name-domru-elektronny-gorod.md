@@ -82,16 +82,16 @@ Bridge разрабатывается в ветках `gentslava/myhome-bridge-*
 До выхода 5.0 — в этом репозитории:
 
 - [x] Отображаемое имя во всех местах из таблицы §1, CHANGELOG `[Unreleased]`.
-- [ ] Влить PR с новым именем непосредственно перед тегом 5.0: README на GitHub и сайт обновляются при merge, а у пользователей 4.x в HA до обновления остаётся «Электронный город».
+- [x] Влить PR с новым именем непосредственно перед тегом 5.0 (PR #125): README на GitHub и сайт обновляются при merge, а у пользователей 4.x в HA до обновления остаётся «Электронный город».
 
 После выхода 5.0 — владелец:
 
-- [ ] GitHub → Settings → переименовать репозиторий в `domru-elektronny-gorod`. Репозиторий со старым именем не создавать никогда: иначе переадресация перестанет работать.
+- [x] GitHub → Settings → переименовать репозиторий в `domru-elektronny-gorod` (сделано до тега 5.0). Репозиторий со старым именем не создавать никогда: иначе переадресация перестанет работать.
 - [ ] `git remote set-url origin git@github.com:gentslava/domru-elektronny-gorod.git` в локальных клонах и рабочих копиях.
 - [ ] PR в [`hacs/default`](https://github.com/hacs/default): в файле `integration` заменить `gentslava/elektronny-gorod` на новое имя.
-- [ ] Ссылки в репозитории: `git grep -l "gentslava/elektronny-gorod\|gentslava/HA-ElektronnyGorod\|gentslava.github.io/elektronny-gorod"` — README (бейджи, кнопка «Открыть в HACS» с `repository=`), `info.md`, `manifest.json` (`documentation`, `issue_tracker`), сайт, `website/docs/*`. Исторические документы (`docs/releases/*`, планы, audit) не переписываются.
-- [ ] Сайт: `SITE_URL` в `website/seo/config.ts` и `base` в `website/vite.config.ts` → `https://gentslava.github.io/domru-elektronny-gorod/`.
-- [ ] Корневой репозиторий `gentslava.github.io`: `Sitemap:` в `robots.txt` и ссылки в `index.html` — на новый адрес; страницы-переадресации для `/elektronny-gorod/`, `/elektronny-gorod/domru/`, `/elektronny-gorod/elektronny-gorod/` (`<link rel="canonical">` + `<meta http-equiv="refresh">` на новый адрес). Путь освобождается, как только проектный репозиторий переименован.
+- [x] Ссылки в репозитории (ветка `chore/links-domru-elektronny-gorod`; `documentation` в `manifest.json` ведёт на README — wiki у репозитория пуст): `git grep -l "gentslava/elektronny-gorod\|gentslava/HA-ElektronnyGorod\|gentslava.github.io/elektronny-gorod"` — README (бейджи, кнопка «Открыть в HACS» с `repository=`), `info.md`, `manifest.json` (`documentation`, `issue_tracker`), сайт, `website/docs/*`. Исторические документы (`docs/releases/*`, планы, audit) не переписываются.
+- [x] Сайт: `SITE_URL` в `website/seo/config.ts` и `base` в `website/vite.config.ts` → `https://gentslava.github.io/domru-elektronny-gorod/`.
+- [x] Корневой репозиторий `gentslava.github.io` (`add4bfc`; остальные старые пути переводит `404.html`): `Sitemap:` в `robots.txt` и ссылки в `index.html` — на новый адрес; страницы-переадресации для `/elektronny-gorod/`, `/elektronny-gorod/domru/`, `/elektronny-gorod/elektronny-gorod/` (`<link rel="canonical">` + `<meta http-equiv="refresh">` на новый адрес). Путь освобождается, как только проектный репозиторий переименован.
 - [ ] Google Search Console: добавить ресурс-префикс нового адреса; файл подтверждения `public/google*.html` остаётся в сборке. Яндекс.Вебмастер подтверждён на корень хоста — его не трогать.
 
 ## Notes

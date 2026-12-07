@@ -7,7 +7,7 @@
  * canonical, og:url, og:image, JSON-LD, sitemap.xml и llms.txt — в разметке
  * он записан плейсхолдером `%SITE_URL%`. Смена домена — правка этой строки.
  */
-export const SITE_URL = "https://gentslava.github.io/elektronny-gorod/";
+export const SITE_URL = "https://gentslava.github.io/domru-elektronny-gorod/";
 
 /**
  * Коды подтверждения прав в Google Search Console и Яндекс.Вебмастере.
@@ -94,8 +94,8 @@ export const SOFTWARE_APPLICATION = {
     "Режим «Не беспокоить» для домофонных и управляющих звонков",
     "Несколько договоров и аккаунтов в одной установке",
   ],
-  downloadUrl: "https://github.com/gentslava/elektronny-gorod/releases",
-  codeRepository: "https://github.com/gentslava/elektronny-gorod",
+  downloadUrl: "https://github.com/gentslava/domru-elektronny-gorod/releases",
+  codeRepository: "https://github.com/gentslava/domru-elektronny-gorod",
   author: {
     "@type": "Person",
     name: "gentslava",

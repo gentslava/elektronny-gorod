@@ -6,7 +6,7 @@
 
 Workflow подключён: [`.github/workflows/website.yml`](../../.github/workflows/website.yml). Он срабатывает на push в `master` с изменениями внутри `website/**` (и вручную через workflow_dispatch), прогоняет typecheck + тесты + сборку и публикует `website/dist` на Pages. Источник Pages в настройках репозитория — **GitHub Actions**.
 
-Адрес: `https://gentslava.github.io/elektronny-gorod/`. Сборка использует `base: './'`, поэтому работает и в подпапке Pages, и на собственном домене.
+Адрес: `https://gentslava.github.io/domru-elektronny-gorod/`. Сборка использует `base: './'`, поэтому работает и в подпапке Pages, и на собственном домене.
 
 Workflow затрагивает только `website/**` (path-filter) и не пересекается с релизным пайплайном интеграции (`release.yaml`, `prerelease.yaml`).
 

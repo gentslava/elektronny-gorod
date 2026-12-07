@@ -25,8 +25,8 @@
 
 ## Документация
 
-- [README](https://github.com/gentslava/elektronny-gorod/blob/master/README.md): установка, настройка, go2rtc, событие звонка, двусторонний звук, история, архив камер, примеры автоматизаций.
-- [README на английском](https://github.com/gentslava/elektronny-gorod/blob/master/README.en_EN.md)
-- [Releases](https://github.com/gentslava/elektronny-gorod/releases): версии и release notes.
-- [Changelog](https://github.com/gentslava/elektronny-gorod/blob/master/CHANGELOG.md)
-- [Issues](https://github.com/gentslava/elektronny-gorod/issues): ошибки и вопросы.
+- [README](https://github.com/gentslava/domru-elektronny-gorod/blob/master/README.md): установка, настройка, go2rtc, событие звонка, двусторонний звук, история, архив камер, примеры автоматизаций.
+- [README на английском](https://github.com/gentslava/domru-elektronny-gorod/blob/master/README.en_EN.md)
+- [Releases](https://github.com/gentslava/domru-elektronny-gorod/releases): версии и release notes.
+- [Changelog](https://github.com/gentslava/domru-elektronny-gorod/blob/master/CHANGELOG.md)
+- [Issues](https://github.com/gentslava/domru-elektronny-gorod/issues): ошибки и вопросы.

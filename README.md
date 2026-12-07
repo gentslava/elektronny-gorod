@@ -6,9 +6,9 @@
 
 <p>
   <a href="https://hacs.xyz"><img src="https://img.shields.io/badge/HACS-Default-41BDF5" alt="HACS Default"/></a>
-  <img src="https://img.shields.io/github/v/release/gentslava/elektronny-gorod?label=release&color=blue" alt="Release"/>
+  <img src="https://img.shields.io/github/v/release/gentslava/domru-elektronny-gorod?label=release&color=blue" alt="Release"/>
   <img src="https://img.shields.io/badge/Home%20Assistant-2026.12%2B-blue?logo=home-assistant" alt="Home Assistant"/>
-  <img src="https://img.shields.io/github/license/gentslava/elektronny-gorod?color=green" alt="License"/>
+  <img src="https://img.shields.io/github/license/gentslava/domru-elektronny-gorod?color=green" alt="License"/>
   <img src="https://img.shields.io/badge/Custom%20Integration-orange" alt="Custom Integration"/>
   <img src="https://img.shields.io/badge/Elektronny%20Gorod-API-green" alt="Elektronny Gorod API"/>
   <img src="https://img.shields.io/badge/Dom.ru-API-red" alt="Dom.ru API"/>
@@ -21,7 +21,7 @@
 <table>
   <tr>
     <td align="center">
-      <a href="https://2090000.ru/domofony/"><img src="https://raw.githubusercontent.com/gentslava/elektronny-gorod/master/docs/assets/logos/elektronny-gorod.png" alt="Электронный город (Новотелеком) лого" height="120"/></a>
+      <a href="https://2090000.ru/domofony/"><img src="https://raw.githubusercontent.com/gentslava/domru-elektronny-gorod/master/docs/assets/logos/elektronny-gorod.png" alt="Электронный город (Новотелеком) лого" height="120"/></a>
     </td>
     <td align="center">
       <a href="https://play.google.com/store/apps/details?id=ru.inetra.intercom"><img src="https://play-lh.googleusercontent.com/eCp35NcuGq1V0igXhGrPE6tprf7wGg00dY6TuVvRrqRSiEMTS6yQePuWxEIx3G0EMJ0l=w240-h480-rw" alt="Приложение Мой дом лого" height="120"/></a>
@@ -29,7 +29,7 @@
   </tr>
   <tr>
     <td align="center">
-      <a href="https://dom.ru/domofon"><img src="https://raw.githubusercontent.com/gentslava/elektronny-gorod/master/docs/assets/logos/domru.png" alt="Дом.ру лого" height="120"/></a>
+      <a href="https://dom.ru/domofon"><img src="https://raw.githubusercontent.com/gentslava/domru-elektronny-gorod/master/docs/assets/logos/domru.png" alt="Дом.ру лого" height="120"/></a>
     </td>
     <td align="center">
       <a href="https://play.google.com/store/apps/details?id=com.ertelecom.smarthome"><img src="https://play-lh.googleusercontent.com/dN4M3FlqpX9a_HacE8jx4QQpnYH8u869U6_SaTaCSY-oZFeI17Zw4ZNlpWxRbe4DxSM=w240-h480-rw" alt="Приложение Умный Дом.ру лого" height="120"/></a>
@@ -37,7 +37,7 @@
   </tr>
 </table>
 
-Интеграция воспроизводит API официальных приложений «Мой Дом» и «Умный Дом.ру»: смотрите камеры со звуком, принимайте и завершайте вызовы, просматривайте историю принятых и пропущенных звонков и стройте на этом любые автоматизации Home Assistant. Живая демонстрация и пошаговый мастер установки — на [сайте проекта](https://gentslava.github.io/elektronny-gorod/), отдельно для [Дом.ру](https://gentslava.github.io/elektronny-gorod/domru/) и [Электронного города](https://gentslava.github.io/elektronny-gorod/elektronny-gorod/).
+Интеграция воспроизводит API официальных приложений «Мой Дом» и «Умный Дом.ру»: смотрите камеры со звуком, принимайте и завершайте вызовы, просматривайте историю принятых и пропущенных звонков и стройте на этом любые автоматизации Home Assistant. Живая демонстрация и пошаговый мастер установки — на [сайте проекта](https://gentslava.github.io/domru-elektronny-gorod/), отдельно для [Дом.ру](https://gentslava.github.io/domru-elektronny-gorod/domru/) и [Электронного города](https://gentslava.github.io/domru-elektronny-gorod/elektronny-gorod/).
 
 ## Содержание
 
@@ -103,7 +103,7 @@
 Скопируйте директорию `custom_components/elektronny_gorod` в директорию `config/custom_components` вашего Home Assistant.
 
 ```bash
-git clone https://github.com/gentslava/elektronny-gorod.git
+git clone https://github.com/gentslava/domru-elektronny-gorod.git
 cp -r elektronny-gorod/custom_components/elektronny_gorod YOUR_HASS_CONFIG_DIR/custom_components/
 ```
 
@@ -111,7 +111,7 @@ cp -r elektronny-gorod/custom_components/elektronny_gorod YOUR_HASS_CONFIG_DIR/c
 
 
 ### Через [HACS](https://hacs.xyz/)
-<a href="https://my.home-assistant.io/redirect/hacs_repository/?owner=gentslava&repository=elektronny-gorod&category=integration" target="_blank"><img src="https://my.home-assistant.io/badges/hacs_repository.svg" alt="Откройте ваш экземпляр Home Assistant и откройте репозиторий в магазине Home Assistant Community." /></a>
+<a href="https://my.home-assistant.io/redirect/hacs_repository/?owner=gentslava&repository=domru-elektronny-gorod&category=integration" target="_blank"><img src="https://my.home-assistant.io/badges/hacs_repository.svg" alt="Откройте ваш экземпляр Home Assistant и откройте репозиторий в магазине Home Assistant Community." /></a>
 
 ### Что нужно до начала
 
@@ -609,7 +609,7 @@ automation:
 
 ## Проблемы и вклад
 
-Если вы столкнулись с проблемами или у вас есть предложения по улучшению, пожалуйста, [откройте issue](https://github.com/gentslava/elektronny-gorod/issues) на GitHub.
+Если вы столкнулись с проблемами или у вас есть предложения по улучшению, пожалуйста, [откройте issue](https://github.com/gentslava/domru-elektronny-gorod/issues) на GitHub.
 
 Не стесняйтесь вносить вклад в проект, форкнув репозиторий и создавая pull-запросы.
 

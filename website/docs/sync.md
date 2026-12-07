@@ -25,7 +25,7 @@
 
 ## При смене домена публикации
 
-Адрес — одна константа `SITE_URL` в `seo/config.ts` (сейчас `https://gentslava.github.io/elektronny-gorod/`, со слешем на конце). В разметке он записан плейсхолдером `%SITE_URL%`, и при сборке из неё же строятся:
+Адрес — одна константа `SITE_URL` в `seo/config.ts` (сейчас `https://gentslava.github.io/domru-elektronny-gorod/`, со слешем на конце). В разметке он записан плейсхолдером `%SITE_URL%`, и при сборке из неё же строятся:
 
 - `canonical`, `og:url`, `og:image`, `twitter:image` всех страниц: `/`, `/domru/`, `/elektronny-gorod/`;
 - JSON-LD: `url`, `image`, `screenshot` у `SoftwareApplication` и `item` в `BreadcrumbList` страниц операторов;

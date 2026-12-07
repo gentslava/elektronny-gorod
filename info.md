@@ -1,4 +1,4 @@
-[![version](https://img.shields.io/github/manifest-json/v/gentslava/elektronny-gorod/master?filename=custom_components%2Felektronny_gorod%2Fmanifest.json&color=slateblue )](https://github.com/gentslava/elektronny-gorod/releases/latest) ![GitHub all releases](https://img.shields.io/github/downloads/gentslava/elektronny-gorod/total) ![GitHub issues](https://img.shields.io/github/issues/gentslava/elektronny-gorod) [![HACS](https://img.shields.io/badge/HACS-Default-orange.svg?logo=HomeAssistantCommunityStore&logoColor=white)](https://github.com/hacs/integration)
+[![version](https://img.shields.io/github/manifest-json/v/gentslava/domru-elektronny-gorod/master?filename=custom_components%2Felektronny_gorod%2Fmanifest.json&color=slateblue )](https://github.com/gentslava/domru-elektronny-gorod/releases/latest) ![GitHub all releases](https://img.shields.io/github/downloads/gentslava/domru-elektronny-gorod/total) ![GitHub issues](https://img.shields.io/github/issues/gentslava/domru-elektronny-gorod) [![HACS](https://img.shields.io/badge/HACS-Default-orange.svg?logo=HomeAssistantCommunityStore&logoColor=white)](https://github.com/hacs/integration)
 
 ![Logo](https://brands.home-assistant.io/elektronny_gorod/icon.png)
 
@@ -20,7 +20,7 @@ Free, open-source integration for Dom.ru (ER-Telecom, the Umnyy Dom.ru app) and 
 - Monitor balance, blocked status and days until blocking.
 - Control do-not-disturb settings for intercom and management-company calls.
 
-What changed in each version and how to upgrade: [latest release notes](https://github.com/gentslava/elektronny-gorod/releases/latest) and the full [release list](https://github.com/gentslava/elektronny-gorod/releases). Updates install through HACS and take effect after a Home Assistant restart. Setup, go2rtc, two-way audio and automation examples are in the full [README](https://github.com/gentslava/elektronny-gorod/blob/master/README.en_EN.md).
+What changed in each version and how to upgrade: [latest release notes](https://github.com/gentslava/domru-elektronny-gorod/releases/latest) and the full [release list](https://github.com/gentslava/domru-elektronny-gorod/releases). Updates install through HACS and take effect after a Home Assistant restart. Setup, go2rtc, two-way audio and automation examples are in the full [README](https://github.com/gentslava/domru-elektronny-gorod/blob/master/README.en_EN.md).
 
 ## Configuration
 - Use this button:<br>
