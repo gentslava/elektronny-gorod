@@ -4,10 +4,18 @@
   "after_dependencies": [
     "media_source"
   ],
+  "categories": [
+    "security_safety.doorbells_intercoms",
+    "security_safety.cameras",
+    "security_safety.locks_access"
+  ],
   "codeowners": [
     "@gentslava"
   ],
   "config_flow": true,
+  "connectivity": [
+    "cloud"
+  ],
   "dependencies": [
     "http"
   ],
