@@ -1,0 +1,1 @@
+import{i as t,s as n,b as c}from"./code-block-BdUJL2lG.js";t();n("copy",()=>{for(const e of document.querySelectorAll(".code-copy[data-copy]")){const o=e.parentElement?.querySelector("code");o&&(c(e,()=>o.textContent??"",e.dataset.copy??""),e.hidden=!1)}});
