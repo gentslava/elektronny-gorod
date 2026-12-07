@@ -139,6 +139,23 @@ describe("библиотека автоматизаций", () => {
       expect(integration("lock.py")).toMatch(sameDevice);
     });
 
+    // Колонок может быть несколько: объявление, мелодию и её остановку
+    // получают все вписанные, а ответ на команду — колонка, от которой
+    // пришло событие сценария Алисы (Yandex.Station: event_data.entity_id).
+    it("объявляют все колонки, отвечает колонка сценария", () => {
+      expect(yaml).not.toMatch(/entity_id: media_player\./);
+      expect(yaml).toMatch(/- action: media_player\.media_stop\n\s*target:\n\s*entity_id:\n\s*- media_player\.YOUR_STATION\n/);
+      const answers = [
+        ...open.matchAll(
+          /entity_id: "\{\{ trigger\.event\.data\.entity_id \}\}"\n\s*data:\n\s*media_content_type: text\n\s*media_content_id: "([^"]+)"/g,
+        ),
+      ].map((m) => m[1]);
+      expect(answers).toEqual(["Открываю", "Сейчас никто не звонит в домофон"]);
+      // Мелодия — из «Мультимедиа»: адрес для колонки Yandex.Station берёт у HA.
+      expect(yaml).toContain('media_content_id: "media-source://media_source/local/doorbell_ring.mp3"');
+      expect(yaml).not.toMatch(/:8123|YOUR_HA_IP/);
+    });
+
     // Окно не должно пережить перезапуск HA: восстановленное «можно» без
     // звонка открыло бы дверь голосом. Template binary_sensor с delay_off
     // восстанавливает `on` и запускает новый delay_off (ревью #130, HA
@@ -229,6 +246,12 @@ describe("библиотека автоматизаций", () => {
         for (const entity of inCode) {
           expect(recipe.entities, `${entity} из кода ${recipe.id} не в списке`).toContain(entity);
         }
+        // Заготовка не-сущности (адрес, имя) осталась бы без поля: человек
+        // не понял бы, что с ней делать.
+        const rest = [...recipe.entities]
+          .sort((a, b) => b.length - a.length)
+          .reduce((text, entity) => text.split(entity).join(""), recipe.yaml);
+        expect(rest, `заготовка без поля в ${recipe.id}`).not.toMatch(/(?:YOUR|FAMILY)_/);
       });
 
       // Поле-список подставляет по пункту на ID с тем же началом строки —
@@ -238,6 +261,15 @@ describe("библиотека автоматизаций", () => {
           const lines = recipe.yaml.split("\n").filter((line) => line.includes(ph));
           expect(lines.length, ph).toBeGreaterThan(0);
           for (const line of lines) expect(line, `${recipe.id}: ${ph}`).toMatch(new RegExp(`^ *- ${ph.replace(/\./g, "\\.")}$`));
+        }
+        // И наоборот: заготовка пунктом списка — поле-список, иначе второй ID
+        // вписать некуда (колонки Станции, колонки и телевизоры «Тише медиа»).
+        // На вкладке дашборда пункт списка — замок своей карточки, не список.
+        if (recipe.kind === "dashboard") return;
+        for (const ph of recipe.entities.filter((e) => !ENTITY_HINTS[e]?.list)) {
+          expect(recipe.yaml, `${recipe.id}: ${ph} пунктом списка, а поле не список`).not.toMatch(
+            new RegExp(`^ *- ${ph.replace(/\./g, "\\.")}$`, "m"),
+          );
         }
       });
 

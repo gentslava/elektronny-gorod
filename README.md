@@ -330,15 +330,17 @@ automation:
 
 Что нужно:
 
-1. Интеграция [Yandex.Station](https://github.com/AlexxIT/YandexStation) (из Marketplace) с колонкой в локальном режиме: так она проигрывает файл по ссылке.
-2. Мелодия вызова — любой mp3 в `/config/www/doorbell_ring.mp3`. Длина около минуты; вызов сам заканчивается раньше. Колонка скачивает её по адресу `http://YOUR_HA_IP:8123/local/doorbell_ring.mp3`, поэтому нужен адрес Home Assistant в локальной сети.
-3. Два сценария в приложении «Дом с Алисой». Для каждого: «Сценарии → +», в «Если» — «Фраза», в «Тогда» — ваша колонка → «Выполнить команду» с текстом `ничего не делай`. Так команда беззвучно уходит в Home Assistant событием `yandex_scenario`. Имя сценария должно совпадать с именем в автоматизации:
+1. Интеграция [Yandex.Station](https://github.com/AlexxIT/YandexStation) (из Marketplace) с колонками в локальном режиме: так они проигрывают файл из Home Assistant.
+2. Мелодия вызова — любой mp3 длиной около минуты; вызов сам заканчивается раньше. Загрузите его под именем `doorbell_ring.mp3`: «Мультимедиа» → «My media» → «Управление» → «Добавить медиа». Колонка получает мелодию через Home Assistant, адрес вписывать не нужно.
+3. Два сценария в приложении «Дом с Алисой». Для каждого: «Сценарии → +», в «Если» — «Фраза», в «Тогда» — ваша колонка → «Выполнить команду» с текстом `ничего не делай`. Так команда беззвучно уходит в Home Assistant событием `yandex_scenario`. Ответ на «Алиса, открой» звучит из колонки, выбранной в «Тогда». Имя сценария должно совпадать с именем в автоматизации:
    - «Домофон открыть» — фразы «открой», «открой дверь», «открывай»;
    - «Домофон отбой» — фразы «отбой», «сбрось», «отклони».
 
 Проверить сценарии можно без звонка: действие `yandex_station.send_command` с `command: sendText` и `text: открой` передаёт колонке фразу так, будто её сказали вслух, и Алиса ответит, что сейчас никто не звонит.
 
 Дверей несколько — впишите события звонка всех дверей в триггер первой автоматизации, по одному в строке. Больше ничего вписывать не нужно: замок звонившей двери сценарий берёт с её устройства и запоминает в момент звонка, а идёт ли звонок, узнаёт у интеграции. Поэтому «Алиса, открой» открывает дверь, что звонила последней, даже если после звонка перезагрузилась интеграция.
+
+Колонок несколько — перечислите их так же, по одной в строке вместо `media_player.YOUR_STATION`: звонок объявят и мелодию сыграют все, а «Алиса, открой» и «Алиса, отбой» выключат её везде.
 
 ```yaml
 timer:
@@ -388,17 +390,21 @@ automation:
           value: "{{ door_lock }}"
       - action: media_player.play_media
         target:
-          entity_id: media_player.YOUR_STATION
+          entity_id:
+            - media_player.YOUR_STATION
         data:
           media_content_type: text
           media_content_id: "Звонок в домофон. {{ trigger.to_state.attributes.gate_name }}"
       - delay: 3
       - action: media_player.play_media
         target:
-          entity_id: media_player.YOUR_STATION
+          entity_id:
+            - media_player.YOUR_STATION
         data:
           media_content_type: music
-          media_content_id: "http://YOUR_HA_IP:8123/local/doorbell_ring.mp3"
+          # мелодия из «Мультимедиа» → «My media»: адрес Home Assistant
+          # для колонки интеграция Yandex.Station подставит сама
+          media_content_id: "media-source://media_source/local/doorbell_ring.mp3"
       # ждём состояния, а не события: дверь, открытую ещё во время объявления, тоже видно
       - wait_template: >-
           {{ not is_state(door_lock, 'locked')
@@ -406,7 +412,8 @@ automation:
         timeout: 75
       - action: media_player.media_stop
         target:
-          entity_id: media_player.YOUR_STATION
+          entity_id:
+            - media_player.YOUR_STATION
 
   # 2) «Алиса, открой»: открывает дверь, которая звонила последней, пока идёт
   # звонок и ещё две минуты после его конца. Одновременно звонит только одна
@@ -440,7 +447,8 @@ automation:
         then:
           - action: media_player.media_stop
             target:
-              entity_id: media_player.YOUR_STATION
+              entity_id:
+                - media_player.YOUR_STATION
           - action: lock.unlock
             target:
               entity_id: "{{ door_lock }}"
@@ -468,7 +476,8 @@ automation:
     actions:
       - action: media_player.media_stop
         target:
-          entity_id: media_player.YOUR_STATION
+          entity_id:
+            - media_player.YOUR_STATION
       - action: elektronny_gorod.hangup
         continue_on_error: true
 

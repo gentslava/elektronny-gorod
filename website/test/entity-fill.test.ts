@@ -20,6 +20,7 @@ const EVENT = "event.YOUR_INTERCOM_doorbell_call";
 const STATION = "media_player.YOUR_STATION";
 const BUTTON = "binary_sensor.YOUR_BUTTON";
 const TWO_DOORS = "event.podezd_doorbell_call\nevent.kalitka_doorbell_call";
+const TWO_SPEAKERS = "media_player.stantsiia_kukhnia\nmedia_player.stantsiia_spalnia";
 
 type Fill = typeof import("../src/lib/entity-fill");
 let fill: Fill;
@@ -193,7 +194,7 @@ describe("страница сценария", () => {
       expect(label.querySelector("code")?.textContent).toBe(ph);
       return label.querySelector(".ent-name")?.textContent;
     });
-    expect(names).toEqual(["События «Вызов домофона» всех дверей (event)", "Колонка с Алисой (media_player)"]);
+    expect(names).toEqual(["События «Вызов домофона» всех дверей (event)", "Колонки с Алисой (media_player)"]);
 
     // Событие звонка — многострочное поле: пример на две двери и как вписать.
     const doors = input(code, EVENT);
@@ -202,10 +203,13 @@ describe("страница сценария", () => {
     const how = code.querySelector<HTMLElement>(`#${doors.id}-how`)!;
     expect(how.textContent).toBe("У каждой двери своё событие: впишите все, по одному в строке или через запятую.");
     expect(doors.getAttribute("aria-describedby")).toBe(`${hint.id} ${how.id}`);
+    // Колонки — тоже список: звонок объявляют все.
     const speaker = input(code, STATION);
-    expect(speaker.tagName).toBe("INPUT");
-    expect(speaker.placeholder).toBe(ENTITY_HINTS[STATION]!.example);
-    expect(speaker.getAttribute("aria-describedby")).toBe(hint.id);
+    expect(speaker.tagName).toBe("TEXTAREA");
+    expect(speaker.placeholder).toBe(TWO_SPEAKERS);
+    const speakers = code.querySelector<HTMLElement>(`#${speaker.id}-how`)!;
+    expect(speakers.textContent).toBe("Звонок объявят все вписанные колонки: ID по одному в строке или через запятую.");
+    expect(speaker.getAttribute("aria-describedby")).toBe(`${hint.id} ${speakers.id}`);
 
     expect([...hint.querySelectorAll("li")].map((li) => li.textContent)).toEqual([
       "Настройки → Устройства и службы → «Дом.ру и Электронный город» → устройство каждой вашей двери по очереди (подъезд, калитка). Не «Вызов домофона»: это камера звонка, отдельное устройство.",
@@ -225,24 +229,31 @@ describe("страница сценария", () => {
     expect(code.querySelector(".ent-hint li:nth-child(2)")?.textContent).toBe("На странице двери: «Замок» — для поля lock.");
   });
 
-  it("код обновляется вживую, имя подсвечено, две двери — два пункта", async () => {
+  it("код обновляется вживую, имя подсвечено, две двери и две колонки — по два пункта", async () => {
     const code = await scenarioPage();
     type(input(code, EVENT), TWO_DOORS);
-    type(input(code, STATION), "stantsiya_kukhnya");
+    type(input(code, STATION), "stantsiia_kukhnia, stantsiia_spalnia");
 
-    const expected = replaced(station.yaml, { [EVENT]: TWO_DOORS, [STATION]: "media_player.stantsiya_kukhnya" });
+    const expected = replaced(station.yaml, { [EVENT]: TWO_DOORS, [STATION]: TWO_SPEAKERS });
     expect(codeText(code)).toBe(expected);
     expect(codeText(code)).toContain(
       "        entity_id:\n          - event.podezd_doorbell_call\n          - event.kalitka_doorbell_call\n        # восстановление",
     );
+    expect(codeText(code)).toContain(
+      "        target:\n          entity_id:\n            - media_player.stantsiia_kukhnia\n            - media_player.stantsiia_spalnia\n        data:",
+    );
     const shown = marks(code);
-    expect(shown.filter((m) => m === "media_player.stantsiya_kukhnya")).toHaveLength(station.yaml.split(STATION).length - 1);
+    const targets = station.yaml.split(STATION).length - 1;
+    for (const id of TWO_SPEAKERS.split("\n")) expect(shown.filter((m) => m === id)).toHaveLength(targets);
     expect(shown.filter((m) => m.startsWith("event."))).toEqual(TWO_DOORS.split("\n"));
-    expect(codeText(code)).toContain("YOUR_HA_IP");
+    // Мелодия — из «Мультимедиа»: адреса Home Assistant в коде нет.
+    expect(codeText(code)).not.toMatch(/YOUR_HA_IP|:8123/);
+    expect(codeText(code)).toContain('media_content_id: "media-source://media_source/local/doorbell_ring.mp3"');
     expect(codeText(code)).toContain("scenario_name: Домофон открыть");
     // Строка на каждый перевод строки, с висячим отступом новой строки списка.
     const lines = [...code.querySelectorAll<HTMLElement>("pre code .cl")];
-    expect(lines).toHaveLength(station.yaml.split("\n").length + 1);
+    // Вторая дверь — пункт в триггере, вторая колонка — пункт у каждой цели.
+    expect(lines).toHaveLength(station.yaml.split("\n").length + 1 + targets);
     expect(lines.map((l) => l.textContent).join("")).toBe(expected);
     const second = lines.find((l) => l.textContent === "          - event.kalitka_doorbell_call\n")!;
     expect(second.style.getPropertyValue("--i")).toBe("12");
@@ -491,7 +502,7 @@ describe("подписи, примеры и ошибки по делу", () => {
       expect(hint.label.length, ph).toBeGreaterThan(3);
       expect(hint.example, ph).not.toMatch(/YOUR_|FAMILY_/);
       expect(normalizeEntity(ph, hint.example).value, ph).toBe(hint.example);
-      if (hint.list) expect(normalizeEntity(ph, hint.list).value, ph).toBe(hint.list);
+      if (hint.list) expect(normalizeEntity(ph, hint.list.example).value, ph).toBe(hint.list.example);
     }
   });
 
@@ -554,12 +565,14 @@ describe("подписи, примеры и ошибки по делу", () => {
       expect(field.getAttribute("spellcheck")).toBe("false");
       expect(field.getAttribute("inputmode")).toBe("text");
     }
-    // Однострочное — «Готово»; список — Enter переводит строку.
-    expect((input(code, STATION) as HTMLInputElement).type).toBe("text");
-    expect(input(code, STATION).getAttribute("enterkeyhint")).toBe("done");
+    // Список — Enter переводит строку; однострочное — «Готово».
+    expect(input(code, STATION).getAttribute("enterkeyhint")).toBe("enter");
     expect(input(code, EVENT).getAttribute("enterkeyhint")).toBe("enter");
     expect(new Set(all.map((f) => f.name)).size).toBe(all.length);
     expect(all.every((f) => f.name)).toBe(true);
+    const single = input(await scenarioPage(bedside), LOCK) as HTMLInputElement;
+    expect(single.type).toBe("text");
+    expect(single.getAttribute("enterkeyhint")).toBe("done");
   });
 });
 

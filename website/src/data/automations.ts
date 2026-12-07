@@ -198,7 +198,8 @@ export const AUTOMATIONS: AutomationRecipe[] = [
     actions:
       - action: media_player.volume_set
         target:
-          entity_id: media_player.YOUR_SPEAKER
+          entity_id:
+            - media_player.YOUR_SPEAKER
         data:
           volume_level: 0.2`,
   },
@@ -220,7 +221,7 @@ export const AUTOMATIONS: AutomationRecipe[] = [
     entities: ["event.YOUR_INTERCOM_doorbell_call", "media_player.YOUR_STATION"],
     requires: [
       "Интеграция Yandex.Station (из Marketplace), колонка в локальном режиме",
-      "Мелодия вызова в /config/www/doorbell_ring.mp3",
+      "Мелодия вызова: mp3 с именем doorbell_ring.mp3 в «Мультимедиа» → «My media» → «Управление» → «Добавить медиа»",
       "Сценарии «Домофон открыть» и «Домофон отбой» в «Доме с Алисой»: фраза → колонка → «Выполнить команду: ничего не делай»",
       "События «Вызов домофона» всех ваших дверей — списком в первой автоматизации, замок звонившей двери сценарий найдёт сам",
     ],
@@ -271,17 +272,21 @@ automation:
           value: "{{ door_lock }}"
       - action: media_player.play_media
         target:
-          entity_id: media_player.YOUR_STATION
+          entity_id:
+            - media_player.YOUR_STATION
         data:
           media_content_type: text
           media_content_id: "Звонок в домофон. {{ trigger.to_state.attributes.gate_name }}"
       - delay: 3
       - action: media_player.play_media
         target:
-          entity_id: media_player.YOUR_STATION
+          entity_id:
+            - media_player.YOUR_STATION
         data:
           media_content_type: music
-          media_content_id: "http://YOUR_HA_IP:8123/local/doorbell_ring.mp3"
+          # мелодия из «Мультимедиа» → «My media»: адрес Home Assistant
+          # для колонки интеграция Yandex.Station подставит сама
+          media_content_id: "media-source://media_source/local/doorbell_ring.mp3"
       # ждём состояния, а не события: дверь, открытую ещё во время объявления, тоже видно
       - wait_template: >-
           {{ not is_state(door_lock, 'locked')
@@ -289,7 +294,8 @@ automation:
         timeout: 75
       - action: media_player.media_stop
         target:
-          entity_id: media_player.YOUR_STATION
+          entity_id:
+            - media_player.YOUR_STATION
 
   # 2) «Алиса, открой»: открывает дверь, которая звонила последней, пока идёт
   # звонок и ещё две минуты после его конца. Одновременно звонит только одна
@@ -323,7 +329,8 @@ automation:
         then:
           - action: media_player.media_stop
             target:
-              entity_id: media_player.YOUR_STATION
+              entity_id:
+                - media_player.YOUR_STATION
           - action: lock.unlock
             target:
               entity_id: "{{ door_lock }}"
@@ -351,7 +358,8 @@ automation:
     actions:
       - action: media_player.media_stop
         target:
-          entity_id: media_player.YOUR_STATION
+          entity_id:
+            - media_player.YOUR_STATION
       - action: elektronny_gorod.hangup
         continue_on_error: true
 
@@ -573,12 +581,16 @@ cards:
     mode: queued
     triggers:
       - trigger: mqtt
-        topic: double-take/matches/YOUR_NAME
+        # любое знакомое лицо: Double Take шлёт его в топик со своим именем
+        topic: double-take/matches/+
+    conditions:
+      # незнакомые лица приходят в double-take/matches/unknown без match
+      - "{{ trigger.payload_json.match is defined }}"
     actions:
       - action: notify.mobile_app_YOUR_PHONE
         data:
           title: "👋 У подъезда — свои"
-          message: "Камера подъезда узнала: YOUR_NAME"`,
+          message: "Камера подъезда узнала: {{ trigger.payload_json.match.name }}"`,
   },
   {
     id: "night-dnd",

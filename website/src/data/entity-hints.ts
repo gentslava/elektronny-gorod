@@ -21,10 +21,11 @@ export interface EntityHint {
    */
   door?: string;
   /**
-   * Заготовка — пункт списка YAML на все двери: в поле несколько ID, в коде
-   * каждый становится своим пунктом. Значение — второй пример для поля.
+   * Заготовка — пункт списка YAML: в поле несколько ID, в коде каждый
+   * становится своим пунктом. Второй пример для поля и подсказка под ним —
+   * что вписать списком.
    */
-  list?: string;
+  list?: { example: string; how: string };
 }
 
 export const ENTITY_HINTS: Readonly<Record<string, EntityHint>> = {
@@ -33,7 +34,7 @@ export const ENTITY_HINTS: Readonly<Record<string, EntityHint>> = {
     example: "event.podezd_doorbell_call",
     note: "У домофона есть камера и событие с одинаковым названием: нужно событие на устройстве двери.",
     door: "_doorbell_call",
-    list: "event.kalitka_doorbell_call",
+    list: { example: "event.kalitka_doorbell_call", how: "У каждой двери своё событие: впишите все, по одному в строке или через запятую." },
   },
   "lock.YOUR_INTERCOM": { label: "Замок домофона", example: "lock.podezd", door: "" },
   "lock.YOUR_GATE": { label: "Замок калитки", example: "lock.kalitka" },
@@ -42,8 +43,16 @@ export const ENTITY_HINTS: Readonly<Record<string, EntityHint>> = {
   "camera.YOUR_GATE_CAMERA": { label: "Камера калитки", example: "camera.kalitka" },
   "camera.YOUR_YARD_CAMERA": { label: "Камера двора", example: "camera.dvor" },
   "camera.YOUR_ELEVATOR_CAMERA": { label: "Камера в лифте", example: "camera.lift" },
-  "media_player.YOUR_STATION": { label: "Колонка с Алисой", example: "media_player.stantsiia_kukhnia" },
-  "media_player.YOUR_SPEAKER": { label: "Колонка или телевизор", example: "media_player.gostinaia" },
+  "media_player.YOUR_STATION": {
+    label: "Колонки с Алисой",
+    example: "media_player.stantsiia_kukhnia",
+    list: { example: "media_player.stantsiia_spalnia", how: "Звонок объявят все вписанные колонки: ID по одному в строке или через запятую." },
+  },
+  "media_player.YOUR_SPEAKER": {
+    label: "Колонки и телевизоры",
+    example: "media_player.gostinaia",
+    list: { example: "media_player.televizor", how: "Звук убавят у всех вписанных: ID по одному в строке или через запятую." },
+  },
   "notify.mobile_app_YOUR_PHONE": { label: "Уведомления на ваш телефон", example: "notify.mobile_app_moi_telefon" },
   "notify.mobile_app_FAMILY_PHONE": { label: "Уведомления на телефон близких", example: "notify.mobile_app_telefon_mamy" },
   "notify.mobile_app_YOUR_TABLET": { label: "Уведомления на планшет", example: "notify.mobile_app_planshet" },

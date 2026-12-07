@@ -332,15 +332,17 @@ Alice announces which of your doors is ringing and plays a ringtone until the do
 
 Requirements:
 
-1. The [Yandex.Station](https://github.com/AlexxIT/YandexStation) integration (from the Marketplace) with the speaker in local mode, so it can play a file by URL.
-2. A ringtone: any mp3 at `/config/www/doorbell_ring.mp3`, about a minute long; the call ends earlier on its own. The speaker downloads it from `http://YOUR_HA_IP:8123/local/doorbell_ring.mp3`, so use the Home Assistant address in your local network.
-3. Two scenarios in the "Дом с Алисой" app. For each one: Scenarios → +, "If" — "Phrase", "Then" — your speaker → "Run command" with the text `ничего не делай` ("do nothing"). The command then reaches Home Assistant silently as a `yandex_scenario` event. The scenario name must match the name in the automation:
+1. The [Yandex.Station](https://github.com/AlexxIT/YandexStation) integration (from the Marketplace) with the speakers in local mode, so they can play a file from Home Assistant.
+2. A ringtone: any mp3 about a minute long; the call ends earlier on its own. Upload it as `doorbell_ring.mp3`: Media → My media → Manage → Add media. The speaker gets it through Home Assistant, so there is no address to fill in.
+3. Two scenarios in the "Дом с Алисой" app. For each one: Scenarios → +, "If" — "Phrase", "Then" — your speaker → "Run command" with the text `ничего не делай` ("do nothing"). The command then reaches Home Assistant silently as a `yandex_scenario` event. The answer to "Alice, open" comes from the speaker chosen in "Then". The scenario name must match the name in the automation:
    - «Домофон открыть» — phrases «открой», «открой дверь», «открывай»;
    - «Домофон отбой» — phrases «отбой», «сбрось», «отклони».
 
 You can test the scenarios without a call: the `yandex_station.send_command` action with `command: sendText` and `text: открой` hands the phrase to the speaker as if it had been spoken, and Alice answers that nobody is ringing.
 
 Several doors: list the doorbell events of all of them in the trigger of the first automation, one per line. Nothing else needs to be filled in: the automations take the ringing door's lock from its device and remember it at the moment of the call, and ask the integration whether a call is on. So "Alice, open" opens the door that rang last even if the integration was reloaded after the call.
+
+Several speakers: list them the same way, one per line in place of `media_player.YOUR_STATION`. All of them announce the call and play the ringtone, and "Alice, open" and "Alice, hang up" stop it everywhere.
 
 ```yaml
 timer:
@@ -390,17 +392,21 @@ automation:
           value: "{{ door_lock }}"
       - action: media_player.play_media
         target:
-          entity_id: media_player.YOUR_STATION
+          entity_id:
+            - media_player.YOUR_STATION
         data:
           media_content_type: text
           media_content_id: "Звонок в домофон. {{ trigger.to_state.attributes.gate_name }}"
       - delay: 3
       - action: media_player.play_media
         target:
-          entity_id: media_player.YOUR_STATION
+          entity_id:
+            - media_player.YOUR_STATION
         data:
           media_content_type: music
-          media_content_id: "http://YOUR_HA_IP:8123/local/doorbell_ring.mp3"
+          # the ringtone from Media → My media: the Yandex.Station
+          # integration fills in the Home Assistant address for the speaker
+          media_content_id: "media-source://media_source/local/doorbell_ring.mp3"
       # wait for a state, not an event: a door opened during the announcement is caught too
       - wait_template: >-
           {{ not is_state(door_lock, 'locked')
@@ -408,7 +414,8 @@ automation:
         timeout: 75
       - action: media_player.media_stop
         target:
-          entity_id: media_player.YOUR_STATION
+          entity_id:
+            - media_player.YOUR_STATION
 
   # 2) "Alice, open": opens the door that rang last, while the call is on and
   # for two minutes after it ends. Only one door rings at a time: while a
@@ -442,7 +449,8 @@ automation:
         then:
           - action: media_player.media_stop
             target:
-              entity_id: media_player.YOUR_STATION
+              entity_id:
+                - media_player.YOUR_STATION
           - action: lock.unlock
             target:
               entity_id: "{{ door_lock }}"
@@ -470,7 +478,8 @@ automation:
     actions:
       - action: media_player.media_stop
         target:
-          entity_id: media_player.YOUR_STATION
+          entity_id:
+            - media_player.YOUR_STATION
       - action: elektronny_gorod.hangup
         continue_on_error: true
 

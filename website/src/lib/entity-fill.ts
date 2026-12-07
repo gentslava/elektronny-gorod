@@ -237,9 +237,6 @@ const DOOR_OBJECTS: [string, string][] = [
   ["event.YOUR_INTERCOM_doorbell_call", "«Вызов домофона» в разделе «События» — для event"],
 ];
 
-/** Под полем-списком: сколько ID и как их разделять. */
-const LIST_HOW = "У каждой двери своё событие: впишите все, по одному в строке или через запятую.";
-
 function guide(placeholders: string[], id: string): HTMLElement {
   const root = document.createElement("div");
   root.className = "ent-hint";
@@ -250,7 +247,8 @@ function guide(placeholders: string[], id: string): HTMLElement {
   );
   if (!objects) return root;
   const door = placeholders.some((p) => ENTITY_HINTS[p]?.door !== undefined);
-  const device = placeholders.some(isList) ? "устройство каждой вашей двери по очереди" : "устройство вашей двери";
+  const doors = placeholders.some((p) => isList(p) && ENTITY_HINTS[p]?.door !== undefined);
+  const device = doors ? "устройство каждой вашей двери по очереди" : "устройство вашей двери";
   const lines = door
     ? [
         `Настройки → Устройства и службы → «Дом.ру и Электронный город» → ${device} (подъезд, калитка). Не «Вызов домофона»: это камера звонка, отдельное устройство.`,
@@ -290,10 +288,9 @@ export function entityFill(placeholders: string[]): HTMLElement {
     const id = `ent-${n}-${i}`;
     const field = document.createElement("div");
     field.className = "ent-field";
-    const { label: what, example: one, list: another } = entityHint(placeholder);
-    const list = isList(placeholder);
-    // В пустом списке — пример на две двери.
-    const example = list ? `${one}\n${another}` : one;
+    const { label: what, example: one, list } = entityHint(placeholder);
+    // В пустом списке — пример на два ID.
+    const example = list ? `${one}\n${list.example}` : one;
     const label = document.createElement("label");
     label.htmlFor = id;
     label.append(text("span", "ent-name", `${what} (${entityDomain(placeholder)})`), text("code", "", placeholder));
@@ -316,9 +313,9 @@ export function entityFill(placeholders: string[]): HTMLElement {
     // подходит. У списка — как вписать несколько, вдобавок к общей.
     const where = isAction(placeholder) ? text("p", "ent-where", ACTION_WHERE) : null;
     if (where) where.id = `${id}-where`;
-    const how = list ? text("p", "ent-where", LIST_HOW) : null;
+    const how = list ? text("p", "ent-where", list.how) : null;
     if (how) how.id = `${id}-how`;
-    // Список растёт по строкам: все вписанные двери видны без прокрутки.
+    // Список растёт по строкам: все вписанные ID видны без прокрутки.
     const fit = (): void => {
       if (input instanceof HTMLTextAreaElement) input.rows = Math.max(2, input.value.split("\n").length);
     };
