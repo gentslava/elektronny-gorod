@@ -231,7 +231,9 @@ function fitHeight(input: HTMLTextAreaElement): boolean {
   input.style.height = "auto";
   // Пустое — по строкам примера: значение не трогаем (история правки, курсор).
   const content = input.value ? input.scrollHeight : input.placeholder.split("\n").length * line + pad;
-  const max = line * MAX_LINES + pad;
+  // scrollHeight — целое, а строка бывает дробной (19.5 px): предел тоже
+  // целый, вверх, иначе ровно десять строк читались бы как прокрутка.
+  const max = Math.ceil(line * MAX_LINES + pad);
   const height = Math.min(Math.max(content, line + pad), max);
   // scrollHeight — с внутренними отступами, без рамки.
   input.style.height = `${style.boxSizing === "border-box" ? height + border : height - pad}px`;

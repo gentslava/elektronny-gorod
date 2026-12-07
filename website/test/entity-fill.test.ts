@@ -723,6 +723,49 @@ describe("значения общие", () => {
     }
   });
 
+  // CR-133-06: строка сайта — 19.5 px, предел 10 строк дробный (239.5), а
+  // scrollHeight целый (240): ровно десять строк читались как прокрутка, и
+  // «+ ещё дверь» пряталась. Числа — как в Chromium на странице.
+  it("дробная строка: на десятой строке «+ ещё дверь» видна, на одиннадцатой — прокрутка", async () => {
+    const style = document.createElement("style");
+    style.textContent =
+      ".ent-field textarea { line-height: 19.5px; padding: 9px 12px; border: 0; box-sizing: border-box; } .ent-field textarea.has-next { padding-bottom: 35.5px; }";
+    try {
+      const code = await scenarioPage();
+      document.head.append(style);
+      const doors = input(code, EVENT) as HTMLTextAreaElement;
+      Object.defineProperty(doors, "scrollHeight", {
+        configurable: true,
+        get: () => {
+          const css = getComputedStyle(doors);
+          return Math.round(doors.value.split("\n").length * 19.5 + parseFloat(css.paddingTop) + parseFloat(css.paddingBottom));
+        },
+      });
+      const doorsOf = (n: number): string => Array.from({ length: n }, (_, i) => `event.dver_${i}_doorbell_call`).join("\n");
+      const height = (): number => parseFloat(doors.style.height);
+
+      type(doors, doorsOf(9));
+      doors.blur();
+      expect(nextOf(doors).hidden).toBe(false);
+      expect(height()).toBe(220);
+
+      type(doors, doorsOf(10));
+      doors.blur();
+      expect(nextOf(doors).hidden).toBe(false);
+      expect(doors.classList.contains("has-next")).toBe(true);
+      expect(doors.style.overflowY).toBe("hidden");
+      expect(height()).toBe(240);
+
+      type(doors, doorsOf(11));
+      doors.blur();
+      expect(nextOf(doors).hidden).toBe(true);
+      expect(doors.style.overflowY).toBe("auto");
+      expect(height()).toBe(213);
+    } finally {
+      style.remove();
+    }
+  });
+
   it("«Сбросить» очищает и недописанное поле с ошибкой", async () => {
     const code = await scenarioPage();
     const speaker = input(code, STATION);
