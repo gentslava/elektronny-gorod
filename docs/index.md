@@ -1,4 +1,4 @@
-Status: Active Owner: Documentation / AIDD Agent Last reviewed: 2026-08-14 (4.0.1 release documentation synchronized)
+Status: Active Owner: Documentation / AIDD Agent Last reviewed: 2026-12-07 (имя интеграции «Дом.ру и Электронный город», ADR-0017)
 
 Source files:
 - AIDD-документы в `docs/` (этот каталог и подкаталоги)
@@ -24,7 +24,7 @@ Quality gates:
 
 ## Что это за проект, кратко
 
-Home Assistant custom integration `elektronny_gorod` (RU-операторы Электронный город / Дом.ру). Подробности — в [`summary.md`](./summary.md).
+Home Assistant custom integration «Дом.ру и Электронный город» (домен `elektronny_gorod`) для российских операторов Дом.ру и Электронный город. Подробности — в [`summary.md`](./summary.md).
 
 ## Как читать документацию
 
