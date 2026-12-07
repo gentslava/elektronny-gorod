@@ -7,6 +7,7 @@ import {
   type AutomationRecipe,
 } from "../data/automations";
 import { codeBlock } from "../lib/code-block";
+import { entityFill } from "../lib/entity-fill";
 import { icon } from "../lib/icons";
 import { recipeIconParts } from "../lib/recipe-icons";
 import { orderRecipes, recipeFromHash } from "../lib/recipe-link";
@@ -195,8 +196,18 @@ function recipeBody(recipe: AutomationRecipe, pages?: string): HTMLElement[] {
     hint.textContent = "Это код вкладки панели Home Assistant, а не автоматизации.";
     out.push(hint);
   }
+  // Свои имена — под раскрытием, чтобы карточка оставалась короткой. Вписанное
+  // общее для всех сценариев: в коде остальных карточек оно уже подставлено.
+  if (recipe.entities.length) {
+    const fill = document.createElement("details");
+    fill.className = "ent-more";
+    const summary = document.createElement("summary");
+    summary.textContent = "Подставить свои имена";
+    fill.append(summary, entityFill(recipe.entities));
+    out.push(fill);
+  }
   // В карточке — превью кода с «Показать целиком»; целиком — на странице сценария.
-  out.push(codeBlock(recipe.yaml, recipe.id, { fold: true }));
+  out.push(codeBlock(recipe.yaml, recipe.id, { fold: true, entities: recipe.entities }));
   if (pages !== undefined) {
     const link = document.createElement("a");
     link.className = "auto-page";

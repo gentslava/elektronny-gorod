@@ -39,46 +39,55 @@ export const AUTOMATIONS: AutomationRecipe[] = [
     title: "Уведомление с кадром и кнопкой «Открыть»",
     seo: "Пуш о звонке в домофон с кадром и кнопкой «Открыть»",
     story:
-      "В уведомлении видно, кто пришёл. Нажмите «Открыть дверь» — заходить в приложение не нужно.",
-    chain: ["event: ring", "кадр камеры", "push с кнопкой", "lock.unlock"],
+      "В уведомлении видно, кто пришёл и к какой двери. Нажмите «Открыть дверь» — откроется именно она, заходить в приложение не нужно.",
+    chain: ["event: ring любой двери", "кадр её камеры", "push с кнопкой", "lock.unlock её замка"],
     difficulty: "medium",
-    entities: [
-      "event.YOUR_INTERCOM_doorbell_call",
-      "camera.YOUR_INTERCOM",
-      "lock.YOUR_INTERCOM",
-      "notify.mobile_app_YOUR_PHONE",
-    ],
+    entities: ["event.YOUR_INTERCOM_doorbell_call", "notify.mobile_app_YOUR_PHONE"],
     requires: ["Приложение Home Assistant Companion"],
     yaml: `automation:
   - alias: "Домофон: пуш с камерой и открытием"
     mode: parallel
     triggers:
       - trigger: state
-        entity_id: event.YOUR_INTERCOM_doorbell_call
+        # события звонка всех ваших дверей, по одному на дверь
+        entity_id:
+          - event.YOUR_INTERCOM_doorbell_call
     conditions:
       - "{{ trigger.to_state.attributes.event_type == 'ring' }}"
     actions:
+      # Камера и замок звонившей двери лежат на одном устройстве с её
+      # событием звонка: берём их оттуда, а не вписываем
+      - variables:
+          door_camera: >-
+            {{ device_entities(device_id(trigger.entity_id))
+               | select('match', 'camera\\.') | first }}
+          door_lock: >-
+            {{ device_entities(device_id(trigger.entity_id))
+               | select('match', 'lock\\.') | first }}
       - action: notify.mobile_app_YOUR_PHONE
         data:
           title: "🔔 Звонок в домофон"
           message: "{{ trigger.to_state.attributes.gate_name }}"
           data:
-            image: "/api/camera_proxy/camera.YOUR_INTERCOM"
+            image: "/api/camera_proxy/{{ door_camera }}"
             tag: "doorbell"
             actions:
-              - action: "OPEN_DOOR"
+              # в имени кнопки — замок этой двери
+              - action: "OPEN_DOOR_{{ door_lock }}"
                 title: "🔓 Открыть дверь"
 
   - alias: "Домофон: открыть дверь по кнопке пуша"
     triggers:
       - trigger: event
         event_type: mobile_app_notification_action
-        event_data:
-          action: "OPEN_DOOR"
+    conditions:
+      # нажата «Открыть дверь», и в ней замок этой интеграции
+      - "{{ (trigger.event.data.action | default('')).startswith('OPEN_DOOR_') }}"
+      - "{{ trigger.event.data.action[10:] in integration_entities('elektronny_gorod') }}"
     actions:
       - action: lock.unlock
         target:
-          entity_id: lock.YOUR_INTERCOM`,
+          entity_id: "{{ trigger.event.data.action[10:] }}"`,
   },
   {
     id: "push-on-ring",
@@ -97,7 +106,9 @@ export const AUTOMATIONS: AutomationRecipe[] = [
     mode: parallel
     triggers:
       - trigger: state
-        entity_id: event.YOUR_INTERCOM_doorbell_call
+        # события звонка всех ваших дверей, по одному на дверь
+        entity_id:
+          - event.YOUR_INTERCOM_doorbell_call
     conditions:
       - "{{ trigger.to_state.attributes.event_type == 'ring' }}"
     actions:
@@ -123,7 +134,9 @@ export const AUTOMATIONS: AutomationRecipe[] = [
     mode: queued
     triggers:
       - trigger: state
-        entity_id: event.YOUR_INTERCOM_doorbell_call
+        # события звонка всех ваших дверей, по одному на дверь
+        entity_id:
+          - event.YOUR_INTERCOM_doorbell_call
     conditions:
       - "{{ trigger.to_state.attributes.event_type == 'ended' }}"
       - "{{ trigger.to_state.attributes.reason == 'timeout' }}"
@@ -149,7 +162,9 @@ export const AUTOMATIONS: AutomationRecipe[] = [
   - alias: "Домофон: свет в прихожей вечером"
     triggers:
       - trigger: state
-        entity_id: event.YOUR_INTERCOM_doorbell_call
+        # события звонка всех ваших дверей, по одному на дверь
+        entity_id:
+          - event.YOUR_INTERCOM_doorbell_call
     conditions:
       - "{{ trigger.to_state.attributes.event_type == 'ring' }}"
       - condition: sun
@@ -175,13 +190,16 @@ export const AUTOMATIONS: AutomationRecipe[] = [
   - alias: "Домофон: приглушить медиа при звонке"
     triggers:
       - trigger: state
-        entity_id: event.YOUR_INTERCOM_doorbell_call
+        # события звонка всех ваших дверей, по одному на дверь
+        entity_id:
+          - event.YOUR_INTERCOM_doorbell_call
     conditions:
       - "{{ trigger.to_state.attributes.event_type == 'ring' }}"
     actions:
       - action: media_player.volume_set
         target:
-          entity_id: media_player.YOUR_SPEAKER
+          entity_id:
+            - media_player.YOUR_SPEAKER
         data:
           volume_level: 0.2`,
   },
@@ -192,24 +210,20 @@ export const AUTOMATIONS: AutomationRecipe[] = [
     title: "Звонок на Яндекс Станции",
     seo: "Звонок домофона на Яндекс Станции и «Алиса, открой»",
     story:
-      "Колонка назовёт дверь и включит мелодию до открытия. Скажите «Алиса, открой», чтобы открыть звонившую дверь. «Алиса, отбой» выключит мелодию и завершит звонок в Home Assistant. Команда работает во время звонка и две минуты после; если ответили в приложении оператора — две минуты от ответа.",
+      "Колонка назовёт звонящую дверь — любую из ваших — и включит мелодию до открытия. Скажите «Алиса, открой», чтобы открыть именно её. «Алиса, отбой» выключит мелодию и завершит звонок в Home Assistant. Команда работает во время звонка и две минуты после; если ответили в приложении оператора — две минуты от ответа.",
     chain: [
-      "event: ring",
+      "event: ring любой двери",
       "Алиса: «Звонок в домофон»",
       "мелодия до открытия",
-      "«Алиса, открой» → lock.unlock",
+      "«Алиса, открой» → замок звонившей двери",
     ],
     difficulty: "medium",
-    entities: [
-      "event.YOUR_INTERCOM_doorbell_call",
-      "sensor.YOUR_INTERCOM_call_state",
-      "media_player.YOUR_STATION",
-      "lock.YOUR_INTERCOM",
-    ],
+    entities: ["event.YOUR_INTERCOM_doorbell_call", "media_player.YOUR_STATION"],
     requires: [
       "Интеграция Yandex.Station (из Marketplace), колонка в локальном режиме",
-      "Мелодия вызова в /config/www/doorbell_ring.mp3",
+      "Мелодия вызова: mp3 с именем doorbell_ring.mp3 в «Мультимедиа» → «My media» → «Управление» → «Добавить медиа»",
       "Сценарии «Домофон открыть» и «Домофон отбой» в «Доме с Алисой»: фраза → колонка → «Выполнить команду: ничего не делай»",
+      "События «Вызов домофона» всех ваших дверей — списком в первой автоматизации, замок звонившей двери сценарий найдёт сам",
     ],
     yaml: `timer:
   # Две минуты после конца звонка. После перезапуска Home Assistant таймер
@@ -217,13 +231,27 @@ export const AUTOMATIONS: AutomationRecipe[] = [
   doorbell_voice_open:
     duration: "00:02:00"
 
+input_text:
+  # Замок двери, что звонила последней: его записывает звонок, открывает
+  # «Алиса, открой». Само поле дверь не открывает: нужен идущий звонок
+  # или таймер выше
+  doorbell_last_lock:
+    name: "Домофон: замок звонившей двери"
+    # ID бывает длиннее 100 символов — предела поля по умолчанию; такой
+    # поле не примет и оставит замок прошлой двери
+    max: 255
+
 automation:
-  # 1) Звонок: объявление и мелодия, пока вызов не закончится
+  # 1) Звонок с любой из ваших дверей: объявление и мелодия, пока вызов не
+  # закончится. Список событий звонка ниже — единственное место, где
+  # перечислены двери: всё остальное сценарий находит сам
   - alias: "Домофон: Алиса объявляет звонок"
     mode: restart
     triggers:
       - trigger: state
-        entity_id: event.YOUR_INTERCOM_doorbell_call
+        # события звонка всех ваших дверей, по одному на дверь
+        entity_id:
+          - event.YOUR_INTERCOM_doorbell_call
         # восстановление состояния после перезагрузки — не новый звонок
         not_from:
           - unavailable
@@ -231,29 +259,47 @@ automation:
     conditions:
       - "{{ trigger.from_state is not none and trigger.to_state.attributes.event_type == 'ring' }}"
     actions:
+      # Замок звонившей двери — на том же устройстве, что и её событие звонка
+      - variables:
+          door_lock: >-
+            {{ device_entities(device_id(trigger.entity_id))
+               | select('match', 'lock\\.') | first }}
+      # Запомнить его для «Алиса, открой»: дверь задаёт только звонок
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.doorbell_last_lock
+        data:
+          value: "{{ door_lock }}"
       - action: media_player.play_media
         target:
-          entity_id: media_player.YOUR_STATION
+          entity_id:
+            - media_player.YOUR_STATION
         data:
           media_content_type: text
           media_content_id: "Звонок в домофон. {{ trigger.to_state.attributes.gate_name }}"
       - delay: 3
       - action: media_player.play_media
         target:
-          entity_id: media_player.YOUR_STATION
+          entity_id:
+            - media_player.YOUR_STATION
         data:
           media_content_type: music
-          media_content_id: "http://YOUR_HA_IP:8123/local/doorbell_ring.mp3"
+          # мелодия из «Мультимедиа» → «My media»: адрес Home Assistant
+          # для колонки интеграция Yandex.Station подставит сама
+          media_content_id: "media-source://media_source/local/doorbell_ring.mp3"
       # ждём состояния, а не события: дверь, открытую ещё во время объявления, тоже видно
       - wait_template: >-
-          {{ not is_state('lock.YOUR_INTERCOM', 'locked')
-             or state_attr('event.YOUR_INTERCOM_doorbell_call', 'event_type') != 'ring' }}
+          {{ not is_state(door_lock, 'locked')
+             or state_attr(trigger.entity_id, 'event_type') != 'ring' }}
         timeout: 75
       - action: media_player.media_stop
         target:
-          entity_id: media_player.YOUR_STATION
+          entity_id:
+            - media_player.YOUR_STATION
 
-  # 2) «Алиса, открой»: пока идёт звонок и ещё две минуты после его конца.
+  # 2) «Алиса, открой»: открывает дверь, которая звонила последней, пока идёт
+  # звонок и ещё две минуты после его конца. Одновременно звонит только одна
+  # дверь: пока идёт вызов, остальные получают «занято».
   # Ответ в приложении оператора Home Assistant видит как конец звонка:
   # тогда две минуты считаются от ответа
   - alias: "Домофон: Алиса, открой"
@@ -263,16 +309,31 @@ automation:
         event_data:
           scenario_name: Домофон открыть
     actions:
+      - variables:
+          # Замок двери, что звонила последней, — его запомнила автоматизация 1
+          # в момент звонка. По времени событий звонка или датчиков фазы дверь
+          # не узнать: его сдвигают запоздавший конец прошлого звонка другой
+          # двери и перезагрузка интеграции. Запомненный замок меняет только
+          # новый звонок
+          door_lock: "{{ states('input_text.doorbell_last_lock') }}"
+          # Идёт ли звонок: фаза вызова у какой-нибудь двери интеграции
+          calling: >-
+            {{ integration_entities('elektronny_gorod') | select('match', 'sensor\\.')
+               | expand | selectattr('state', 'in', ['ringing', 'connecting', 'active'])
+               | list | count > 0 }}
+      # Открываем только замок этой интеграции: поле можно поправить и вручную
       - if: >-
-          {{ states('sensor.YOUR_INTERCOM_call_state') in ['ringing', 'connecting', 'active']
-             or is_state('timer.doorbell_voice_open', 'active') }}
+          {{ door_lock in integration_entities('elektronny_gorod')
+             and door_lock.startswith('lock.')
+             and (calling or is_state('timer.doorbell_voice_open', 'active')) }}
         then:
           - action: media_player.media_stop
             target:
-              entity_id: media_player.YOUR_STATION
+              entity_id:
+                - media_player.YOUR_STATION
           - action: lock.unlock
             target:
-              entity_id: lock.YOUR_INTERCOM
+              entity_id: "{{ door_lock }}"
           - action: media_player.play_media
             target:
               entity_id: "{{ trigger.event.data.entity_id }}"
@@ -297,17 +358,21 @@ automation:
     actions:
       - action: media_player.media_stop
         target:
-          entity_id: media_player.YOUR_STATION
+          entity_id:
+            - media_player.YOUR_STATION
       - action: elektronny_gorod.hangup
         continue_on_error: true
 
-  # 4) Звонок закончился: ещё две минуты на «Алиса, открой»
+  # 4) Звонок закончился: ещё две минуты на «Алиса, открой». Двери не
+  # перечисляем: срабатывает, когда ни у одной двери интеграции фаза вызова
+  # больше не звонок, соединение или разговор
   - alias: "Домофон: конец звонка"
     triggers:
-      - trigger: state
-        entity_id: sensor.YOUR_INTERCOM_call_state
-        from: [ringing, connecting, active]
-        not_to: [ringing, connecting, active]
+      - trigger: template
+        value_template: >-
+          {{ integration_entities('elektronny_gorod') | select('match', 'sensor\\.')
+             | expand | selectattr('state', 'in', ['ringing', 'connecting', 'active'])
+             | list | count == 0 }}
     actions:
       - action: timer.start
         target:
@@ -334,7 +399,9 @@ automation:
     mode: parallel
     triggers:
       - trigger: state
-        entity_id: event.YOUR_INTERCOM_doorbell_call
+        # события звонка всех ваших дверей, по одному на дверь
+        entity_id:
+          - event.YOUR_INTERCOM_doorbell_call
     conditions:
       - "{{ trigger.to_state.attributes.event_type == 'ring' }}"
     actions:
@@ -365,7 +432,9 @@ automation:
     mode: queued
     triggers:
       - trigger: state
-        entity_id: event.YOUR_INTERCOM_doorbell_call
+        # события звонка всех ваших дверей, по одному на дверь
+        entity_id:
+          - event.YOUR_INTERCOM_doorbell_call
     conditions:
       - "{{ trigger.to_state.attributes.event_type == 'ring' }}"
     actions:
@@ -386,7 +455,7 @@ automation:
       "При звонке планшет в прихожей сам откроет экран с видео и кнопками ответа и открытия двери.",
     chain: ["event: ring", "экран /doorbell-call/call"],
     difficulty: "medium",
-    entities: ["event.YOUR_INTERCOM_doorbell_call"],
+    entities: ["event.YOUR_INTERCOM_doorbell_call", "notify.mobile_app_YOUR_TABLET"],
     requires: [
       "Готовые blueprint-ы интеграции (doorbell_screen_controller)",
       "Дашборд /doorbell-call/call из инструкции по экрану вызова",
@@ -399,7 +468,9 @@ automation:
   - alias: "Домофон: экран вызова на планшете"
     triggers:
       - trigger: state
-        entity_id: event.YOUR_INTERCOM_doorbell_call
+        # события звонка всех ваших дверей, по одному на дверь
+        entity_id:
+          - event.YOUR_INTERCOM_doorbell_call
     conditions:
       - "{{ trigger.to_state.attributes.event_type == 'ring' }}"
     actions:
@@ -423,9 +494,11 @@ automation:
     difficulty: "easy",
     entities: [
       "camera.YOUR_GATE_CAMERA",
+      "lock.YOUR_GATE",
       "camera.YOUR_INTERCOM",
-      "camera.YOUR_ELEVATOR_CAMERA",
       "lock.YOUR_INTERCOM",
+      "camera.YOUR_YARD_CAMERA",
+      "camera.YOUR_ELEVATOR_CAMERA",
     ],
     requires: [],
     yaml: `# Это вкладка дашборда, а не автоматизация: Настройки → Панели →
@@ -498,7 +571,7 @@ cards:
       "Frigate и Double Take получают видео через RTSP, узнают знакомое лицо и присылают уведомление с именем. Можно добавить свет или экран звонка. С автоматическим открытием двери будьте осторожны: камеру можно обмануть фотографией.",
     chain: ["RTSP → Frigate", "лицо: свои", "notify → телефон"],
     difficulty: "medium",
-    entities: ["notify.mobile_app_YOUR_PHONE", "camera.YOUR_INTERCOM"],
+    entities: ["notify.mobile_app_YOUR_PHONE"],
     requires: [
       "Включённая публикация внешнего RTSP (настройки интеграции)",
       "Frigate + Double Take (или другой распознаватель) и MQTT",
@@ -508,12 +581,16 @@ cards:
     mode: queued
     triggers:
       - trigger: mqtt
-        topic: double-take/matches/YOUR_NAME
+        # любое знакомое лицо: Double Take шлёт его в топик со своим именем
+        topic: double-take/matches/+
+    conditions:
+      # незнакомые лица приходят в double-take/matches/unknown без match
+      - "{{ trigger.payload_json.match is defined }}"
     actions:
       - action: notify.mobile_app_YOUR_PHONE
         data:
           title: "👋 У подъезда — свои"
-          message: "Камера подъезда узнала: YOUR_NAME"`,
+          message: "Камера подъезда узнала: {{ trigger.payload_json.match.name }}"`,
   },
   {
     id: "night-dnd",

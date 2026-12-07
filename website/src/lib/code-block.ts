@@ -1,10 +1,12 @@
 // Блок кода — единый паттерн для YAML сценариев (остров, страницы сценариев).
 // Разметка — code-markup.ts; здесь поведение: перенос строк с висячим
 // отступом (всегда, горизонтальной прокрутки нет), копирование исходного
-// текста и свёрнутое превью в карточках.
+// текста и свёрнутое превью в карточках. С `entities` вместо заготовок
+// показываются и копируются имена, которые посетитель вписал (entity-fill.ts).
 
 import { codeBlockHtml, IC_CHECK, IC_COPY } from "./code-markup";
 import { copyText } from "./copy";
+import { applyEntities, entityValues, fillSegments, watchEntities } from "./entity-fill";
 import { track } from "./track";
 
 export { IC_CHECK, IC_COPY };
@@ -50,21 +52,46 @@ export const lineIndent = (line: string): number => /^ *(?:- )*(?:# )?/.exec(lin
 
 /**
  * Код построчно: строка — `<span class="cl">` с отступом в `--i`, перевод
- * строки внутри неё. textContent остаётся исходным текстом байт в байт:
- * маркер переноса — псевдоэлемент, в тексте его нет.
+ * строки внутри неё. textContent — ровно копируемый текст: маркер переноса —
+ * псевдоэлемент, в тексте его нет. Вписанные имена — `<mark>` с текстом,
+ * не разметкой. Строки считаются уже после подстановки: список дверей
+ * добавляет свои.
  */
-function splitLines(code: HTMLElement, text: string): void {
-  const lines = text.split("\n");
+function splitLines(code: HTMLElement, text: string, entities: string[]): void {
+  const lines: (string | HTMLElement)[][] = [[]];
+  for (const part of fillSegments(text, entities, entityValues())) {
+    if (part.filled) {
+      const mark = document.createElement("mark");
+      mark.className = "ent-val";
+      mark.textContent = part.text;
+      lines[lines.length - 1]?.push(mark);
+      continue;
+    }
+    part.text.split("\n").forEach((piece, i) => {
+      if (i) {
+        lines[lines.length - 1]?.push("\n");
+        lines.push([]);
+      }
+      if (piece) lines[lines.length - 1]?.push(piece);
+    });
+  }
   code.replaceChildren(
-    ...lines.map((line, i) => {
+    ...lines.map((parts) => {
       const span = document.createElement("span");
       span.className = "cl";
-      const indent = lineIndent(line);
+      const indent = lineIndent(parts.map((p) => (typeof p === "string" ? p : p.textContent)).join(""));
       if (indent) span.style.setProperty("--i", String(indent));
-      span.textContent = i < lines.length - 1 ? `${line}\n` : line;
+      span.append(...parts);
       return span;
     }),
   );
+}
+
+export interface CodeBlockOptions {
+  /** Свёрнутое превью с «Показать целиком». */
+  fold?: boolean;
+  /** Заготовки сущностей, вместо которых подставляются вписанные имена. */
+  entities?: string[];
 }
 
 /** Счётчик для id кода, на который указывает aria-controls кнопки. */
@@ -73,22 +100,31 @@ let blocks = 0;
 const reducedMotion = (): boolean => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /**
- * Включить поведение блока из codeBlockHtml: перенос строк, копирование и —
- * с `fold` — свёрнутое превью с кнопкой «Показать целиком». Исходный текст
- * берётся из кода до разбивки на строки.
+ * Включить поведение блока из codeBlockHtml: перенос строк, копирование,
+ * подстановку вписанных имён и — с `fold` — свёрнутое превью с кнопкой
+ * «Показать целиком». Исходный текст берётся из кода до разбивки на строки.
  */
-export function enhanceCodeBlock(block: HTMLElement, { fold = false }: { fold?: boolean } = {}): void {
+export function enhanceCodeBlock(
+  block: HTMLElement,
+  { fold = false, entities = [] }: CodeBlockOptions = {},
+): void {
   const pre = block.querySelector("pre");
   const code = pre?.querySelector("code");
   if (!pre || !code || block.classList.contains("is-ready")) return;
   const text = code.textContent ?? "";
-  splitLines(code, text);
+  splitLines(code, text, entities);
+  if (entities.length) watchEntities(block, () => splitLines(code, text, entities));
   block.classList.add("is-ready");
 
   const copy = block.querySelector<HTMLButtonElement>(".code-copy");
   if (copy) {
     copy.hidden = false;
-    bindCopyButton(copy, () => text, block.dataset.code ?? "", block.querySelector<HTMLElement>(".code-live"));
+    bindCopyButton(
+      copy,
+      () => applyEntities(text, entities, entityValues()),
+      block.dataset.code ?? "",
+      block.querySelector<HTMLElement>(".code-live"),
+    );
   }
 
   if (!fold || text.split("\n").length < FOLD_MIN) return;
@@ -118,7 +154,7 @@ export function enhanceCodeBlock(block: HTMLElement, { fold = false }: { fold?: 
 }
 
 /** Готовый блок для острова. */
-export function codeBlock(text: string, trackId: string, options?: { fold?: boolean }): HTMLElement {
+export function codeBlock(text: string, trackId: string, options?: CodeBlockOptions): HTMLElement {
   const holder = document.createElement("div");
   holder.innerHTML = codeBlockHtml(text, trackId);
   const block = holder.firstElementChild as HTMLElement;
