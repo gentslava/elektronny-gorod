@@ -305,50 +305,95 @@ Labs здесь ограничивает выдаваемый capability и ин
 Ссылки в тексте ведут на закреплённые версии исходников и документы; изменяемые issue/MDN/release pages проверены на дату исследования.
 
 [ha-entity]: https://github.com/home-assistant/core/blob/2026.12.0/homeassistant/components/camera/entity.py
+
 [ha-webrtc]: https://github.com/home-assistant/core/blob/2026.12.0/homeassistant/components/camera/webrtc.py
+
 [ha-go2rtc]: https://github.com/home-assistant/core/blob/2026.12.0/homeassistant/components/go2rtc/__init__.py
+
 [ha-go2rtc-server]: https://github.com/home-assistant/core/blob/2026.12.0/homeassistant/components/go2rtc/server.py
+
 [ha-reolink]: https://github.com/home-assistant/core/blob/2026.12.0/homeassistant/components/reolink/camera.py
+
 [ha-matter]: https://github.com/home-assistant/core/blob/2026.12.0/homeassistant/components/matter/camera.py
+
 [ha-camera-tests]: https://github.com/home-assistant/core/blob/2026.12.0/tests/components/camera/test_init.py#L1112-L1212
+
 [ha-webrtc-tests]: https://github.com/home-assistant/core/blob/2026.12.0/tests/components/camera/test_webrtc.py
+
 [ha-go2rtc-tests]: https://github.com/home-assistant/core/blob/2026.12.0/tests/components/go2rtc/test_init.py
+
 [ha-docker]: https://github.com/home-assistant/core/blob/2026.12.0/Dockerfile
+
 [ha-dev-docker]: https://github.com/home-assistant/core/blob/eeb4b8f542189561e6c93484593a010475aed242/Dockerfile
+
 [ha-frontend-manifest]: https://github.com/home-assistant/core/blob/2026.12.0/homeassistant/components/frontend/manifest.json
+
 [ha-dev-version]: https://github.com/home-assistant/core/blob/eeb4b8f542189561e6c93484593a010475aed242/homeassistant/const.py
+
 [ha-dev-blog]: https://contributors.home-assistant.io/blog/2026/10/24/camera-two-way-audio/
+
 [ha-release]: https://www.home-assistant.io/blog/2026/11/04/release-202611/#talk-back-through-your-cameras
+
 [fe-player]: https://github.com/home-assistant/frontend/blob/20261125.4/src/components/ha-web-rtc-player.ts
+
 [fe-stream]: https://github.com/home-assistant/frontend/blob/20261125.4/src/components/ha-camera-stream.ts
+
 [fe-more-info]: https://github.com/home-assistant/frontend/blob/20261125.4/src/dialogs/more-info/controls/more-info-camera.ts
+
 [fe-app-mic]: https://github.com/home-assistant/frontend/blob/20261125.4/src/external_app/camera_microphone_stream.ts
+
 [addon-config]: https://github.com/AlexxIT/hassio-addons/blob/373dd7df2fe62f4715eeacd1ee36d080370c12c6/go2rtc/config.yaml
+
 [go-add-consumer]: https://github.com/AlexxIT/go2rtc/blob/v1.9.15/internal/streams/add_consumer.go
+
 [go-add-consumer-110]: https://github.com/AlexxIT/go2rtc/blob/v1.10.0/internal/streams/add_consumer.go
+
 [go-exec]: https://github.com/AlexxIT/go2rtc/blob/v1.9.15/internal/exec/exec.go
+
 [go-pcm]: https://github.com/AlexxIT/go2rtc/blob/v1.9.15/pkg/pcm/backchannel.go
+
 [go-pcm-110]: https://github.com/AlexxIT/go2rtc/blob/v1.10.0/pkg/pcm/backchannel.go
+
 [go-validation]: https://github.com/AlexxIT/go2rtc/blob/v1.9.15/internal/streams/handlers.go
+
 [go-streams]: https://github.com/AlexxIT/go2rtc/blob/v1.9.15/internal/streams/streams.go
+
 [go-stream-api]: https://github.com/AlexxIT/go2rtc/blob/v1.9.15/internal/streams/api.go
+
 [go-rtsp-client]: https://github.com/AlexxIT/go2rtc/blob/v1.9.15/pkg/rtsp/client.go
+
 [go-rtsp-server]: https://github.com/AlexxIT/go2rtc/blob/v1.9.15/internal/rtsp/rtsp.go#L178-L205
+
 [go-ffmpeg-producer]: https://github.com/AlexxIT/go2rtc/blob/v1.10.0/internal/ffmpeg/producer.go
+
 [go-webrtc-routing]: https://github.com/AlexxIT/go2rtc/blob/v1.9.15/internal/webrtc/webrtc.go
+
 [go-webrtc-helpers]: https://github.com/AlexxIT/go2rtc/blob/v1.9.15/pkg/webrtc/helpers.go
+
 [go-webrtc-producer-110]: https://github.com/AlexxIT/go2rtc/blob/v1.10.0/pkg/webrtc/producer.go
+
 [go-exec-master]: https://github.com/AlexxIT/go2rtc/blob/cfe2674bf7c0d7924ac1d70ac7699da4153cc287/internal/exec/README.md
+
 [go-readme]: https://github.com/AlexxIT/go2rtc/blob/v1.10.0/README.md#two-way-audio
+
 [go-issue1932]: https://github.com/AlexxIT/go2rtc/issues/1932#issuecomment-3556463219
+
 [go-issue2084]: https://github.com/AlexxIT/go2rtc/issues/2084
+
 [go-issue1888]: https://github.com/AlexxIT/go2rtc/issues/1888
+
 [mdn-codecs]: https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/WebRTC_codecs#supported_audio_codecs
+
 [ios-mic-stable]: https://github.com/home-assistant/iOS/blob/fb2ed4d2c8fe3d58e346506896366354bee16c98/Sources/App/Cameras/CameraPlayer/WebRTC/Microphone/CameraMicrophoneSession.swift
+
 [ios-handler-stable]: https://github.com/home-assistant/iOS/blob/fb2ed4d2c8fe3d58e346506896366354bee16c98/Sources/App/Frontend/ExternalMessageBus/WebViewExternalMessageHandler.swift
+
 [ios-client]: https://github.com/home-assistant/iOS/blob/7c2a70ae954b6ea30d199a5102ee21d78b249367/Sources/App/Cameras/CameraPlayer/WebRTC/WebRTCClient.swift#L507-L529
+
 [android-handler]: https://github.com/home-assistant/android/blob/4b94a8b49022559179d5bc6a4d1b1f50888bd166/app/src/main/kotlin/io/homeassistant/companion/android/frontend/webrtc/FrontendWebRtcHandler.kt
+
 [android-mapper]: https://github.com/home-assistant/android/blob/4b94a8b49022559179d5bc6a4d1b1f50888bd166/webrtc/src/main/kotlin/io/homeassistant/companion/android/webrtc/core/session/libwebrtc/LibWebRtcMappers.kt#L13-L23
+
 [android-stable-bus]: https://github.com/home-assistant/android/blob/743db58e8749709c187d33b2192be9fcc149997b/app/src/main/kotlin/io/homeassistant/companion/android/frontend/externalbus/incoming/IncomingExternalBusMessage.kt
 
 ## Дополнение 2026-12-07: медиапроба на стенде
