@@ -59,7 +59,7 @@ class UserAgent:
         self.uuid: str = value["uuid"]
         self.place_id: str = value["place_id"]
         # Записи, настроенные до A-156, бренда не хранят.
-        self.brand = BRANDS.get(value.get("brand"))
+        self.brand = BRANDS.get(value.get("brand") or "")
 
     def __str__(self):
         _phone_manufacturer = self.phone_manufacturer
