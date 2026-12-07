@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { AUTOMATIONS } from "../src/data/automations";
 import { project } from "../src/data/project";
 import { DESCRIPTION_MAX, PAGES, SCENARIOS_PATH, SITE_URL, TITLE_MAX, VERIFICATION } from "../seo/config";
 
@@ -381,6 +382,26 @@ describe("предпросмотр PR", () => {
     vi.stubEnv("SITE_PREVIEW", "");
     vi.resetModules();
     expect(await renderPage(page)).not.toContain(NOINDEX);
+  });
+});
+
+describe("тексты", () => {
+  // Звонки глушат только оба переключателя: «Без звонков с домофона» доступен,
+  // пока включён «Не беспокоить» (switch.py, api-reference). Обещание тишины
+  // с одним «Не беспокоить» вводит в заблуждение.
+  const SILENCE = /не (придут|приходят|присылает|приходит)/;
+  const paragraphs = [
+    ...rendered.flatMap(({ page, html }) => [
+      // Плитка возможности: заголовок и текст читаются вместе.
+      ...[...html.matchAll(/<h3>([^<]*)<\/h3>\s*<p>([\s\S]*?)<\/p>/g)].map((m) => `${m[1]} ${m[2]}`),
+      ...[...html.matchAll(/<(p|dd|li)\b[^>]*>([\s\S]*?)<\/\1>/g)].map((m) => m[2] ?? ""),
+    ].map((text) => ({ name: page.file, text: htmlToText(text) }))),
+    ...AUTOMATIONS.map((r) => ({ name: r.id, text: r.story })),
+  ].filter(({ text }) => text.includes("«Не беспокоить»") && SILENCE.test(text));
+
+  it("обещание тишины называет оба переключателя «Не беспокоить»", () => {
+    expect(paragraphs.length).toBeGreaterThan(3);
+    for (const { name, text } of paragraphs) expect(text, name).toContain("«Без звонков с домофона»");
   });
 });
 
