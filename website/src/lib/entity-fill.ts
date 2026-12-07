@@ -69,10 +69,11 @@ function normalizeOne(placeholder: string, raw: string): { value: string | null;
 
 /**
  * Образец для пустого поля двери по уже вписанному полю той же двери:
- * `lock.podezd` → `event.podezd_doorbell_call` и обратно (из списка событий —
+ * `lock.podezd_lock` или `lock.podezd` → `event.podezd_doorbell_call`, а из
+ * события — `lock.podezd_lock`, как на свежей установке (из списка событий —
  * по первому с известным хвостом). Имя двери берётся только по известным
- * хвостам (`door` в данных); у замка это весь ID. Значение не ставится само:
- * у части дверей ID переименованы, образец лишь предлагается.
+ * хвостам (`door` в данных), у замка — и без хвоста (`doorBare`). Значение не
+ * ставится само: у части дверей ID переименованы, образец лишь предлагается.
  */
 export function doorSuggestion(placeholder: string, values: EntityValues): string | null {
   const suffix = ENTITY_HINTS[placeholder]?.door;
@@ -82,7 +83,7 @@ export function doorSuggestion(placeholder: string, values: EntityValues): strin
     if (other === placeholder || hint.door === undefined || !value) continue;
     for (const item of value.split("\n")) {
       const id = item.slice(item.indexOf(".") + 1);
-      const door = hint.door ? (id.endsWith(hint.door) ? id.slice(0, -hint.door.length) : "") : id;
+      const door = id.endsWith(hint.door) ? id.slice(0, -hint.door.length) : hint.doorBare ? id : "";
       if (door) return `${entityDomain(placeholder)}.${door}${suffix}`;
     }
   }
@@ -237,6 +238,17 @@ const DOOR_OBJECTS: [string, string][] = [
   ["event.YOUR_INTERCOM_doorbell_call", "«Вызов домофона» в разделе «События» — для event"],
 ];
 
+/** Объект устройства двери — для него шаги про устройство двери. */
+const isDoor = (placeholder: string): boolean => ENTITY_HINTS[placeholder]?.door !== undefined;
+
+/** Общий путь к объектам — для всего, что не дверь и не уведомление. */
+const OBJECT_STEPS = ["Настройки → Устройства и службы → Объекты.", "Нажмите на объект → ⚙ → «Идентификатор объекта» → скопируйте."];
+
+/**
+ * Подсказка над полями. В рецепте и с дверью, и с другими объектами (замок и
+ * кнопка) — два блока: шаги к устройству двери (`<id>-door`) и общий путь к
+ * объектам (`<id>-other`); поле связано со своим.
+ */
 function guide(placeholders: string[], id: string): HTMLElement {
   const root = document.createElement("div");
   root.className = "ent-hint";
@@ -246,7 +258,8 @@ function guide(placeholders: string[], id: string): HTMLElement {
     text("p", "ent-hint-lead", `Впишите свои имена — код обновится сам.${objects ? " Где найти имена объектов:" : ""}`),
   );
   if (!objects) return root;
-  const door = placeholders.some((p) => ENTITY_HINTS[p]?.door !== undefined);
+  const door = placeholders.some(isDoor);
+  const other = placeholders.filter((p) => !isAction(p) && !isDoor(p));
   const doors = placeholders.some((p) => isList(p) && ENTITY_HINTS[p]?.door !== undefined);
   const device = doors ? "устройство каждой вашей двери по очереди" : "устройство вашей двери";
   const lines = door
@@ -257,18 +270,34 @@ function guide(placeholders: string[], id: string): HTMLElement {
           .join(", ")}.`,
         "Нажмите на объект → ⚙ → «Идентификатор объекта» → скопируйте.",
       ]
-    : [
-        "Настройки → Устройства и службы → Объекты.",
-        "Нажмите на объект → ⚙ → «Идентификатор объекта» → скопируйте.",
-      ];
+    : OBJECT_STEPS;
   const steps = document.createElement("ol");
   for (const line of lines) steps.append(text("li", "", line));
-  root.append(steps);
-  if (door) {
-    root.append(text("p", "", "Обычно имена одной двери начинаются одинаково: lock.podezd и event.podezd_doorbell_call."));
+  if (!door || !other.length) {
+    root.append(steps);
+    if (door) root.append(doorNames());
+    return root;
   }
+  const doorPart = document.createElement("div");
+  doorPart.id = `${id}-door`;
+  doorPart.append(steps, doorNames());
+  const otherPart = document.createElement("div");
+  otherPart.id = `${id}-other`;
+  const otherSteps = document.createElement("ol");
+  for (const line of OBJECT_STEPS) otherSteps.append(text("li", "", line));
+  otherPart.append(text("p", "", `Остальные (${[...new Set(other.map(entityDomain))].join(", ")}):`), otherSteps);
+  root.append(doorPart, otherPart);
   return root;
 }
+
+const doorNames = (): HTMLElement =>
+  text("p", "", "Обычно имена одной двери начинаются одинаково: lock.podezd_lock и event.podezd_doorbell_call. На установках постарше замок бывает без _lock: lock.podezd.");
+
+/** Какой текст подсказки описывает поле: свой блок в смешанном рецепте. */
+const guideFor = (hint: HTMLElement, placeholder: string): string => {
+  const part = hint.querySelector(`#${hint.id}-${isDoor(placeholder) ? "door" : "other"}`);
+  return part ? part.id : hint.id;
+};
 
 /**
  * Поля «Замените на свои»: где найти имена, поле на каждую заготовку и
@@ -331,7 +360,7 @@ export function entityFill(placeholders: string[]): HTMLElement {
       error.textContent = message ?? "";
       error.hidden = !message;
       input.setAttribute("aria-invalid", String(Boolean(message)));
-      const ids = [where ? where.id : hint.id, how ? how.id : "", message ? error.id : ""];
+      const ids = [where ? where.id : guideFor(hint, placeholder), how ? how.id : "", message ? error.id : ""];
       input.setAttribute("aria-describedby", ids.filter(Boolean).join(" "));
     };
     showError();

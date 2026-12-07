@@ -3,8 +3,11 @@
 // показывает Home Assistant (custom_components/elektronny_gorod/translations/ru.json).
 // Пример — как HA собирает ID: имя устройства (homeassistant.util.slugify:
 // «Подъезд» → podezd) и английское имя объекта из translations/en.json
-// («Doorbell call» → doorbell_call): event.podezd_doorbell_call. Замок двери —
-// lock.<дверь>. Устройства в примерах вымышленные.
+// («Doorbell call» → doorbell_call): event.podezd_doorbell_call, замок
+// («Lock») — lock.podezd_lock. На установках, где замок появился до имён
+// объектов от устройства (has_entity_name), ID остался прежним — lock.podezd:
+// миграция unique_id (entity_migration.py) entity_id не меняет. Устройства в
+// примерах вымышленные.
 // Модуль отдельно от automations.ts: страница сценария его грузит, а всю
 // библиотеку — нет.
 
@@ -16,10 +19,12 @@ export interface EntityHint {
   /** Чем этот объект легко спутать — к ошибке про чужой тип. */
   note?: string;
   /**
-   * Объект устройства двери: ID — имя двери и этот хвост (у замка хвоста
-   * нет). По заполненному полю двери остальным предлагается образец.
+   * Объект устройства двери: ID — имя двери и этот хвост. По заполненному
+   * полю двери остальным предлагается образец.
    */
   door?: string;
+  /** ID двери бывает и без хвоста — у замка на старых установках (lock.podezd). */
+  doorBare?: true;
   /**
    * Заготовка — пункт списка YAML: в поле несколько ID, в коде каждый
    * становится своим пунктом. Второй пример для поля и подсказка под ним —
@@ -36,7 +41,13 @@ export const ENTITY_HINTS: Readonly<Record<string, EntityHint>> = {
     door: "_doorbell_call",
     list: { example: "event.kalitka_doorbell_call", how: "У каждой двери своё событие: впишите все, по одному в строке или через запятую." },
   },
-  "lock.YOUR_INTERCOM": { label: "Замок домофона", example: "lock.podezd", door: "" },
+  "lock.YOUR_INTERCOM": {
+    label: "Замок домофона",
+    example: "lock.podezd_lock",
+    note: "На установках постарше ID замка без _lock на конце: lock.podezd.",
+    door: "_lock",
+    doorBare: true,
+  },
   "lock.YOUR_GATE": { label: "Замок калитки", example: "lock.kalitka" },
   "lock.YOUR_INNER_GATE": { label: "Замок внутренней калитки", example: "lock.vnutrenniaia_kalitka" },
   "camera.YOUR_INTERCOM": { label: "Камера домофона", example: "camera.podezd" },

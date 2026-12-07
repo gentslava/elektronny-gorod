@@ -202,24 +202,51 @@ describe("страница сценария", () => {
     expect(doors.placeholder).toBe("event.podezd_doorbell_call\nevent.kalitka_doorbell_call");
     const how = code.querySelector<HTMLElement>(`#${doors.id}-how`)!;
     expect(how.textContent).toBe("У каждой двери своё событие: впишите все, по одному в строке или через запятую.");
-    expect(doors.getAttribute("aria-describedby")).toBe(`${hint.id} ${how.id}`);
+    // Рецепт смешанный — дверь и колонки: у каждого поля свой блок подсказки.
+    expect(doors.getAttribute("aria-describedby")).toBe(`${hint.id}-door ${how.id}`);
     // Колонки — тоже список: звонок объявляют все.
     const speaker = input(code, STATION);
     expect(speaker.tagName).toBe("TEXTAREA");
     expect(speaker.placeholder).toBe(TWO_SPEAKERS);
     const speakers = code.querySelector<HTMLElement>(`#${speaker.id}-how`)!;
     expect(speakers.textContent).toBe("Звонок объявят все вписанные колонки: ID по одному в строке или через запятую.");
-    expect(speaker.getAttribute("aria-describedby")).toBe(`${hint.id} ${speakers.id}`);
+    expect(speaker.getAttribute("aria-describedby")).toBe(`${hint.id}-other ${speakers.id}`);
 
-    expect([...hint.querySelectorAll("li")].map((li) => li.textContent)).toEqual([
+    const steps = (part: string) => [...hint.querySelectorAll(`#${hint.id}-${part} li`)].map((li) => li.textContent);
+    expect(steps("door")).toEqual([
       "Настройки → Устройства и службы → «Дом.ру и Электронный город» → устройство каждой вашей двери по очереди (подъезд, калитка). Не «Вызов домофона»: это камера звонка, отдельное устройство.",
       "На странице двери: «Вызов домофона» в разделе «События» — для event.",
       "Нажмите на объект → ⚙ → «Идентификатор объекта» → скопируйте.",
     ]);
-    expect(hint.textContent).toContain("Обычно имена одной двери начинаются одинаково: lock.podezd и event.podezd_doorbell_call.");
+    expect(hint.querySelector(`#${hint.id}-door`)?.textContent).toContain(
+      "Обычно имена одной двери начинаются одинаково: lock.podezd_lock и event.podezd_doorbell_call. На установках постарше замок бывает без _lock: lock.podezd.",
+    );
+    // Колонка — не объект двери: общий путь к объектам.
+    expect(hint.querySelector(`#${hint.id}-other p`)?.textContent).toBe("Остальные (media_player):");
+    expect(steps("other")).toEqual([
+      "Настройки → Устройства и службы → Объекты.",
+      "Нажмите на объект → ⚙ → «Идентификатор объекта» → скопируйте.",
+    ]);
     const reset = code.querySelector<HTMLButtonElement>(".ent-reset")!;
     expect(reset.type).toBe("button");
     expect(reset.textContent).toBe("Сбросить");
+  });
+
+  // Кнопка у кровати — объект другой интеграции: шаги про дверь ей не
+  // подходят, у неё свой общий путь к объектам, и поле связано с ним.
+  it("дверь и кнопка: у замка шаги про дверь, у кнопки — путь к объектам", async () => {
+    const code = await scenarioPage(bedside);
+    const hint = code.querySelector<HTMLElement>(".ent-hint")!;
+    expect(input(code, LOCK).getAttribute("aria-describedby")).toBe(`${hint.id}-door`);
+    expect(input(code, BUTTON).getAttribute("aria-describedby")).toBe(`${hint.id}-other`);
+    expect(hint.querySelector(`#${hint.id}-door li`)?.textContent).toContain("→ устройство вашей двери (подъезд, калитка)");
+    expect(hint.querySelector(`#${hint.id}-other`)?.textContent).toBe(
+      "Остальные (binary_sensor):Настройки → Устройства и службы → Объекты.Нажмите на объект → ⚙ → «Идентификатор объекта» → скопируйте.",
+    );
+    // Чисто дверной рецепт — одна подсказка без блоков.
+    const doorsOnly = await scenarioPage(AUTOMATIONS.find((r) => r.id === "push-on-ring")!);
+    const only = doorsOnly.querySelector<HTMLElement>(".ent-hint")!;
+    expect(only.querySelector(`#${only.id}-door, #${only.id}-other`)).toBeNull();
   });
 
   it("одна дверь: шаги про устройство вашей двери, поле однострочное", async () => {
@@ -301,7 +328,7 @@ describe("страница сценария", () => {
     const error = code.querySelector<HTMLElement>(`#${doors.id}-err`)!;
     expect(error.textContent).toMatch(/^«camera\.kalitka»: это камера \(camera\)/);
     expect(doors.getAttribute("aria-describedby")?.split(" ")).toEqual([
-      code.querySelector(".ent-hint")!.id,
+      `${code.querySelector(".ent-hint")!.id}-door`,
       `${doors.id}-how`,
       error.id,
     ]);
@@ -512,9 +539,9 @@ describe("подписи, примеры и ошибки по делу", () => {
       "«camera.vyzov_domofona»: это камера (camera). Сюда — события «Вызов домофона» всех дверей (event), например event.podezd_doorbell_call. У домофона есть камера и событие с одинаковым названием: нужно событие на устройстве двери.",
     );
     expect(normalizeEntity(LOCK, "climate.zal").error).toBe(
-      "Это объект climate. Сюда — замок домофона (lock), например lock.podezd.",
+      "Это объект climate. Сюда — замок домофона (lock), например lock.podezd_lock. На установках постарше ID замка без _lock на конце: lock.podezd.",
     );
-    expect(normalizeEntity(LOCK, "Вызов домофона").error).toBe("Нужен объект lock, например lock.podezd.");
+    expect(normalizeEntity(LOCK, "Вызов домофона").error).toBe("Нужен объект lock, например lock.podezd_lock.");
   });
 
   it("ошибка в одном поле не переносит значение в соседние", async () => {
@@ -579,9 +606,12 @@ describe("подписи, примеры и ошибки по делу", () => {
 describe("образец по двери", () => {
   it("замок ↔ событие звонка; из списка — по первому с известным хвостом", async () => {
     const { doorSuggestion } = await load();
+    // Замок свежей установки — lock.<дверь>_lock, установки постарше — lock.<дверь>.
+    expect(doorSuggestion(EVENT, { [LOCK]: "lock.podezd_lock" })).toBe("event.podezd_doorbell_call");
     expect(doorSuggestion(EVENT, { [LOCK]: "lock.podezd" })).toBe("event.podezd_doorbell_call");
-    expect(doorSuggestion(LOCK, { [EVENT]: "event.podezd_doorbell_call" })).toBe("lock.podezd");
-    expect(doorSuggestion(LOCK, { [EVENT]: "event.dver\nevent.kalitka_doorbell_call" })).toBe("lock.kalitka");
+    // Из события — вид свежей установки.
+    expect(doorSuggestion(LOCK, { [EVENT]: "event.podezd_doorbell_call" })).toBe("lock.podezd_lock");
+    expect(doorSuggestion(LOCK, { [EVENT]: "event.dver\nevent.kalitka_doorbell_call" })).toBe("lock.kalitka_lock");
   });
 
   it("без известного хвоста и для чужих полей образца нет", async () => {
