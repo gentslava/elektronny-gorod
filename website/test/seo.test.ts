@@ -7,24 +7,33 @@ import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { AUTOMATIONS } from "../src/data/automations";
 import { project } from "../src/data/project";
-import { PAGES, SITE_URL, VERIFICATION } from "../seo/config";
+import { DESCRIPTION_MAX, PAGES, SCENARIOS_PATH, SITE_URL, TITLE_MAX, VERIFICATION } from "../seo/config";
+
+/** Пределы из docs/seo.md — литералами: тест не должен верить константам, которые проверяет. */
+const TITLE_LIMIT = 70;
+const DESCRIPTION_LIMIT = 180;
 import { extractFaq, htmlToText, seo } from "../seo/plugin";
 import {
   configPlugins,
   findPlugin,
   jsonLdBlocks,
+  pageSource,
   readSite,
   renderPage,
 } from "./render";
 
 const rendered = await Promise.all(
-  PAGES.map(async (page) => ({
-    page,
-    source: readSite(page.file),
-    html: await renderPage(readSite(page.file)),
-  })),
+  PAGES.map(async (page) => {
+    const source = await pageSource(page);
+    return { page, source, html: await renderPage(source) };
+  }),
 );
+/** Страницы сценариев (хаб и сами сценарии) — собираются из данных. */
+const isScenario = (path: string) => path.startsWith(SCENARIOS_PATH);
+/** Страницы с разделом «Вопросы»: главная и операторы. */
+const withFaq = rendered.filter(({ page }) => !isScenario(page.path));
 
 const one = (html: string, re: RegExp): string => {
   const all = [...html.matchAll(re)].map((m) => m[1] ?? "");
@@ -58,7 +67,18 @@ describe("метаданные страниц", () => {
     }
   });
 
-  it.each(rendered)("$page.file: в title и H1 есть ключ страницы", ({ page, html }) => {
+  // Длиннее поисковики обрезают сниппет на полуслове (docs/seo.md).
+  it("пределы генератора — из docs/seo.md", () => {
+    expect(TITLE_MAX).toBe(TITLE_LIMIT);
+    expect(DESCRIPTION_MAX).toBe(DESCRIPTION_LIMIT);
+  });
+
+  it.each(rendered)("$page.file: title и description — в пределах длины", ({ html }) => {
+    expect(htmlToText(one(html, /<title>([^<]*)<\/title>/g)).length).toBeLessThanOrEqual(TITLE_LIMIT);
+    expect(htmlToText(meta(html, "name", "description")).length).toBeLessThanOrEqual(DESCRIPTION_LIMIT);
+  });
+
+  it.each(withFaq)("$page.file: в title и H1 есть ключ страницы", ({ page, html }) => {
     const title = one(html, /<title>([^<]*)<\/title>/g);
     const h1 = htmlToText(one(html, /<h1>([\s\S]*?)<\/h1>/g));
     const key =
@@ -97,7 +117,7 @@ describe("JSON-LD", () => {
     }
   });
 
-  it.each(rendered)("$page.file: FAQPage повторяет видимые вопросы", ({ source, html }) => {
+  it.each(withFaq)("$page.file: FAQPage повторяет видимые вопросы", ({ source, html }) => {
     // Видимые вопросы читаются из исходника отдельно от плагина: так тест
     // ловит и потерю вопроса трансформацией, и её ручное дублирование.
     // Вопрос — голый <details>; блоки с class (сценарии, «Не работает») — нет.
@@ -163,7 +183,7 @@ describe("JSON-LD", () => {
     expect(extractFaq(html)).toEqual([{ question: "Вопрос", answer: "Ответ" }]);
   });
 
-  it.each(rendered.filter(({ page }) => page.path))(
+  it.each(withFaq.filter(({ page }) => page.path))(
     "$page.file: BreadcrumbList ведёт с главной на эту страницу",
     ({ page, html }) => {
       const [crumbs] = byType(html, "BreadcrumbList");
@@ -193,8 +213,11 @@ describe("состав страниц", () => {
       return e.name === "index.html" ? [`${dir}${e.name}`] : [];
     });
 
+  // Сгенерированных страниц на диске нет: файл с тем же путём плагин молча
+  // подменил бы своей разметкой — равенство списков ловит и это.
   it("каждый index.html сайта перечислен в PAGES", () => {
-    expect(indexFiles().sort()).toEqual(PAGES.map((p) => p.file).sort());
+    const onDisk = PAGES.filter((p) => !p.generated).map((p) => p.file);
+    expect(indexFiles().sort()).toEqual(onDisk.sort());
   });
 
   it.each(rendered)("$page.file: ссылки на страницы сайта ведут на PAGES", ({ page, html }) => {
@@ -341,8 +364,7 @@ describe("предпросмотр PR", () => {
     expect(html).not.toContain('name="robots"');
   });
 
-  it.each(PAGES)("$file: предпросмотр — production плюс noindex в <head>", (page) => {
-    const source = readSite(page.file);
+  it.each(rendered)("$page.file: предпросмотр — production плюс noindex в <head>", ({ source }) => {
     const production = transform({})(source);
     const preview = transform({ preview: true })(source);
 
@@ -360,6 +382,26 @@ describe("предпросмотр PR", () => {
     vi.stubEnv("SITE_PREVIEW", "");
     vi.resetModules();
     expect(await renderPage(page)).not.toContain(NOINDEX);
+  });
+});
+
+describe("тексты", () => {
+  // Звонки глушат только оба переключателя: «Без звонков с домофона» доступен,
+  // пока включён «Не беспокоить» (switch.py, api-reference). Обещание тишины
+  // с одним «Не беспокоить» вводит в заблуждение.
+  const SILENCE = /не (придут|приходят|присылает|приходит)/;
+  const paragraphs = [
+    ...rendered.flatMap(({ page, html }) => [
+      // Плитка возможности: заголовок и текст читаются вместе.
+      ...[...html.matchAll(/<h3>([^<]*)<\/h3>\s*<p>([\s\S]*?)<\/p>/g)].map((m) => `${m[1]} ${m[2]}`),
+      ...[...html.matchAll(/<(p|dd|li)\b[^>]*>([\s\S]*?)<\/\1>/g)].map((m) => m[2] ?? ""),
+    ].map((text) => ({ name: page.file, text: htmlToText(text) }))),
+    ...AUTOMATIONS.map((r) => ({ name: r.id, text: r.story })),
+  ].filter(({ text }) => text.includes("«Не беспокоить»") && SILENCE.test(text));
+
+  it("обещание тишины называет оба переключателя «Не беспокоить»", () => {
+    expect(paragraphs.length).toBeGreaterThan(3);
+    for (const { name, text } of paragraphs) expect(text, name).toContain("«Без звонков с домофона»");
   });
 });
 

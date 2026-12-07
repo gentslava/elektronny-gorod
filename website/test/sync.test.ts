@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 import { project } from "../src/data/project";
 import { PAGES, SOFTWARE_APPLICATION } from "../seo/config";
 import { htmlToText } from "../seo/plugin";
-import { findPlugin, renderPage } from "./render";
+import { findPlugin, pageSource, renderPage } from "./render";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const readRepo = (relative: string) =>
@@ -43,8 +43,8 @@ describe("синхронизация с репозиторием", () => {
     expect(JSON.stringify(SOFTWARE_APPLICATION)).not.toMatch(/\d+\.\d+\.\d+/);
   });
 
-  it.each(PAGES)("$file: версии в тексте — только плейсхолдеры", ({ file }) => {
-    const html = readRepo(`website/${file}`);
+  it.each(PAGES)("$file: версии в тексте — только плейсхолдеры", async (page) => {
+    const html = await pageSource(page);
     // Видимый текст без скриптов и SVG: в путях иконок числа вида 1.59.82 —
     // это координаты, а не версии.
     const text = htmlToText(

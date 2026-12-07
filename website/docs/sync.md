@@ -18,7 +18,10 @@
 |---|---|---|
 | Имена сервисов | `src/data/project.ts: services`, YAML в `src/data/automations.ts` | `services.yaml` |
 | Имена/паттерны сущностей | `src/data/project.ts: entities`, `automations.ts`, advanced-таблица в `index.html` | `event.py`, `sensor.py`, `switch.py`, `strings.json` |
-| Возможности / ограничения | `src/data/compatibility.ts` (вердикты и ноты), секция features, FAQ главной и страниц операторов, `featureList` в `seo/config.ts`, `seo/llms.txt` | `README.md`, `docs/releases/*` |
+| Возможности / ограничения | `src/data/compatibility.ts` (вердикты и ноты), секция features всех трёх страниц, FAQ главной и страниц операторов, `featureList` в `seo/config.ts`, `seo/llms.txt` | `README.md`, `docs/releases/*` |
+| Сценарий Яндекс Станции (YAML, фразы, что понадобится) | `src/data/automations.ts` (`yandex-station`), плитка «Алиса объявит звонок» и FAQ страниц операторов, `seo/llms.txt` | `README.md`, «Пример 3. Яндекс Станция» |
+| Сценарий: текст, YAML, сущности, что понадобится | `src/data/automations.ts` — единственная копия: из неё остров, страница `scenarios/<id>/`, хаб, статичный список и строка `llms.txt` (поле `seo` — заголовок страницы) | `README.md`, `services.yaml`, сущности интеграции |
+| Короткие адреса сценариев (`#alice`) | `RECIPE_ALIASES` в `src/lib/recipe-link.ts`, ссылки «Как настроить» в features | id сценариев в `src/data/automations.ts` |
 | Различия операторов (например, приглашение в дом пока только для Электронного города) | FAQ главной, `domru/index.html`, `elektronny-gorod/index.html` | `README.md` |
 | Шаги установки | `src/data/wizard.ts` | `README.md`, `docs/features/**/call-screen-setup.md` |
 | Deep links | `src/data/project.ts` и CTA во всех `index.html` (главная и страницы операторов) | `README.md` (my.home-assistant.io) |
@@ -27,8 +30,8 @@
 
 Адрес — одна константа `SITE_URL` в `seo/config.ts` (сейчас `https://gentslava.github.io/domru-elektronny-gorod/`, со слешем на конце). В разметке он записан плейсхолдером `%SITE_URL%`, и при сборке из неё же строятся:
 
-- `canonical`, `og:url`, `og:image`, `twitter:image` всех страниц: `/`, `/domru/`, `/elektronny-gorod/`;
-- JSON-LD: `url`, `image`, `screenshot` у `SoftwareApplication` и `item` в `BreadcrumbList` страниц операторов;
+- `canonical`, `og:url`, `og:image`, `twitter:image` всех страниц: `/`, `/domru/`, `/elektronny-gorod/`, `/scenarios/` и `/scenarios/<id>/`;
+- JSON-LD: `url`, `image`, `screenshot` у `SoftwareApplication`, `item` в `BreadcrumbList`, адреса в `TechArticle` и `ItemList` страниц сценариев;
 - `sitemap.xml` и ссылки на страницы в `llms.txt`.
 
 Править разметку при этом не нужно. После смены домена: заново подтвердить права в Google Search Console и Яндекс.Вебмастере для нового адреса и отправить новый `sitemap.xml`, обновить `robots.txt` и ссылки в корневом репозитории `gentslava.github.io` (см. [`seo.md`](seo.md#кабинеты-поисковиков)).
@@ -44,4 +47,4 @@
 npm run typecheck && npm test && npm run build
 ```
 
-Тест `seo.test.ts` упадёт, если у страницы пропал или задвоился title/description/H1/canonical, JSON-LD FAQ разошёлся с видимыми вопросами, страница сборки не попала в `sitemap.xml` или в тексте появились телефон, адрес или номер договора. Тест `automations.test.ts` упадёт, если YAML использует несуществующие домены сервисов; `wizard`/`compat` — если сломалась логика ветвления; `sync.test.ts` — если версию или минимальную HA снова захардкодят вместо чтения из репозитория, а также если файл release notes для текущей версии не написан.
+Тест `seo.test.ts` упадёт, если у страницы пропал или задвоился title/description/H1/canonical, title длиннее 70 символов или description длиннее 180, JSON-LD FAQ разошёлся с видимыми вопросами, страница сборки не попала в `sitemap.xml`, в тексте появились телефон, адрес или номер договора или обещание тишины назвало только «Не беспокоить» без «Без звонков с домофона». Тест `automations.test.ts` упадёт, если в строке `action: <домен>.<сервис>` рецепта стоит домен не из списка известных (core-домены, которые используют рецепты, и `elektronny_gorod`; другие формы вызова сервиса тест не разбирает), сущность записана не плейсхолдером, зависимый «Не беспокоить» включается раньше общего, окно «Алиса, открой» перестало отсчитываться от конца звонка или стало переживать перезапуск Home Assistant, или YAML Станции разошёлся с «Примером 3» README; `recipe-link.test.ts` — если короткий адрес вроде `#alice` перестал вести на существующий сценарий или страница оператора потеряла сценарии; `islands-dom.test.ts` — если остров перестал открывать или прокручивать к сценарию по адресу, переводить на него фокус, повтор выбора после load перебил выбор посетителя, не заменил статичный список или склеил «Понадобится» в строку, если блок кода потерял панель над кодом или кнопку копирования с aria-label, свёрнутое превью в карточке и «Показать целиком», галочку и скрытое «Скопировано» на две секунды или стал копировать не исходный текст байт в байт (в том числе с маркером переноса); `scenario-pages.test.ts` — если у сценария нет страницы в сборке или `sitemap.xml`, JSON-LD страницы разошёлся с видимым, YAML пропал из HTML, хаб или статичный список потеряли сценарий, страница сценария потянула остров или бандл карточки; `wizard`/`compat` — если сломалась логика ветвления; `sync.test.ts` — если версию или минимальную HA снова захардкодят вместо чтения из репозитория, а также если файл release notes для текущей версии не написан.

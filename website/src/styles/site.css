@@ -196,11 +196,36 @@ section { padding-block: var(--sec) 0; scroll-margin-top: 84px; }
 .seg label:has(input:focus-visible) { outline: 2px solid var(--accent); border-radius: 12px; }
 .seg .knob { position: absolute; top: 4px; bottom: 4px; border-radius: 12px; background: var(--pill); box-shadow: 0 2px 10px -3px rgba(0, 0, 0, 0.25); transition: left 0.36s var(--ease), width 0.36s var(--ease); pointer-events: none; }
 
-/* Код с копированием */
-.code-wrap { position: relative; min-width: 0; max-width: 100%; }
-.code-copy { position: absolute; top: 10px; right: 10px; border: 0; border-radius: 10px; background: var(--surface); box-shadow: var(--shadow-1); color: var(--ink-2); display: grid; place-items: center; width: 36px; height: 36px; transition: color 0.2s, transform 0.2s var(--ease); }
-.code-copy:hover { color: var(--ink); transform: translateY(-1px); }
-.code-copy svg { width: 16px; height: 16px; fill: currentColor; }
+/* Блок кода (src/lib/code-block.ts): панель над кодом — метка языка и
+   «Копировать», не поверх кода и скроллбара. Без JS — просто полный код;
+   перенос строк и свёрнутое превью включает скрипт. */
+.code-block { min-width: 0; max-width: 100%; border-radius: 18px; background: var(--soft); scroll-margin-top: 84px; }
+.code-bar { display: flex; align-items: center; gap: 4px; min-height: 48px; padding: 6px 6px 0 20px; }
+.code-lang { margin-right: auto; color: var(--ink-3); font: 600 11.5px/1 var(--font-mono); letter-spacing: 0.06em; }
+.code-btn { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--ink-2); transition: color 0.2s, background 0.2s; }
+.code-btn:hover { color: var(--ink); background: var(--soft2); }
+.code-btn:focus-visible { outline-offset: 0; }
+.code-btn svg { width: 16px; height: 16px; fill: currentColor; }
+/* Объявление «Скопировано» для скринридера; видимого текста нет */
+.code-live { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.code-block pre { margin: 0; padding-top: 10px; border-radius: 0 0 18px 18px; background: none; }
+.code-block .cl { display: block; min-height: 1.75em; }
+/* Перенос с висячим отступом: продолжение строки начинается за отступом
+   самой строки и полем под маркер ↪. Маркер — псевдоэлемент на каждой строке
+   продолжения: его нет в тексте, выделении и копировании. Короткая строка
+   даёт ему нулевую высоту. */
+.code-block.is-ready pre { white-space: pre-wrap; }
+.code-block.is-ready code { overflow-wrap: anywhere; }
+.code-block.is-ready .cl { position: relative; padding-left: calc((var(--i, 0) + 2) * 1ch); text-indent: calc((var(--i, 0) + 2) * -1ch); }
+.code-block.is-ready .cl::after { content: ''; position: absolute; left: calc(var(--i, 0) * 1ch); top: 1.75em; bottom: 0; width: 2ch; background: var(--ink-3); opacity: 0.55; pointer-events: none; user-select: none; -webkit-mask: var(--wrap-mark) 0 0 / 2ch 1.75em repeat-y; mask: var(--wrap-mark) 0 0 / 2ch 1.75em repeat-y; }
+.code-block { --wrap-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 4v5h7' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M9 6.5 11.5 9 9 11.5' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+/* Превью в карточке сценария: первые строки и затухание */
+.code-block.is-folded pre { max-height: calc(16 * 1.75em + 10px); overflow-y: hidden; -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 110px), transparent calc(100% - 38px)); mask-image: linear-gradient(to bottom, #000 calc(100% - 110px), transparent calc(100% - 38px)); }
+.code-more { position: relative; display: block; margin: 0; padding: 4px 20px 18px; border: 0; background: none; color: var(--accent-strong); font-size: 14.5px; font-weight: 500; }
+/* В свёрнутом виде кнопка — поверх затухания */
+.code-block.is-folded .code-more { margin-top: -40px; }
+.code-more:hover { color: var(--accent); }
+.code-more:focus-visible { outline-offset: -2px; border-radius: 10px; }
 .ic-check, .ok .ic-copy { display: none; }
 .ok .ic-check { display: block; color: var(--success); animation: pop 0.3s var(--ease); }
 .fail { color: var(--danger); }
@@ -233,7 +258,8 @@ details > summary::-webkit-details-marker { display: none; }
 details[open]:not(.closing) > summary .chev { transform: rotate(180deg); }
 .body { padding: 0 18px 20px; color: var(--ink-2); font-size: 15.5px; line-height: 1.55; min-width: 0; }
 details[open]:not(.closing) > .body, details[open]:not(.closing) > .faq-a, details[open]:not(.closing) > .note { animation: rise 0.4s var(--ease) 0.05s both; }
-.body pre { margin-top: 14px; }
+.body pre, .body .code-block { margin-top: 14px; }
+.body .code-block pre { margin-top: 0; }
 .hood { margin-top: 40px; }
 .hood-grid { margin: 4px 0 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 32px; }
 .hood-row { min-width: 0; }
@@ -241,17 +267,30 @@ details[open]:not(.closing) > .body, details[open]:not(.closing) > .faq-a, detai
 .hood-row dd { margin: 4px 0 0; overflow-wrap: anywhere; font-size: 15px; }
 
 /* ============ Сценарии ============ */
-.auto-hero:empty { display: none; }
 .auto-split { margin-top: var(--head); min-width: 0; }
+/* Цели прямой ссылки на сценарий (#alice): не прятать под шапку. */
+#automations h2, .auto-row { scroll-margin-top: 84px; }
 .auto-list, .auto-rows { min-width: 0; }
 .auto-row .ic { width: 38px; height: 38px; border-radius: 12px; }
 .auto-title { flex: 1; }
 .auto-row .diff { font-size: 13px; color: var(--ink-3); }
 .flow-req { padding: 10px 14px; border-radius: 12px; background: var(--soft); font-size: 14.5px; color: var(--ink-2); }
+div.flow-req { margin: 0 0 14px; }
+.flow-req p { margin: 0 0 4px; }
+.flow-req ul { margin: 0; padding-left: 18px; }
+.flow-req li + li { margin-top: 4px; }
+.auto-page { display: inline-block; margin-top: 16px; font-size: 15px; }
+.auto-hub { margin: 20px 0 0; font-size: 15px; }
+/* Статичный список из сборки: до острова и без JS */
+.auto-static { list-style: none; padding: 0; margin: var(--head) 0 0; display: grid; gap: 10px; }
+.auto-static a { display: flex; align-items: center; gap: 14px; min-height: 64px; padding: 12px 18px; border-radius: 18px; background: var(--surface); box-shadow: var(--shadow-1); color: var(--ink); font-weight: 500; line-height: 1.35; text-decoration: none; }
+.auto-static .ic { width: 38px; height: 38px; border-radius: 12px; }
 .auto-view { display: none; }
 /* Десктоп: список слева, открытый сценарий справа */
 .auto-split.is-split { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 36px; align-items: start; }
 .is-split .auto-view { display: block; position: sticky; top: 96px; }
+/* Развёрнутый код выше экрана: липкая карточка прятала бы его низ */
+.is-split .auto-view:has(.code-block.is-open) { position: static; }
 .is-split .auto-row { margin-top: 4px; background: transparent; box-shadow: none; }
 .is-split .auto-row > summary { min-height: 58px; padding: 9px 14px; color: var(--ink-2); transition: color 0.2s; }
 .is-split .auto-row:hover { background: var(--soft); box-shadow: none; }
@@ -264,7 +303,7 @@ details[open]:not(.closing) > .body, details[open]:not(.closing) > .faq-a, detai
 .auto-card-head { display: flex; align-items: center; gap: 16px; margin-bottom: 18px; }
 .auto-card-head h3 { font-size: 21px; margin-bottom: 6px; }
 .auto-card > p { color: var(--ink-2); font-size: 16px; line-height: 1.55; }
-.auto-card pre { max-height: 400px; margin-top: 6px; }
+.auto-card .code-block { margin-top: 6px; }
 
 /* ============ Колонки «вступление + действие» ============ */
 .split { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 72px; align-items: start; }
@@ -382,13 +421,55 @@ h2 + .faq-list, .lead + .faq-list { margin-top: var(--head); }
 .footer nav a:hover { color: var(--ink); }
 .footer .legal { margin: 14px 0 0; }
 .crumbs { margin-bottom: 22px; font-size: 13px; color: var(--ink-3); }
-.crumbs ol { display: flex; gap: 10px; padding: 0; margin: 0; list-style: none; }
+.crumbs ol { display: flex; flex-wrap: wrap; gap: 4px 10px; padding: 0; margin: 0; list-style: none; }
+.crumbs li + li::before { content: '›'; margin-right: 10px; }
 .crumbs a { color: inherit; }
 /* Страница оператора: справа то же уведомление, что видит мобильный */
 .hero-sub .hero-grid { display: block; }
 .hero-copy { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 64px; align-items: start; }
 .hero-copy > * { grid-column: 1; }
 .hero-sub .pushbox { display: block; grid-column: 2; grid-row: 1 / span 5; align-self: center; justify-self: center; max-width: 440px; margin-top: 0; }
+
+/* ============ Страницы сценариев (seo/scenarios.ts) ============ */
+.scn-title { display: flex; align-items: center; gap: 18px; margin-bottom: 22px; }
+.scn-hero .scn-title h1 { margin: 0; max-width: 24ch; font-size: clamp(26px, 3vw, 42px); }
+.scn-hero .lead { max-width: 64ch; }
+/* Цепочка «триггер → действия»: первый шаг — то, что запускает сценарий */
+.scn-chain { list-style: none; padding: 0; margin: 28px 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 0; }
+.scn-chain li { display: inline-flex; align-items: center; min-width: 0; }
+.scn-chain li:not(:last-child)::after { content: '→'; margin: 0 10px; color: var(--ink-3); }
+.scn-chain span { padding: 7px 14px; border-radius: 999px; background: var(--soft); color: var(--ink-2); font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
+.scn-chain li:first-child span { background: var(--accent-tint); color: var(--accent-strong); }
+.scn-grid { margin-top: 4px; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 56px; align-items: start; }
+.scn-side, .scn-code { min-width: 0; }
+.scn-side h3 { margin-top: 40px; }
+.scn-side p { margin: 6px 0 0; color: var(--ink-2); font-size: 15.5px; }
+.scn-list { list-style: none; padding: 0; margin: var(--head) 0 0; display: grid; gap: 14px; }
+.scn-list li { position: relative; padding-left: 28px; color: var(--ink-2); font-size: 16px; line-height: 1.5; }
+.scn-list li::before { content: ''; position: absolute; left: 3px; top: 0.5em; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
+.scn-ents { list-style: none; padding: 0; margin: 14px 0 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.scn-ents code { display: inline-block; padding: 5px 10px; border-radius: 10px; background: var(--soft); color: var(--ink-2); font-size: 12.5px; }
+.scn-code h2 { margin-bottom: var(--head); }
+.scn-cards, .scn-ops { list-style: none; padding: 0; margin: var(--head) 0 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.scn-cards li, .scn-ops li { min-width: 0; }
+.scn-card { display: flex; align-items: flex-start; gap: 14px; height: 100%; padding: 18px 20px; border-radius: 20px; background: var(--surface); box-shadow: var(--shadow-1); color: var(--ink); text-decoration: none; transition: box-shadow 0.3s var(--ease), transform 0.3s var(--ease); }
+.scn-card:hover { box-shadow: var(--shadow-2); transform: translateY(-2px); }
+.scn-card > span:last-child { display: grid; gap: 4px; min-width: 0; }
+.scn-card .ic { width: 38px; height: 38px; border-radius: 12px; }
+.scn-card-t { font-weight: 600; font-size: 16px; line-height: 1.35; }
+.scn-card-s { color: var(--ink-2); font-size: 14.5px; line-height: 1.5; }
+.scn-all { margin: 22px 0 0; font-size: 15px; }
+@media (max-width: 960px) {
+  .scn-grid { grid-template-columns: minmax(0, 1fr); gap: 44px; }
+  .scn-cards, .scn-ops { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 720px) {
+  .scn-title { align-items: flex-start; gap: 14px; }
+  .scn-title .ic.lg { width: 44px; height: 44px; border-radius: 14px; }
+  .scn-cards, .scn-ops { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .scn-card { padding: 14px 16px; }
+  .auto-static a { min-height: 60px; padding: 12px 16px; font-size: 15px; }
+}
 
 /* Скриншоты карточек — в теме сайта */
 .shot-l { display: none; }
@@ -444,7 +525,8 @@ h2 + .faq-list, .lead + .faq-list { margin-top: var(--head); }
   body { font-size: 15.5px; }
   .wrap { padding-inline: 20px; }
   section { scroll-margin-top: 72px; }
-  #scenario { scroll-margin-top: 72px; }
+  #automations h2, .auto-row { scroll-margin-top: 72px; }
+  #scenario, .code-block { scroll-margin-top: 72px; }
   h1 { font-size: 29px; line-height: 1.16; }
   h2 { font-size: 25px; }
   h3 { font-size: 17px; }
@@ -493,6 +575,10 @@ h2 + .faq-list, .lead + .faq-list { margin-top: var(--head); }
   .pg-note { font-size: 12px; }
   .pg-layout .seg label > span { padding-inline: 12px; }
   pre { font-size: 11.5px; padding: 16px; }
+  .code-block pre { padding-top: 8px; }
+  .code-bar { padding-left: 16px; }
+  .code-btn { width: 44px; height: 44px; }
+  .code-more { padding-inline: 16px; }
   .show { grid-template-columns: minmax(0, 1fr); gap: 32px; }
   .show img { border-radius: 20px; }
   .show p { font-size: 15px; }

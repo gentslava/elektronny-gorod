@@ -2,6 +2,8 @@
 // коды верификации и описание приложения для JSON-LD. Правила — в
 // docs/seo.md, порядок действий при смене домена — в docs/sync.md.
 
+import { AUTOMATIONS } from "../src/data/automations";
+
 /**
  * Абсолютный адрес публикации, всегда со слешем на конце. От него строятся
  * canonical, og:url, og:image, JSON-LD, sitemap.xml и llms.txt — в разметке
@@ -31,7 +33,38 @@ export interface SitePage {
   path: string;
   /** HTML-файл страницы относительно `website/`. */
   file: string;
+  /**
+   * Страница собирается из данных (seo/scenarios.ts), файла на диске нет:
+   * `file` — путь, под которым она попадёт в сборку.
+   */
+  generated?: boolean;
 }
+
+/**
+ * Длина title и description (docs/seo.md): дальше поисковики обрезают
+ * сниппет. Проверяет seo.test.ts для всех страниц; генератор страниц
+ * сценариев под них подгоняет текст.
+ */
+export const TITLE_MAX = 70;
+export const DESCRIPTION_MAX = 180;
+
+/** Раздел страниц сценариев: хаб и страница на каждый сценарий. */
+export const SCENARIOS_PATH = "scenarios/";
+
+/**
+ * Страницы сценариев — по одной на каждую запись src/data/automations.ts,
+ * плюс хаб со списком. Новый сценарий в данных — новая страница в сборке и
+ * в sitemap.xml без правок здесь.
+ */
+const SCENARIO_PAGES: readonly SitePage[] = [
+  { id: "scenarios", path: SCENARIOS_PATH, file: `${SCENARIOS_PATH}index.html`, generated: true },
+  ...AUTOMATIONS.map((recipe) => ({
+    id: `scenario-${recipe.id}`,
+    path: `${SCENARIOS_PATH}${recipe.id}/`,
+    file: `${SCENARIOS_PATH}${recipe.id}/index.html`,
+    generated: true,
+  })),
+];
 
 /**
  * Все HTML-страницы сборки. Из этого списка собираются входы Rollup и
@@ -46,6 +79,7 @@ export const PAGES: readonly SitePage[] = [
     path: "elektronny-gorod/",
     file: "elektronny-gorod/index.html",
   },
+  ...SCENARIO_PAGES,
 ];
 
 /**
@@ -93,6 +127,9 @@ export const SOFTWARE_APPLICATION = {
     "Баланс, дни до блокировки и признак блокировки договора",
     "Режим «Не беспокоить» для домофонных и управляющих звонков",
     "Несколько договоров и аккаунтов в одной установке",
+    "Публикация камер по постоянным RTSP-адресам через go2rtc для Frigate и других видеорегистраторов",
+    "Приглашение в дом (пока только для Электронного города)",
+    "Готовые автоматизации на звонок: пуш с кадром и кнопкой «Открыть», объявление на Яндекс Станции, «Алиса, открой»",
   ],
   downloadUrl: "https://github.com/gentslava/domru-elektronny-gorod/releases",
   codeRepository: "https://github.com/gentslava/domru-elektronny-gorod",
