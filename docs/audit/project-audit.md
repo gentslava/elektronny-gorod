@@ -1715,7 +1715,7 @@ Quality gates:
 | ✅ A-89 (смена звонящего домофона во время held) + ✅ A-91 (штатная pre-answer SIP-модель подтверждена PCAP), merged PR #69 | Итерация 4 (мульти-вызов + production diagnostics) |
 | ✅ A-92 (ServicePipe/WAF detection + `waf_blocked` + diagnostics `last_waf_block`, merged PR #108) | P2 reliability |
 | A-50 + остаток A-58 + A-59 | mobile-app parity: durable history/archive + Media Source |
-| ✅ A-93 (home invitation response action, resolved-in-branch `feat/guest-invite`) | mobile-app parity |
+| ✅ A-93 (home invitation response action, PR #100) | mobile-app parity |
 | A-94 | mobile-app parity: access keys (enabled-account evidence gate: HAR or live probe, else static-only) |
 | A-95 | mobile-app parity: private-camera settings (hardware evidence gate: HAR or live probe, else static-only; enums only observed) |
 | A-27..A-36, A-39..A-41, A-53 | по мере touch / документирование |
