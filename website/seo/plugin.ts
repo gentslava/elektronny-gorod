@@ -1,6 +1,7 @@
 // Vite-плагин поисковой разметки. Делает при сборке то, что руками
 // расходится: JSON-LD приложения и FAQ на каждой странице, теги верификации,
-// sitemap.xml и llms.txt. Плейсхолдеры версий (`%APP_VERSION%`, `%MIN_HA%`)
+// sitemap.xml и llms.txt, а в сборке предпросмотра PR — запрет индексации.
+// Плейсхолдеры версий (`%APP_VERSION%`, `%MIN_HA%`)
 // он оставляет плагину версий, который стоит в конфиге следующим.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -25,6 +26,12 @@ export interface SeoOptions {
   verification?: SiteVerification;
   /** Дата для `lastmod`; по умолчанию — день сборки. */
   buildDate?: Date;
+  /**
+   * Сборка предпросмотра PR (`pr-preview/pr-N/`): каждая страница получает
+   * `noindex, nofollow`, чтобы копия не спорила с сайтом в выдаче. Остальная
+   * разметка, включая canonical на основной адрес, не меняется.
+   */
+  preview?: boolean;
 }
 
 const ENTITIES: Record<string, string> = {
@@ -123,6 +130,9 @@ export function verificationTags(codes: SiteVerification): string {
   return tags.join("\n");
 }
 
+/** Запрет индексации для предпросмотра PR. */
+export const PREVIEW_ROBOTS_TAG = '<meta name="robots" content="noindex, nofollow" />';
+
 export const pageUrl = (siteUrl: string, page: SitePage) =>
   `${siteUrl}${page.path}`;
 
@@ -151,8 +161,10 @@ export function renderSeoHead(
   html: string,
   siteUrl: string,
   verification: SiteVerification,
+  preview = false,
 ): string {
   const blocks = [
+    preview ? PREVIEW_ROBOTS_TAG : "",
     verificationTags(verification),
     jsonLdScript(SOFTWARE_APPLICATION),
   ];
@@ -178,6 +190,7 @@ export const seo = (options: SeoOptions = {}) => {
   const siteUrl = options.siteUrl ?? SITE_URL;
   const pages = options.pages ?? PAGES;
   const verification = options.verification ?? VERIFICATION;
+  const preview = options.preview ?? false;
 
   if (!siteUrl.endsWith("/")) {
     throw new Error(`SITE_URL должен оканчиваться слешем: ${siteUrl}`);
@@ -186,7 +199,7 @@ export const seo = (options: SeoOptions = {}) => {
   return {
     name: "eg-seo",
     transformIndexHtml(html: string) {
-      return renderSeoHead(html, siteUrl, verification);
+      return renderSeoHead(html, siteUrl, verification, preview);
     },
     generateBundle(this: EmitContext) {
       this.emitFile({

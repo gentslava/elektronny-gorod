@@ -1,14 +1,15 @@
 // Поисковая разметка: у каждой страницы свои title/description/H1/canonical,
 // JSON-LD разбирается и повторяет видимый FAQ, sitemap.xml перечисляет ровно
-// страницы сборки, коды верификации выводятся только заданными.
+// страницы сборки, коды верификации выводятся только заданными, а предпросмотр
+// PR закрыт от индексации и в остальном совпадает с production.
 import { readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { project } from "../src/data/project";
 import { PAGES, SITE_URL, VERIFICATION } from "../seo/config";
-import { extractFaq, htmlToText, seo } from "../seo/plugin";
+import { PREVIEW_ROBOTS_TAG, extractFaq, htmlToText, seo } from "../seo/plugin";
 import {
   configPlugins,
   findPlugin,
@@ -320,6 +321,42 @@ describe("верификация поисковиков", () => {
 
     expect(html.includes("google-site-verification")).toBe(Boolean(VERIFICATION.google));
     expect(html.includes("yandex-verification")).toBe(Boolean(VERIFICATION.yandex));
+  });
+});
+
+describe("предпросмотр PR", () => {
+  type Hook = (html: string) => string;
+  const transform = (options: Parameters<typeof seo>[0]) =>
+    seo(options).transformIndexHtml as Hook;
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  it.each(rendered)("$page.file: production-сборка без запрета индексации", ({ html }) => {
+    expect(html).not.toContain('name="robots"');
+  });
+
+  it.each(PAGES)("$file: предпросмотр — production плюс noindex в <head>", (page) => {
+    const source = readSite(page.file);
+    const production = transform({})(source);
+    const preview = transform({ preview: true })(source);
+
+    expect(preview.split(PREVIEW_ROBOTS_TAG)).toHaveLength(2);
+    expect(preview.indexOf(PREVIEW_ROBOTS_TAG)).toBeLessThan(preview.indexOf("</head>"));
+    expect(preview.replace(`${PREVIEW_ROBOTS_TAG}\n`, "")).toBe(production);
+  });
+
+  it("флаг SITE_PREVIEW=1 включает предпросмотр в vite.config", async () => {
+    const page = readSite("index.html");
+    vi.stubEnv("SITE_PREVIEW", "1");
+    vi.resetModules();
+    expect(await renderPage(page)).toContain(PREVIEW_ROBOTS_TAG);
+
+    vi.stubEnv("SITE_PREVIEW", "");
+    vi.resetModules();
+    expect(await renderPage(page)).not.toContain(PREVIEW_ROBOTS_TAG);
   });
 });
 

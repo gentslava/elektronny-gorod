@@ -54,7 +54,12 @@ export default defineConfig({
   base: "./",
   // Порядок значим: SEO-плагин вставляет JSON-LD с плейсхолдерами версий,
   // плагин версий подставляет их и проверяет, что ничего не осталось.
-  plugins: [seo(), versionPlaceholders()],
+  // SITE_PREVIEW=1 — сборка предпросмотра PR (.github/workflows/website-preview.yml):
+  // страницы закрыты от индексации, всё остальное как в production.
+  plugins: [
+    seo({ preview: process.env.SITE_PREVIEW === "1" }),
+    versionPlaceholders(),
+  ],
   resolve: {
     alias: { "@card-bundle": CARD_BUNDLE },
   },
