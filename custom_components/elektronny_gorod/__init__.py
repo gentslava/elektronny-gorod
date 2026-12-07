@@ -34,7 +34,7 @@ from .const import (
     LOGGER,
     CONF_ACCESS_TOKEN,
     CONF_OPERATOR_ID,
-    HOME_INVITE_APP_BY_OPERATOR,
+    HOME_INVITE_APP,
     CONF_REFRESH_TOKEN,
     CONF_USER_AGENT,
     CONF_USE_GO2RTC,
@@ -527,19 +527,10 @@ async def _service_create_home_invite(
         hass, call, "invite_requires_admin"
     )
 
-    operator_id = str(entry.data.get(CONF_OPERATOR_ID) or "")
-    app_id = HOME_INVITE_APP_BY_OPERATOR.get(operator_id)
-    if app_id is None:
-        # Код бренда для этого оператора живым запросом не подтверждён.
-        # Подставить его наугад значило бы сходить к оператору от имени
-        # человека с непроверенным запросом.
-        raise ServiceValidationError(
-            translation_domain=DOMAIN,
-            translation_key="invite_operator_unsupported",
-        )
-
     try:
-        invite = await entry.runtime_data.api.create_home_invite(place_id, app_id)
+        invite = await entry.runtime_data.api.create_home_invite(
+            place_id, HOME_INVITE_APP
+        )
     except (ClientError, TimeoutError, ValueError) as err:
         # Сетевой отказ наружу нельзя отдавать сырым: HA показал бы
         # «Unknown error», а текст aiohttp содержит URL с id адреса.

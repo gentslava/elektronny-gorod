@@ -532,7 +532,6 @@ response_variable: invite
 - Only a Home Assistant **administrator** can issue it. Automations deliberately cannot call the action — otherwise any household member could mint an invitation. A script run by an administrator does work.
 - The integration neither stores nor logs the link. It does land in the script trace if you capture the response in `response_variable`, and in `home-assistant.log` if debug logging is on.
 - The integration cannot revoke an invitation once issued.
-- Only Electronic City is supported for now: the brand code for Dom.ru is known from the app but unconfirmed by a live request, and the integration does not guess it.
 
 ## 🚪 Temporary access by link
 

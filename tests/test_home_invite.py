@@ -3,8 +3,7 @@
 Приглашение делает принявшего абонентом адреса у оператора, и принять
 его может любой, кто открыл ссылку. Поэтому проверяется не только то,
 что запрос уходит по верному адресу, но и то, чего не происходит:
-ссылка не оседает в журнале, действие не достаётся не-администратору, а
-неподтверждённому оператору запрос вообще не отправляется.
+ссылка не оседает в журнале, а действие не достаётся не-администратору.
 
 Контракт снят с расшифрованного трафика приложения и зафиксирован в
 [api-reference], фикстуры — в `tests/fixtures/mobile_app_9_9_0/`.
@@ -403,20 +402,32 @@ async def test_invite_is_refused_without_a_caller(hass) -> None:
     api.create_home_invite.assert_not_awaited()
 
 
-async def test_unconfirmed_operator_is_refused_without_asking(hass) -> None:
-    """Неподтверждённому оператору запрос не уходит вовсе.
+@pytest.mark.parametrize(
+    "operator_id",
+    [
+        # Филиал Дом.ру: код оператора не `1`.
+        "2",
+        # Запись, добавленная готовым токеном: оператор из ответа входа не
+        # приходил, и в записи осталось начальное значение config flow.
+        "null",
+    ],
+)
+async def test_invite_sends_the_my_home_brand_for_any_operator(
+    hass, operator_id: str
+) -> None:
+    """Код бренда — от сборки «Мой Дом», а не от оператора договора.
 
-    Код бренда для «Дом.ру» известен только из энума приложения, живого
-    запроса на нём никто не наблюдал. Отправить его наугад — значит от
-    имени человека сходить к оператору с непроверенным запросом.
+    «Мой Дом» шлёт `app=2` для любого аккаунта, в который вошли, — код
+    задаёт сборка приложения (research/apk/9.12.0-domru-invite-temp-pass.md).
+    Интеграция представляется «Мой Дом», значит и договор Дом.ру получает
+    ровно тот запрос, который отправило бы приложение.
     """
-    api, entry = await _setup(hass, operator_id="2")
+    api, entry = await _setup(hass, operator_id=operator_id)
 
-    with pytest.raises(ServiceValidationError) as err:
-        await _call(hass, _place_device(hass, entry))
+    result = await _call(hass, _place_device(hass, entry))
 
-    assert err.value.translation_key == "invite_operator_unsupported"
-    api.create_home_invite.assert_not_awaited()
+    api.create_home_invite.assert_awaited_once_with(_PLACE, _NTK_APP)
+    assert result == _invite()
 
 
 async def test_a_device_that_is_not_a_place_is_named_as_such(hass) -> None:
@@ -466,8 +477,8 @@ async def test_unloaded_entry_is_named_as_such(hass) -> None:
 async def test_invite_goes_to_the_account_that_owns_the_place(hass) -> None:
     """Два аккаунта не путаются: запрос уходит владельцу адреса.
 
-    Ошибка тут означала бы поход к оператору с чужим токеном и чужим
-    кодом бренда — то есть выдачу ключа от чужой квартиры.
+    Ошибка тут означала бы поход к оператору с чужим токеном — то есть
+    выдачу ключа от чужой квартиры.
     """
     other_place = "2000000"
     first_api, first_entry = await _setup(hass)
@@ -480,11 +491,10 @@ async def test_invite_goes_to_the_account_that_owns_the_place(hass) -> None:
     first_api.create_home_invite.assert_awaited_once_with(_PLACE, _NTK_APP)
     second_api.create_home_invite.assert_not_awaited()
 
-    # Обратная сторона: адрес второй записи ведёт к её оператору, и он
-    # неподтверждённый — значит маршрут ушёл именно туда, а не к первой.
-    with pytest.raises(ServiceValidationError) as err:
-        await _call(hass, _place_device(hass, second_entry, other_place))
-    assert err.value.translation_key == "invite_operator_unsupported"
+    # Обратная сторона: адрес второй записи уходит её API, первую не трогая.
+    await _call(hass, _place_device(hass, second_entry, other_place))
+    second_api.create_home_invite.assert_awaited_once_with(other_place, _NTK_APP)
+    first_api.create_home_invite.assert_awaited_once()
 
 
 async def test_routing_reads_the_owner_without_the_deprecated_field(hass) -> None:
@@ -650,7 +660,6 @@ async def test_refusals_are_translated() -> None:
         data = json.loads((base / name).read_text(encoding="utf-8"))
         for key in (
             "invite_requires_admin",
-            "invite_operator_unsupported",
             "invite_not_a_place",
             "invite_request_failed",
             "invite_empty",
