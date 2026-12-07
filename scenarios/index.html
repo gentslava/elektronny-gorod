@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Сценарии домофона Дом.ру и Электронного города в Home Assistant</title>
+  <meta name="description" content="Автоматизации для домофона Дом.ру и Электронного города в Home Assistant: пуш с кадром, «Алиса, открой», свет, планшет в прихожей, баланс. Готовый YAML." />
+  <link rel="canonical" href="https://gentslava.github.io/domru-elektronny-gorod/scenarios/" />
+  <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
+  <link rel="icon" type="image/png" href="../icon-192.png" sizes="192x192" />
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png" />
+  <meta name="theme-color" content="#0e1014" />
+
+  <meta property="og:type" content="article" />
+  <meta property="og:locale" content="ru_RU" />
+  <meta property="og:site_name" content="Домофон в Home Assistant" />
+  <meta property="og:title" content="Готовые сценарии для домофона" />
+  <meta property="og:description" content="Автоматизации для домофона Дом.ру и Электронного города в Home Assistant: пуш с кадром, «Алиса, открой», свет, планшет в прихожей, баланс. Готовый YAML." />
+  <meta property="og:url" content="https://gentslava.github.io/domru-elektronny-gorod/scenarios/" />
+  <meta property="og:image" content="https://gentslava.github.io/domru-elektronny-gorod/og.jpg" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Готовые сценарии для домофона" />
+  <meta name="twitter:description" content="Автоматизации для домофона Дом.ру и Электронного города в Home Assistant: пуш с кадром, «Алиса, открой», свет, планшет в прихожей, баланс. Готовый YAML." />
+  <meta name="twitter:image" content="https://gentslava.github.io/domru-elektronny-gorod/og.jpg" />
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    {
+      "@type": "ListItem",
+      "position": 1,
+      "name": "Домофон в Home Assistant",
+      "item": "https://gentslava.github.io/domru-elektronny-gorod/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 2,
+      "name": "Сценарии",
+      "item": "https://gentslava.github.io/domru-elektronny-gorod/scenarios/"
+    }
+  ]
+}
+</script>
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "CollectionPage",
+  "name": "Готовые сценарии для домофона",
+  "description": "Автоматизации для домофона Дом.ру и Электронного города в Home Assistant: пуш с кадром, «Алиса, открой», свет, планшет в прихожей, баланс. Готовый YAML.",
+  "url": "https://gentslava.github.io/domru-elektronny-gorod/scenarios/",
+  "inLanguage": "ru",
+  "mainEntity": {
+    "@type": "ItemList",
+    "itemListElement": [
+      {
+        "@type": "ListItem",
+        "position": 1,
+        "name": "Уведомление с кадром и кнопкой «Открыть»",
+        "url": "https://gentslava.github.io/domru-elektronny-gorod/scenarios/push-with-camera/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 2,
+        "name": "Простое уведомление",
+        "url": "https://gentslava.github.io/domru-elektronny-gorod/scenarios/push-on-ring/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 3,
+        "name": "Уведомление о пропущенном звонке",
+        "url": "https://gentslava.github.io/domru-elektronny-gorod/scenarios/missed-call/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 4,
+        "name": "Свет в прихожей вечером",
+        "url": "https://gentslava.github.io/domru-elektronny-gorod/scenarios/hallway-light/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 5,
+        "name": "Приглушить музыку и телевизор",
+        "url": "https://gentslava.github.io/domru-elektronny-gorod/scenarios/mute-media/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 6,
+        "name": "Звонок на Яндекс Станции",
+        "url": "https://gentslava.github.io/domru-elektronny-gorod/scenarios/yandex-station/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 7,
+        "name": "Уведомление всей семье",
+        "url": "https://gentslava.github.io/domru-elektronny-gorod/scenarios/family-notify/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 8,
+        "name": "Записывать звонки в журнал",
+        "url": "https://gentslava.github.io/domru-elektronny-gorod/scenarios/logbook-entry/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 9,
+        "name": "Экран звонка на планшете",
+        "url": "https://gentslava.github.io/domru-elektronny-gorod/scenarios/tablet-call-screen/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 10,
+        "name": "Все камеры на одном экране",
+        "url": "https://gentslava.github.io/domru-elektronny-gorod/scenarios/camera-panel/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 11,
+        "name": "Все двери на одном экране",
+        "url": "https://gentslava.github.io/domru-elektronny-gorod/scenarios/locks-panel/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 12,
+        "name": "Узнавать своих у подъезда",
+        "url": "https://gentslava.github.io/domru-elektronny-gorod/scenarios/face-known/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 13,
+        "name": "Тишина ночью",
+        "url": "https://gentslava.github.io/domru-elektronny-gorod/scenarios/night-dnd/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 14,
+        "name": "Кнопка у кровати открывает дверь",
+        "url": "https://gentslava.github.io/domru-elektronny-gorod/scenarios/bedside-button/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 15,
+        "name": "Мало денег на счёте",
+        "url": "https://gentslava.github.io/domru-elektronny-gorod/scenarios/low-balance/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 16,
+        "name": "За три дня до отключения",
+        "url": "https://gentslava.github.io/domru-elektronny-gorod/scenarios/days-to-block/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 17,
+        "name": "Снимок двора каждый вечер",
+        "url": "https://gentslava.github.io/domru-elektronny-gorod/scenarios/evening-snapshot/"
+      }
+    ]
+  }
+}
+</script>
+
+  <link rel="preload" href="../fonts/Unbounded-cyrillic.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="../fonts/GolosText-cyrillic.woff2" as="font" type="font/woff2" crossorigin />
+
+  <script type="module" crossorigin src="../assets/code-block-DGb301XA.js"></script>
+  <script type="module" crossorigin src="../assets/scenario-page-BeFnJaIy.js"></script>
+  <link rel="stylesheet" crossorigin href="../assets/code-block-mENEqsZm.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Дом.ру и Электронный город для Home Assistant",
+  "alternateName": [
+    "Домофон Дом.ру для Home Assistant",
+    "Домофон Электронного города для Home Assistant",
+    "Умный Дом.ру для Home Assistant",
+    "Мой Дом для Home Assistant",
+    "domru Home Assistant",
+    "elektronny_gorod"
+  ],
+  "description": "Открытая интеграция домофонов, камер и замков Дом.ру (ЭР-Телеком, приложение «Умный Дом.ру») и Электронного города (Новотелеком, приложение «Мой Дом») с Home Assistant: событие звонка в реальном времени, видео и разговор с гостем, открытие двери, история вызовов, архив камер, баланс.",
+  "keywords": "домофон, Home Assistant, Дом.ру, Умный Дом.ру, ЭР-Телеком, domru, Электронный город, Мой Дом, Новотелеком, Marketplace, HACS, видеодомофон, умный дом",
+  "operatingSystem": "Home Assistant 2026.12.0+",
+  "applicationCategory": "SmartHomeApplication",
+  "softwareVersion": "5.0.0",
+  "inLanguage": "ru",
+  "license": "https://opensource.org/license/mit/",
+  "isAccessibleForFree": true,
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "RUB"
+  },
+  "url": "https://gentslava.github.io/domru-elektronny-gorod/",
+  "image": "https://gentslava.github.io/domru-elektronny-gorod/og.jpg",
+  "screenshot": [
+    "https://gentslava.github.io/domru-elektronny-gorod/assets/wall-panel.jpg",
+    "https://gentslava.github.io/domru-elektronny-gorod/assets/history.png"
+  ],
+  "featureList": [
+    "Событие звонка в домофон в реальном времени (FCM push)",
+    "Приём вызова, видео и звук гостя, разговор через микрофон браузера",
+    "Открытие двери домофона и калитки",
+    "Камеры домофонов и двора: превью и live-поток, звук через go2rtc",
+    "Камеры соседних подъездов — как в разделе «Соседние подъезды» приложения",
+    "История принятых и пропущенных вызовов",
+    "Архив записей камер в медиабраузере Home Assistant",
+    "Баланс, дни до блокировки и признак блокировки договора",
+    "Режим «Не беспокоить» для домофонных и управляющих звонков",
+    "Несколько договоров и аккаунтов в одной установке",
+    "Публикация камер по постоянным RTSP-адресам через go2rtc для Frigate и других видеорегистраторов",
+    "Приглашение в дом (пока только для Электронного города)",
+    "Готовые автоматизации на звонок: пуш с кадром и кнопкой «Открыть», объявление на Яндекс Станции, «Алиса, открой»"
+  ],
+  "downloadUrl": "https://github.com/gentslava/domru-elektronny-gorod/releases",
+  "codeRepository": "https://github.com/gentslava/domru-elektronny-gorod",
+  "author": {
+    "@type": "Person",
+    "name": "gentslava",
+    "url": "https://github.com/gentslava"
+  }
+}
+</script>
+</head>
+<body>
+  <a class="skip-link" href="#main">К содержанию</a>
+
+  <header class="top">
+    <div class="wrap top-in">
+      <a class="wordmark" href="../">домофон<span class="dim">·в·</span>home assistant</a>
+      <nav class="top-nav" aria-label="Навигация">
+        <a href="../scenarios/">Сценарии</a>
+        <a href="../#install">Установка</a>
+        <a href="../domru/">Дом.ру</a>
+        <a href="../elektronny-gorod/">Электронный город</a>
+        <a class="gh-link" href="https://github.com/gentslava/domru-elektronny-gorod" data-track="open_github" rel="noopener"><svg class="gh-mark" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>GitHub</a>
+      </nav>
+      <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Переключить светлую и тёмную тему">
+        <span class="sun" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg></span><span class="moon" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg></span>
+      </button>
+      <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Открыть меню" aria-expanded="false" aria-controls="site-menu"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h16M4 16h16"/></svg></button>
+    </div>
+  </header>
+
+  <div class="site-menu" id="site-menu" hidden>
+    <div class="menu-head">
+      <a class="wordmark" href="../">домофон<span class="dim">·в·</span>home assistant</a>
+      <button class="menu-toggle" id="menu-close" type="button" aria-label="Закрыть меню"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+    <nav class="menu-links" aria-label="Меню">
+      <a href="../scenarios/">Все сценарии</a>
+      <a href="../#install">Как установить</a>
+      <a href="../#scenario">Как проходит звонок</a>
+      <a href="../#faq">Вопросы</a>
+    </nav>
+    <div class="menu-ops">
+      <div><a href="../domru/">Дом.ру</a><a href="../elektronny-gorod/">Электронный город</a><a href="https://github.com/gentslava/domru-elektronny-gorod" rel="noopener">GitHub</a></div>
+      <a class="btn btn-primary" data-track="cta_install" href="https://my.home-assistant.io/redirect/hacs_repository/?owner=gentslava&repository=domru-elektronny-gorod&category=integration" rel="noopener">Установить через Marketplace</a>
+    </div>
+  </div>
+
+  <main id="main">
+
+    <section class="hero hero-sub scn-hero" id="hero" aria-label="Главное">
+      <div class="wrap">
+        <nav class="crumbs" aria-label="Навигационная цепочка">
+            <ol>
+              <li><a href="../">Домофон в Home Assistant</a></li>
+              <li><span aria-current="page">Сценарии</span></li>
+            </ol>
+          </nav>
+        <h1>Готовые сценарии для домофона <span class="nobr">в&nbsp;Home Assistant</span></h1>
+        <p class="lead">Автоматизации и панели для интеграции «Дом.ру и Электронный город». Откройте сценарий, скопируйте код и замените имена устройств на свои.</p>
+      </div>
+    </section>
+
+    <section class="station" aria-label="Когда звонят в домофон">
+      <div class="wrap" data-reveal>
+        <i class="node" aria-hidden="true"></i>
+        <h2>Когда звонят в домофон</h2>
+        <ul class="scn-cards">
+          <li><a class="scn-card" href="./push-with-camera/"><span class="ic" style="--c:var(--warn)" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg></span><span><span class="scn-card-t">Уведомление с кадром и кнопкой «Открыть»</span><span class="scn-card-s">В уведомлении видно, кто пришёл.</span></span></a></li>
+          <li><a class="scn-card" href="./push-on-ring/"><span class="ic" style="--c:var(--warn)" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></svg></span><span><span class="scn-card-t">Простое уведомление</span><span class="scn-card-s">Когда кто-то звонит, на телефон приходит название подъезда и номер квартиры.</span></span></a></li>
+          <li><a class="scn-card" href="./missed-call/"><span class="ic" style="--c:var(--danger)" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m16 2 6 6"/><path d="m22 2-6 6"/><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg></span><span><span class="scn-card-t">Уведомление о пропущенном звонке</span><span class="scn-card-s">Если никто не ответил, придёт отдельное уведомление.</span></span></a></li>
+          <li><a class="scn-card" href="./hallway-light/"><span class="ic" style="--c:var(--warn)" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg></span><span><span class="scn-card-t">Свет в прихожей вечером</span><span class="scn-card-s">Если гость звонит после заката, в прихожей включается свет.</span></span></a></li>
+          <li><a class="scn-card" href="./mute-media/"><span class="ic" style="--c:var(--accent)" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></span><span><span class="scn-card-t">Приглушить музыку и телевизор</span><span class="scn-card-s">При звонке колонки и телевизор убавят громкость до 20%, чтобы вы услышали гостя.</span></span></a></li>
+          <li><a class="scn-card" href="./yandex-station/"><span class="ic" style="--c:var(--accent)" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="20" x="4" y="2" rx="2"/><circle cx="12" cy="14" r="4"/><path d="M12 6h.01"/></svg></span><span><span class="scn-card-t">Звонок на Яндекс Станции</span><span class="scn-card-s">Колонка назовёт дверь и включит мелодию до открытия.</span></span></a></li>
+          <li><a class="scn-card" href="./family-notify/"><span class="ic" style="--c:var(--accent)" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span><span><span class="scn-card-t">Уведомление всей семье</span><span class="scn-card-s">Уведомление приходит на телефоны всех членов семьи.</span></span></a></li>
+          <li><a class="scn-card" href="./logbook-entry/"><span class="ic" style="--c:var(--ink-2)" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6h4"/><path d="M2 10h4"/><path d="M2 14h4"/><path d="M2 18h4"/><rect width="16" height="20" x="4" y="2" rx="2"/><path d="M16 2v20"/></svg></span><span><span class="scn-card-t">Записывать звонки в журнал</span><span class="scn-card-s">Каждый звонок сохраняется в журнале Home Assistant.</span></span></a></li>
+          <li><a class="scn-card" href="./tablet-call-screen/"><span class="ic" style="--c:var(--accent)" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="20" x="4" y="2" rx="2"/><path d="M12 18h.01"/></svg></span><span><span class="scn-card-t">Экран звонка на планшете</span><span class="scn-card-s">При звонке планшет в прихожей сам откроет экран с видео и кнопками ответа и открытия двери.</span></span></a></li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="station" aria-label="Панели Home Assistant">
+      <div class="wrap" data-reveal>
+        <i class="node" aria-hidden="true"></i>
+        <h2>Панели Home Assistant</h2>
+        <ul class="scn-cards">
+          <li><a class="scn-card" href="./camera-panel/"><span class="ic" style="--c:var(--accent)" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg></span><span><span class="scn-card-t">Все камеры на одном экране</span><span class="scn-card-s">Калитки, подъезд, двор и лифты — на одной вкладке панели.</span></span></a></li>
+          <li><a class="scn-card" href="./locks-panel/"><span class="ic" style="--c:var(--success)" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span><span><span class="scn-card-t">Все двери на одном экране</span><span class="scn-card-s">Калитки и дверь подъезда — на одной панели.</span></span></a></li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="station" aria-label="Другие автоматизации">
+      <div class="wrap" data-reveal>
+        <i class="node" aria-hidden="true"></i>
+        <h2>Другие автоматизации</h2>
+        <ul class="scn-cards">
+          <li><a class="scn-card" href="./face-known/"><span class="ic" style="--c:var(--accent)" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><path d="M9 9h.01"/><path d="M15 9h.01"/></svg></span><span><span class="scn-card-t">Узнавать своих у подъезда</span><span class="scn-card-s">Frigate и Double Take получают видео через RTSP, узнают знакомое лицо и присылают уведомление с именем.</span></span></a></li>
+          <li><a class="scn-card" href="./night-dnd/"><span class="ic" style="--c:var(--ink-2)" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg></span><span><span class="scn-card-t">Тишина ночью</span><span class="scn-card-s">С 23:00 до 7:00 включены «Не беспокоить» и «Без звонков с домофона»: звонки не приходят ни в приложение, ни в Home Assistant.</span></span></a></li>
+          <li><a class="scn-card" href="./bedside-button/"><span class="ic" style="--c:var(--success)" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4v16"/><path d="M2 8h18a2 2 0 0 1 2 2v10"/><path d="M2 17h20"/><path d="M6 8v9"/></svg></span><span><span class="scn-card-t">Кнопка у кровати открывает дверь</span><span class="scn-card-s">Нажмите кнопку умного дома, чтобы открыть подъезд.</span></span></a></li>
+          <li><a class="scn-card" href="./low-balance/"><span class="ic" style="--c:var(--warn)" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></svg></span><span><span class="scn-card-t">Мало денег на счёте</span><span class="scn-card-s">Когда баланс станет ниже 100 ₽, придёт напоминание пополнить счёт.</span></span></a></li>
+          <li><a class="scn-card" href="./days-to-block/"><span class="ic" style="--c:var(--danger)" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg></span><span><span class="scn-card-t">За три дня до отключения</span><span class="scn-card-s">Когда до отключения договора останется меньше трёх дней, придёт напоминание пополнить счёт.</span></span></a></li>
+          <li><a class="scn-card" href="./evening-snapshot/"><span class="ic" style="--c:var(--ink-2)" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg></span><span><span class="scn-card-t">Снимок двора каждый вечер</span><span class="scn-card-s">Каждый вечер в 21:00 снимок дворовой камеры сохраняется в медиатеку Home Assistant.</span></span></a></li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="final deep" id="cta" aria-label="Установить интеграцию">
+      <div class="wrap" data-reveal>
+        <div class="lock-mark seal" aria-hidden="true"><svg aria-hidden="true" width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg></div>
+        <h2>Установите за пять минут</h2>
+        <p class="lead">Бесплатно. Нужен Home Assistant 2026.12.0 или новее и аккаунт Дом.ру или Электронного города.</p>
+        <div class="final-ctas">
+          <a class="btn btn-primary" data-track="cta_install" href="https://my.home-assistant.io/redirect/hacs_repository/?owner=gentslava&repository=domru-elektronny-gorod&category=integration" rel="noopener">Установить через Marketplace</a>
+        </div>
+        <div class="links"><a href="https://github.com/gentslava/domru-elektronny-gorod" rel="noopener">GitHub</a><a href="https://github.com/gentslava/domru-elektronny-gorod#readme" rel="noopener">Инструкция</a><a href="https://boosty.to/gentslava" data-track="open_support" rel="noopener">Поддержать автора</a></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap">
+      <div class="footer-in">
+        <span>© gentslava · MIT License</span>
+        <nav aria-label="Ссылки" style="display:flex;gap:18px;flex-wrap:wrap">
+          <a href="../">Главная</a>
+          <a href="../scenarios/">Сценарии</a>
+          <a href="../domru/">Дом.ру</a>
+          <a href="../elektronny-gorod/">Электронный город</a>
+          <a class="gh-link" href="https://github.com/gentslava/domru-elektronny-gorod" rel="noopener">GitHub</a>
+          <a href="https://github.com/gentslava/domru-elektronny-gorod/issues" rel="noopener">Issues</a>
+        </nav>
+      </div>
+      <p class="legal">Неофициальный проект сообщества. Он не связан с ООО «Новотелеком» («Электронный город»), АО «ЭР-Телеком Холдинг» («Дом.ру») и Nabu Casa (Home Assistant). Названия операторов нужны, чтобы показать совместимость. Имена устройств в коде — заготовки: замените их на свои.</p>
+    </div>
+  </footer>
+
+</body>
+</html>
