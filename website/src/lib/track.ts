@@ -3,8 +3,8 @@
 // умами и т.п.) — замените реализацию send().
 
 export type SiteEvent =
-  // Кнопки ведут в Marketplace; имя события прежнее ради непрерывной аналитики.
-  | "cta_hacs"
+  // Кнопка установки: ведёт в Marketplace.
+  | "cta_install"
   | "cta_watch_demo"
   | "wizard_start"
   | "wizard_complete"
