@@ -72,7 +72,7 @@
     "programmingLanguage": "YAML",
     "runtimePlatform": "Home Assistant",
     "codeSampleType": "code snippet",
-    "text": "automation:\n  - alias: \"Домофон: свет в прихожей вечером\"\n    triggers:\n      - trigger: state\n        entity_id: event.YOUR_INTERCOM_doorbell_call\n    conditions:\n      - \"{{ trigger.to_state.attributes.event_type == 'ring' }}\"\n      - condition: sun\n        after: sunset\n    actions:\n      - action: light.turn_on\n        target:\n          entity_id: light.YOUR_HALLWAY"
+    "text": "automation:\n  - alias: \"Домофон: свет в прихожей вечером\"\n    triggers:\n      - trigger: state\n        # события звонка всех ваших дверей, по одному на дверь\n        entity_id:\n          - event.YOUR_INTERCOM_doorbell_call\n    conditions:\n      - \"{{ trigger.to_state.attributes.event_type == 'ring' }}\"\n      - condition: sun\n        after: sunset\n    actions:\n      - action: light.turn_on\n        target:\n          entity_id: light.YOUR_HALLWAY"
   }
 }
 </script>
@@ -80,9 +80,9 @@
   <link rel="preload" href="../../fonts/Unbounded-cyrillic.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="../../fonts/GolosText-cyrillic.woff2" as="font" type="font/woff2" crossorigin />
 
-  <script type="module" crossorigin src="../../assets/code-block-DGb301XA.js"></script>
-  <script type="module" crossorigin src="../../assets/scenario-page-BeFnJaIy.js"></script>
-  <link rel="stylesheet" crossorigin href="../../assets/code-block-mENEqsZm.css">
+  <script type="module" crossorigin src="../../assets/code-block-DhroZ6ST.js"></script>
+  <script type="module" crossorigin src="../../assets/scenario-page-DGUNGijR.js"></script>
+  <link rel="stylesheet" crossorigin href="../../assets/code-block-BPzZjSjE.css">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -200,13 +200,13 @@
         <i class="node" aria-hidden="true"></i>
         <div class="scn-grid">
           <div class="scn-side">
+            <h2>Замените на свои</h2>
+            <p class="scn-ents-lead">Имена устройств в коде — заготовки. Подставьте имена из своего Home Assistant.</p>
+            <ul class="scn-ents"><li><code>event.YOUR_INTERCOM_doorbell_call</code></li><li><code>light.YOUR_HALLWAY</code></li></ul>
             <h2>Что понадобится</h2>
             <ul class="scn-list">
               <li>Интеграция «Дом.ру и Электронный город» в Home Assistant — <a href="../../#install">как установить</a></li>
             </ul>
-            <h3>Замените на свои</h3>
-            <p>Имена устройств в коде — заготовки. Подставьте имена из своего Home Assistant.</p>
-            <ul class="scn-ents"><li><code>event.YOUR_INTERCOM_doorbell_call</code></li><li><code>light.YOUR_HALLWAY</code></li></ul>
           </div>
           <div class="scn-code">
             <h2>Код</h2>
@@ -214,7 +214,9 @@
   - alias: &quot;Домофон: свет в прихожей вечером&quot;
     triggers:
       - trigger: state
-        entity_id: event.YOUR_INTERCOM_doorbell_call
+        # события звонка всех ваших дверей, по одному на дверь
+        entity_id:
+          - event.YOUR_INTERCOM_doorbell_call
     conditions:
       - &quot;{{ trigger.to_state.attributes.event_type == 'ring' }}&quot;
       - condition: sun
@@ -247,7 +249,7 @@
         <h2>Другие сценарии</h2>
         <ul class="scn-cards">
           <li><a class="scn-card" href="../mute-media/"><span class="ic" style="--c:var(--accent)" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></span><span><span class="scn-card-t">Приглушить музыку и телевизор</span><span class="scn-card-s">При звонке колонки и телевизор убавят громкость до 20%, чтобы вы услышали гостя.</span></span></a></li>
-          <li><a class="scn-card" href="../yandex-station/"><span class="ic" style="--c:var(--accent)" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="20" x="4" y="2" rx="2"/><circle cx="12" cy="14" r="4"/><path d="M12 6h.01"/></svg></span><span><span class="scn-card-t">Звонок на Яндекс Станции</span><span class="scn-card-s">Колонка назовёт дверь и включит мелодию до открытия.</span></span></a></li>
+          <li><a class="scn-card" href="../yandex-station/"><span class="ic" style="--c:var(--accent)" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="20" x="4" y="2" rx="2"/><circle cx="12" cy="14" r="4"/><path d="M12 6h.01"/></svg></span><span><span class="scn-card-t">Звонок на Яндекс Станции</span><span class="scn-card-s">Колонка назовёт звонящую дверь — любую из ваших — и включит мелодию до открытия.</span></span></a></li>
           <li><a class="scn-card" href="../family-notify/"><span class="ic" style="--c:var(--accent)" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span><span><span class="scn-card-t">Уведомление всей семье</span><span class="scn-card-s">Уведомление приходит на телефоны всех членов семьи.</span></span></a></li>
           <li><a class="scn-card" href="../logbook-entry/"><span class="ic" style="--c:var(--ink-2)" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6h4"/><path d="M2 10h4"/><path d="M2 14h4"/><path d="M2 18h4"/><rect width="16" height="20" x="4" y="2" rx="2"/><path d="M16 2v20"/></svg></span><span><span class="scn-card-t">Записывать звонки в журнал</span><span class="scn-card-s">Каждый звонок сохраняется в журнале Home Assistant.</span></span></a></li>
           <li><a class="scn-card" href="../tablet-call-screen/"><span class="ic" style="--c:var(--accent)" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="20" x="4" y="2" rx="2"/><path d="M12 18h.01"/></svg></span><span><span class="scn-card-t">Экран звонка на планшете</span><span class="scn-card-s">При звонке планшет в прихожей сам откроет экран с видео и кнопками ответа и открытия двери.</span></span></a></li>

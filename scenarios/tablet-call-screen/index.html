@@ -72,7 +72,7 @@
     "programmingLanguage": "YAML",
     "runtimePlatform": "Home Assistant",
     "codeSampleType": "code snippet",
-    "text": "# Рекомендуемый способ — готовый blueprint doorbell_screen_controller:\n# он сам ведёт экран вызова по состоянию звонка и обрабатывает открытие\n# двери из пуша. Импорт и настройка — в docs/features/intercom-two-way-audio/\n# call-screen-setup.md. Вариант вручную (Companion-приложение планшета):\nautomation:\n  - alias: \"Домофон: экран вызова на планшете\"\n    triggers:\n      - trigger: state\n        entity_id: event.YOUR_INTERCOM_doorbell_call\n    conditions:\n      - \"{{ trigger.to_state.attributes.event_type == 'ring' }}\"\n    actions:\n      - action: notify.mobile_app_YOUR_TABLET\n        data:\n          message: \"command_webview\"\n          data:\n            command: \"/doorbell-call/call\""
+    "text": "# Рекомендуемый способ — готовый blueprint doorbell_screen_controller:\n# он сам ведёт экран вызова по состоянию звонка и обрабатывает открытие\n# двери из пуша. Импорт и настройка — в docs/features/intercom-two-way-audio/\n# call-screen-setup.md. Вариант вручную (Companion-приложение планшета):\nautomation:\n  - alias: \"Домофон: экран вызова на планшете\"\n    triggers:\n      - trigger: state\n        # события звонка всех ваших дверей, по одному на дверь\n        entity_id:\n          - event.YOUR_INTERCOM_doorbell_call\n    conditions:\n      - \"{{ trigger.to_state.attributes.event_type == 'ring' }}\"\n    actions:\n      - action: notify.mobile_app_YOUR_TABLET\n        data:\n          message: \"command_webview\"\n          data:\n            command: \"/doorbell-call/call\""
   }
 }
 </script>
@@ -80,9 +80,9 @@
   <link rel="preload" href="../../fonts/Unbounded-cyrillic.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="../../fonts/GolosText-cyrillic.woff2" as="font" type="font/woff2" crossorigin />
 
-  <script type="module" crossorigin src="../../assets/code-block-DGb301XA.js"></script>
-  <script type="module" crossorigin src="../../assets/scenario-page-BeFnJaIy.js"></script>
-  <link rel="stylesheet" crossorigin href="../../assets/code-block-mENEqsZm.css">
+  <script type="module" crossorigin src="../../assets/code-block-DhroZ6ST.js"></script>
+  <script type="module" crossorigin src="../../assets/scenario-page-DGUNGijR.js"></script>
+  <link rel="stylesheet" crossorigin href="../../assets/code-block-BPzZjSjE.css">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -200,15 +200,15 @@
         <i class="node" aria-hidden="true"></i>
         <div class="scn-grid">
           <div class="scn-side">
+            <h2>Замените на свои</h2>
+            <p class="scn-ents-lead">Имена устройств в коде — заготовки. Подставьте имена из своего Home Assistant.</p>
+            <ul class="scn-ents"><li><code>event.YOUR_INTERCOM_doorbell_call</code></li><li><code>notify.mobile_app_YOUR_TABLET</code></li></ul>
             <h2>Что понадобится</h2>
             <ul class="scn-list">
               <li>Интеграция «Дом.ру и Электронный город» в Home Assistant — <a href="../../#install">как установить</a></li>
               <li>Готовые blueprint-ы интеграции (doorbell_screen_controller)</li>
               <li>Дашборд /doorbell-call/call из инструкции по экрану вызова</li>
             </ul>
-            <h3>Замените на свои</h3>
-            <p>Имена устройств в коде — заготовки. Подставьте имена из своего Home Assistant.</p>
-            <ul class="scn-ents"><li><code>event.YOUR_INTERCOM_doorbell_call</code></li></ul>
           </div>
           <div class="scn-code">
             <h2>Код</h2>
@@ -220,7 +220,9 @@ automation:
   - alias: &quot;Домофон: экран вызова на планшете&quot;
     triggers:
       - trigger: state
-        entity_id: event.YOUR_INTERCOM_doorbell_call
+        # события звонка всех ваших дверей, по одному на дверь
+        entity_id:
+          - event.YOUR_INTERCOM_doorbell_call
     conditions:
       - &quot;{{ trigger.to_state.attributes.event_type == 'ring' }}&quot;
     actions:

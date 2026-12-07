@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Пуш о звонке в домофон с кадром и кнопкой «Открыть» — Home Assistant</title>
-  <meta name="description" content="В уведомлении видно, кто пришёл. Нажмите «Открыть дверь» — заходить в приложение не нужно. Код для Home Assistant: Дом.ру и Электронный город." />
+  <meta name="description" content="В уведомлении видно, кто пришёл и к какой двери. Нажмите «Открыть дверь» — откроется именно она, заходить в приложение не нужно. Код для Home Assistant: Дом.ру и Электронный город." />
   <link rel="canonical" href="https://gentslava.github.io/domru-elektronny-gorod/scenarios/push-with-camera/" />
   <link rel="icon" type="image/svg+xml" href="../../favicon.svg" />
   <link rel="icon" type="image/png" href="../../icon-192.png" sizes="192x192" />
@@ -15,12 +15,12 @@
   <meta property="og:locale" content="ru_RU" />
   <meta property="og:site_name" content="Домофон в Home Assistant" />
   <meta property="og:title" content="Пуш о звонке в домофон с кадром и кнопкой «Открыть»" />
-  <meta property="og:description" content="В уведомлении видно, кто пришёл. Нажмите «Открыть дверь» — заходить в приложение не нужно. Код для Home Assistant: Дом.ру и Электронный город." />
+  <meta property="og:description" content="В уведомлении видно, кто пришёл и к какой двери. Нажмите «Открыть дверь» — откроется именно она, заходить в приложение не нужно. Код для Home Assistant: Дом.ру и Электронный город." />
   <meta property="og:url" content="https://gentslava.github.io/domru-elektronny-gorod/scenarios/push-with-camera/" />
   <meta property="og:image" content="https://gentslava.github.io/domru-elektronny-gorod/og.jpg" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="Пуш о звонке в домофон с кадром и кнопкой «Открыть»" />
-  <meta name="twitter:description" content="В уведомлении видно, кто пришёл. Нажмите «Открыть дверь» — заходить в приложение не нужно. Код для Home Assistant: Дом.ру и Электронный город." />
+  <meta name="twitter:description" content="В уведомлении видно, кто пришёл и к какой двери. Нажмите «Открыть дверь» — откроется именно она, заходить в приложение не нужно. Код для Home Assistant: Дом.ру и Электронный город." />
   <meta name="twitter:image" content="https://gentslava.github.io/domru-elektronny-gorod/og.jpg" />
   <script type="application/ld+json">
 {
@@ -54,7 +54,7 @@
   "@type": "TechArticle",
   "headline": "Пуш о звонке в домофон с кадром и кнопкой «Открыть»",
   "alternativeHeadline": "Уведомление с кадром и кнопкой «Открыть»",
-  "description": "В уведомлении видно, кто пришёл. Нажмите «Открыть дверь» — заходить в приложение не нужно.",
+  "description": "В уведомлении видно, кто пришёл и к какой двери. Нажмите «Открыть дверь» — откроется именно она, заходить в приложение не нужно.",
   "url": "https://gentslava.github.io/domru-elektronny-gorod/scenarios/push-with-camera/",
   "inLanguage": "ru",
   "dependencies": "Интеграция «Дом.ру и Электронный город» в Home Assistant; Приложение Home Assistant Companion",
@@ -72,7 +72,7 @@
     "programmingLanguage": "YAML",
     "runtimePlatform": "Home Assistant",
     "codeSampleType": "code snippet",
-    "text": "automation:\n  - alias: \"Домофон: пуш с камерой и открытием\"\n    mode: parallel\n    triggers:\n      - trigger: state\n        entity_id: event.YOUR_INTERCOM_doorbell_call\n    conditions:\n      - \"{{ trigger.to_state.attributes.event_type == 'ring' }}\"\n    actions:\n      - action: notify.mobile_app_YOUR_PHONE\n        data:\n          title: \"🔔 Звонок в домофон\"\n          message: \"{{ trigger.to_state.attributes.gate_name }}\"\n          data:\n            image: \"/api/camera_proxy/camera.YOUR_INTERCOM\"\n            tag: \"doorbell\"\n            actions:\n              - action: \"OPEN_DOOR\"\n                title: \"🔓 Открыть дверь\"\n\n  - alias: \"Домофон: открыть дверь по кнопке пуша\"\n    triggers:\n      - trigger: event\n        event_type: mobile_app_notification_action\n        event_data:\n          action: \"OPEN_DOOR\"\n    actions:\n      - action: lock.unlock\n        target:\n          entity_id: lock.YOUR_INTERCOM"
+    "text": "automation:\n  - alias: \"Домофон: пуш с камерой и открытием\"\n    mode: parallel\n    triggers:\n      - trigger: state\n        # события звонка всех ваших дверей, по одному на дверь\n        entity_id:\n          - event.YOUR_INTERCOM_doorbell_call\n    conditions:\n      - \"{{ trigger.to_state.attributes.event_type == 'ring' }}\"\n    actions:\n      # Камера и замок звонившей двери лежат на одном устройстве с её\n      # событием звонка: берём их оттуда, а не вписываем\n      - variables:\n          door_camera: >-\n            {{ device_entities(device_id(trigger.entity_id))\n               | select('match', 'camera\\.') | first }}\n          door_lock: >-\n            {{ device_entities(device_id(trigger.entity_id))\n               | select('match', 'lock\\.') | first }}\n      - action: notify.mobile_app_YOUR_PHONE\n        data:\n          title: \"🔔 Звонок в домофон\"\n          message: \"{{ trigger.to_state.attributes.gate_name }}\"\n          data:\n            image: \"/api/camera_proxy/{{ door_camera }}\"\n            tag: \"doorbell\"\n            actions:\n              # в имени кнопки — замок этой двери\n              - action: \"OPEN_DOOR_{{ door_lock }}\"\n                title: \"🔓 Открыть дверь\"\n\n  - alias: \"Домофон: открыть дверь по кнопке пуша\"\n    triggers:\n      - trigger: event\n        event_type: mobile_app_notification_action\n    conditions:\n      # нажата «Открыть дверь», и в ней замок этой интеграции\n      - \"{{ (trigger.event.data.action | default('')).startswith('OPEN_DOOR_') }}\"\n      - \"{{ trigger.event.data.action[10:] in integration_entities('elektronny_gorod') }}\"\n    actions:\n      - action: lock.unlock\n        target:\n          entity_id: \"{{ trigger.event.data.action[10:] }}\""
   }
 }
 </script>
@@ -80,9 +80,9 @@
   <link rel="preload" href="../../fonts/Unbounded-cyrillic.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="../../fonts/GolosText-cyrillic.woff2" as="font" type="font/woff2" crossorigin />
 
-  <script type="module" crossorigin src="../../assets/code-block-DGb301XA.js"></script>
-  <script type="module" crossorigin src="../../assets/scenario-page-BeFnJaIy.js"></script>
-  <link rel="stylesheet" crossorigin href="../../assets/code-block-mENEqsZm.css">
+  <script type="module" crossorigin src="../../assets/code-block-DhroZ6ST.js"></script>
+  <script type="module" crossorigin src="../../assets/scenario-page-DGUNGijR.js"></script>
+  <link rel="stylesheet" crossorigin href="../../assets/code-block-BPzZjSjE.css">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -189,9 +189,9 @@
             </ol>
           </nav>
         <div class="scn-title"><span class="ic lg" style="--c:var(--warn)" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg></span><h1>Пуш о звонке в домофон с кадром и кнопкой «Открыть»</h1></div>
-        <p class="lead">В уведомлении видно, кто пришёл. Нажмите «Открыть дверь» — заходить в приложение не нужно.</p>
+        <p class="lead">В уведомлении видно, кто пришёл и к какой двери. Нажмите «Открыть дверь» — откроется именно она, заходить в приложение не нужно.</p>
         <div class="hero-badges"><span class="badge diff-medium">сложнее</span><span class="chip">Когда звонят в домофон</span><span class="chip">Дом.ру и Электронный город</span></div>
-        <ol class="scn-chain" aria-label="Как работает"><li><span>event: ring</span></li><li><span>кадр камеры</span></li><li><span>push с кнопкой</span></li><li><span>lock.unlock</span></li></ol>
+        <ol class="scn-chain" aria-label="Как работает"><li><span>event: ring любой двери</span></li><li><span>кадр её камеры</span></li><li><span>push с кнопкой</span></li><li><span>lock.unlock её замка</span></li></ol>
       </div>
     </section>
 
@@ -200,14 +200,14 @@
         <i class="node" aria-hidden="true"></i>
         <div class="scn-grid">
           <div class="scn-side">
+            <h2>Замените на свои</h2>
+            <p class="scn-ents-lead">Имена устройств в коде — заготовки. Подставьте имена из своего Home Assistant.</p>
+            <ul class="scn-ents"><li><code>event.YOUR_INTERCOM_doorbell_call</code></li><li><code>notify.mobile_app_YOUR_PHONE</code></li></ul>
             <h2>Что понадобится</h2>
             <ul class="scn-list">
               <li>Интеграция «Дом.ру и Электронный город» в Home Assistant — <a href="../../#install">как установить</a></li>
               <li>Приложение Home Assistant Companion</li>
             </ul>
-            <h3>Замените на свои</h3>
-            <p>Имена устройств в коде — заготовки. Подставьте имена из своего Home Assistant.</p>
-            <ul class="scn-ents"><li><code>event.YOUR_INTERCOM_doorbell_call</code></li><li><code>camera.YOUR_INTERCOM</code></li><li><code>lock.YOUR_INTERCOM</code></li><li><code>notify.mobile_app_YOUR_PHONE</code></li></ul>
           </div>
           <div class="scn-code">
             <h2>Код</h2>
@@ -216,31 +216,45 @@
     mode: parallel
     triggers:
       - trigger: state
-        entity_id: event.YOUR_INTERCOM_doorbell_call
+        # события звонка всех ваших дверей, по одному на дверь
+        entity_id:
+          - event.YOUR_INTERCOM_doorbell_call
     conditions:
       - &quot;{{ trigger.to_state.attributes.event_type == 'ring' }}&quot;
     actions:
+      # Камера и замок звонившей двери лежат на одном устройстве с её
+      # событием звонка: берём их оттуда, а не вписываем
+      - variables:
+          door_camera: &gt;-
+            {{ device_entities(device_id(trigger.entity_id))
+               | select('match', 'camera\.') | first }}
+          door_lock: &gt;-
+            {{ device_entities(device_id(trigger.entity_id))
+               | select('match', 'lock\.') | first }}
       - action: notify.mobile_app_YOUR_PHONE
         data:
           title: &quot;🔔 Звонок в домофон&quot;
           message: &quot;{{ trigger.to_state.attributes.gate_name }}&quot;
           data:
-            image: &quot;/api/camera_proxy/camera.YOUR_INTERCOM&quot;
+            image: &quot;/api/camera_proxy/{{ door_camera }}&quot;
             tag: &quot;doorbell&quot;
             actions:
-              - action: &quot;OPEN_DOOR&quot;
+              # в имени кнопки — замок этой двери
+              - action: &quot;OPEN_DOOR_{{ door_lock }}&quot;
                 title: &quot;🔓 Открыть дверь&quot;
 
   - alias: &quot;Домофон: открыть дверь по кнопке пуша&quot;
     triggers:
       - trigger: event
         event_type: mobile_app_notification_action
-        event_data:
-          action: &quot;OPEN_DOOR&quot;
+    conditions:
+      # нажата «Открыть дверь», и в ней замок этой интеграции
+      - &quot;{{ (trigger.event.data.action | default('')).startswith('OPEN_DOOR_') }}&quot;
+      - &quot;{{ trigger.event.data.action[10:] in integration_entities('elektronny_gorod') }}&quot;
     actions:
       - action: lock.unlock
         target:
-          entity_id: lock.YOUR_INTERCOM</code></pre></div>
+          entity_id: &quot;{{ trigger.event.data.action[10:] }}&quot;</code></pre></div>
           </div>
         </div>
       </div>
@@ -268,7 +282,7 @@
           <li><a class="scn-card" href="../missed-call/"><span class="ic" style="--c:var(--danger)" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m16 2 6 6"/><path d="m22 2-6 6"/><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg></span><span><span class="scn-card-t">Уведомление о пропущенном звонке</span><span class="scn-card-s">Если никто не ответил, придёт отдельное уведомление.</span></span></a></li>
           <li><a class="scn-card" href="../hallway-light/"><span class="ic" style="--c:var(--warn)" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg></span><span><span class="scn-card-t">Свет в прихожей вечером</span><span class="scn-card-s">Если гость звонит после заката, в прихожей включается свет.</span></span></a></li>
           <li><a class="scn-card" href="../mute-media/"><span class="ic" style="--c:var(--accent)" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></span><span><span class="scn-card-t">Приглушить музыку и телевизор</span><span class="scn-card-s">При звонке колонки и телевизор убавят громкость до 20%, чтобы вы услышали гостя.</span></span></a></li>
-          <li><a class="scn-card" href="../yandex-station/"><span class="ic" style="--c:var(--accent)" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="20" x="4" y="2" rx="2"/><circle cx="12" cy="14" r="4"/><path d="M12 6h.01"/></svg></span><span><span class="scn-card-t">Звонок на Яндекс Станции</span><span class="scn-card-s">Колонка назовёт дверь и включит мелодию до открытия.</span></span></a></li>
+          <li><a class="scn-card" href="../yandex-station/"><span class="ic" style="--c:var(--accent)" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="20" x="4" y="2" rx="2"/><circle cx="12" cy="14" r="4"/><path d="M12 6h.01"/></svg></span><span><span class="scn-card-t">Звонок на Яндекс Станции</span><span class="scn-card-s">Колонка назовёт звонящую дверь — любую из ваших — и включит мелодию до открытия.</span></span></a></li>
           <li><a class="scn-card" href="../family-notify/"><span class="ic" style="--c:var(--accent)" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span><span><span class="scn-card-t">Уведомление всей семье</span><span class="scn-card-s">Уведомление приходит на телефоны всех членов семьи.</span></span></a></li>
         </ul>
         <p class="scn-all"><a href="../">Все сценарии — 17</a></p>
