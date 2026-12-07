@@ -2,7 +2,7 @@
 
 Продуктовый хаб «Дом.ру и Электронный город для Home Assistant». Главная — живая демонстрация настоящей карточки вызова, интерактивный сценарий звонка, playground, библиотека автоматизаций, мастер установки, проверка совместимости, FAQ и блок доверия. Рядом — лёгкие страницы операторов `/domru/` и `/elektronny-gorod/`: аккаунт и вход, что можно делать, готовые сценарии, установка в три шага, свой FAQ. Адрес `#alice` любой страницы открывает сценарий Яндекс Станции.
 
-Сайт **изолирован от runtime-интеграции**: не меняет `custom_components/`, manifest или HACS-конфигурацию. Он импортирует production-бандл карточки `custom_components/elektronny_gorod/www/eg-intercom-call-card.js` (демонстрирует shipped-артефакт, а не копию интерфейса) и публикуется отдельным GitHub Pages workflow `.github/workflows/website.yml`.
+Сайт **изолирован от runtime-интеграции**: не меняет `custom_components/`, manifest или HACS-конфигурацию. Он импортирует production-бандл карточки `custom_components/elektronny_gorod/www/eg-intercom-call-card.js` (демонстрирует shipped-артефакт, а не копию интерфейса) и публикуется отдельным GitHub Pages workflow `.github/workflows/website.yml`; каждый PR с правками сайта получает предпросмотр через `.github/workflows/website-preview.yml`.
 
 Концепция и арт-дирекшн — [`docs/concept.md`](docs/concept.md). Синхронизация данных с репозиторием — [`docs/sync.md`](docs/sync.md). Поисковая видимость — [`docs/seo.md`](docs/seo.md). Публикация — [`docs/deploy.md`](docs/deploy.md).
 

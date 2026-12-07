@@ -56,7 +56,13 @@ export default defineConfig({
   // Порядок значим: страницы сценариев и их статичный список собираются
   // первыми, SEO-плагин вставляет JSON-LD с плейсхолдерами версий, плагин
   // версий подставляет их и проверяет, что ничего не осталось.
-  plugins: [scenarioPages(), seo(), versionPlaceholders()],
+  // SITE_PREVIEW=1 — сборка предпросмотра PR (.github/workflows/website-preview.yml):
+  // страницы закрыты от индексации, всё остальное как в production.
+  plugins: [
+    scenarioPages(),
+    seo({ preview: process.env.SITE_PREVIEW === "1" }),
+    versionPlaceholders(),
+  ],
   resolve: {
     alias: { "@card-bundle": CARD_BUNDLE },
   },

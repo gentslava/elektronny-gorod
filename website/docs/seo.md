@@ -39,6 +39,7 @@
 - `sitemap.xml` — все страницы из `PAGES`, абсолютные адреса от `SITE_URL`, `lastmod` — дата сборки.
 - `llms.txt` — из шаблона `seo/llms.txt`: краткое фактическое описание и ссылки на страницы, README и releases; список страниц сценариев подставляется на место `%SCENARIOS%` из данных.
 - Теги `google-site-verification` и `yandex-verification` — только если код задан в `VERIFICATION`.
+- `<meta name="robots" content="noindex, nofollow">` — только в сборке предпросмотра PR (`SITE_PREVIEW=1`), чтобы копия в `pr-preview/pr-<N>/` не спорила с сайтом в выдаче; production-сборка его не содержит ([`deploy.md`](deploy.md#предпросмотр-pr)).
 
 `BreadcrumbList` страниц операторов пишется в самой странице: цепочка у каждой своя.
 
