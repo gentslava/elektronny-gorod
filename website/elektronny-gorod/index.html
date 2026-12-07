@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Электронный город в Home Assistant — домофон «Мой Дом», Новотелеком</title>
-  <meta name="description" content="Домофон Электронного города (Новотелеком) в Home Assistant: звонок и разговор с гостем, открытие двери, камеры, история вызовов. Вход аккаунтом «Мой Дом», установка через HACS." />
+  <meta name="description" content="Домофон Электронного города (Новотелеком) в Home Assistant: звонок и разговор с гостем, открытие двери, камеры, история вызовов. Вход аккаунтом «Мой Дом», установка через Marketplace." />
   <link rel="canonical" href="%SITE_URL%elektronny-gorod/" />
   <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
   <link rel="icon" type="image/png" href="../icon-192.png" sizes="192x192" />
@@ -15,12 +15,12 @@
   <meta property="og:locale" content="ru_RU" />
   <meta property="og:site_name" content="Домофон в Home Assistant" />
   <meta property="og:title" content="Домофон Электронного города в Home Assistant" />
-  <meta property="og:description" content="Домофоны, камеры и замки из приложения «Мой Дом» (Новотелеком) — в Home Assistant: звонок в реальном времени, разговор с гостем, открытие двери. Установка через HACS." />
+  <meta property="og:description" content="Домофоны, камеры и замки из приложения «Мой Дом» (Новотелеком) — в Home Assistant: звонок в реальном времени, разговор с гостем, открытие двери. Установка через Marketplace." />
   <meta property="og:url" content="%SITE_URL%elektronny-gorod/" />
   <meta property="og:image" content="%SITE_URL%og.jpg" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="Домофон Электронного города в Home Assistant" />
-  <meta name="twitter:description" content="Домофоны, камеры и замки из приложения «Мой Дом» (Новотелеком) — в Home Assistant: звонок в реальном времени, разговор с гостем, открытие двери. Установка через HACS." />
+  <meta name="twitter:description" content="Домофоны, камеры и замки из приложения «Мой Дом» (Новотелеком) — в Home Assistant: звонок в реальном времени, разговор с гостем, открытие двери. Установка через Marketplace." />
   <meta name="twitter:image" content="%SITE_URL%og.jpg" />
   <!-- JSON-LD SoftwareApplication и FAQPage вставляет при сборке seo/plugin.ts; цепочка навигации — ниже, она своя у каждой страницы -->
   <script type="application/ld+json">
@@ -77,7 +77,7 @@
     </nav>
     <div class="menu-ops">
       <div><a href="../domru/">Дом.ру</a><a href="../elektronny-gorod/">Электронный город</a><a href="https://github.com/gentslava/domru-elektronny-gorod" rel="noopener">GitHub</a></div>
-      <a class="btn btn-primary" data-track="cta_hacs" href="https://my.home-assistant.io/redirect/hacs_repository/?owner=gentslava&repository=domru-elektronny-gorod&category=integration" rel="noopener">Установить через HACS</a>
+      <a class="btn btn-primary" data-track="cta_hacs" href="https://my.home-assistant.io/redirect/hacs_repository/?owner=gentslava&repository=domru-elektronny-gorod&category=integration" rel="noopener">Установить через Marketplace</a>
     </div>
   </div>
 
@@ -96,7 +96,7 @@
           <h1>Домофон Электронного города <span class="nobr">в&nbsp;Home Assistant</span></h1>
           <p class="lead">Домофон, камеры и замки из «Моего Дома» от Новотелекома — в Home Assistant. Видите, кто звонит, говорите с гостем и открываете дверь с телефона, планшета или панели на стене. Даже когда вас нет дома.</p>
           <a class="pushbox" href="../#scenario" aria-label="Пример уведомления о звонке — посмотреть, как работает"><div class="ntf"><div class="ntf-h"><span class="ha"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z" fill="currentColor" stroke="none"/></svg></span><span>Home Assistant</span><span class="ntf-dot">·</span><span>сейчас</span><span class="chv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span></div><div class="ntf-t">🔔 Звонок в домофон</div><div class="ntf-s">Подъезд 2</div><div class="ntf-img"><img src="../assets/guest.jpg" alt="Сгенерированный гость у домофона" width="1280" height="720" /></div><div class="ntf-a"><span>🔓 Открыть дверь</span></div></div><div class="ntf-under" aria-hidden="true"></div></a><div class="hero-ctas">
-            <a class="btn btn-primary" data-track="cta_hacs" href="https://my.home-assistant.io/redirect/hacs_repository/?owner=gentslava&repository=domru-elektronny-gorod&category=integration" rel="noopener">Установить через HACS</a>
+            <a class="btn btn-primary" data-track="cta_hacs" href="https://my.home-assistant.io/redirect/hacs_repository/?owner=gentslava&repository=domru-elektronny-gorod&category=integration" rel="noopener">Установить через Marketplace</a>
             <a class="btn btn-ghost" href="#install">Как подключить</a>
           </div>
           <div class="hero-badges">
@@ -154,20 +154,20 @@
       <div class="wrap" data-reveal>
         <i class="node" aria-hidden="true"></i>
         <h2>Как установить</h2>
-        <p class="lead">Нужны Home Assistant %MIN_HA% или новее и HACS. <a href="../#install">Опросник на главной</a> составит список шагов, в том числе для go2rtc и экрана звонка.</p>
+        <p class="lead">Нужен Home Assistant %MIN_HA% или новее: интеграция ставится из встроенного в него <a href="https://www.home-assistant.io/integrations/marketplace/" rel="noopener">Marketplace</a>. <a href="../#install">Опросник на главной</a> составит список шагов, в том числе для go2rtc и экрана звонка.</p>
 
         <ol class="steps">
           <li>
-            <h3>Скачайте интеграцию через HACS</h3>
-            <p><a data-track="cta_hacs" href="https://my.home-assistant.io/redirect/hacs_repository/?owner=gentslava&repository=domru-elektronny-gorod&category=integration" rel="noopener">Откройте интеграцию в HACS</a> вашего Home Assistant и скачайте её.</p>
+            <h3>Откройте интеграцию в Marketplace</h3>
+            <p><a data-track="cta_hacs" href="https://my.home-assistant.io/redirect/hacs_repository/?owner=gentslava&repository=domru-elektronny-gorod&category=integration" rel="noopener">Откройте страницу интеграции</a> в разделе «Настройки → Marketplace» вашего Home Assistant.</p>
           </li>
           <li>
-            <h3>Перезапустите Home Assistant</h3>
-            <p>После перезапуска интеграция появится в списке.</p>
+            <h3>Установите её</h3>
+            <p>Перезапуск не нужен: сразу откроется настройка интеграции.</p>
           </li>
           <li>
-            <h3>Добавьте «Дом.ру и Электронный город»</h3>
-            <p>Откройте «Настройки → Устройства и службы → Добавить интеграцию» или <a href="https://my.home-assistant.io/redirect/config_flow_start/?domain=elektronny_gorod" rel="noopener">нажмите эту ссылку</a>. Введите номер телефона или договора, выберите договор и подтвердите вход кодом из SMS. Если у оператора задан пароль, его спросят сразу после номера.</p>
+            <h3>Войдите в аккаунт Электронного города</h3>
+            <p>В открывшейся настройке введите номер телефона или договора, выберите договор и подтвердите вход кодом из SMS. Если у оператора задан пароль, его спросят сразу после номера. Если окно закрылось, откройте «Настройки → Устройства и службы → Добавить интеграцию» или <a href="https://my.home-assistant.io/redirect/config_flow_start/?domain=elektronny_gorod" rel="noopener">нажмите эту ссылку</a>.</p>
           </li>
         </ol>
       </div>
@@ -182,7 +182,7 @@
         <div class="faq-list">
           <details>
             <summary>Как подключить домофон Электронного города к Home Assistant?</summary>
-            <div class="faq-a"><p>Установите интеграцию через HACS и перезапустите Home Assistant. Затем добавьте «Дом.ру и Электронный город» в разделе «Устройства и службы». Введите номер телефона или договора, выберите договор и подтвердите вход кодом из SMS.</p></div>
+            <div class="faq-a"><p>Установите интеграцию «Дом.ру и Электронный город» через Marketplace («Настройки → Marketplace»). Перезапуск не нужен, сразу откроется настройка. Введите номер телефона или договора, выберите договор и подтвердите вход кодом из SMS.</p></div>
           </details>
           <details>
             <summary>Работает ли с приложением «Мой Дом»?</summary>
@@ -206,7 +206,7 @@
           </details>
           <details>
             <summary>Это официальная интеграция Электронного города?</summary>
-            <div class="faq-a"><p>Нет. Это бесплатный проект сообщества с открытым кодом под лицензией MIT. Он не связан с ООО «Новотелеком». API неофициальное: если оператор его изменит, понадобится обновление интеграции через HACS.</p></div>
+            <div class="faq-a"><p>Нет. Это бесплатный проект сообщества с открытым кодом под лицензией MIT. Он не связан с ООО «Новотелеком». API неофициальное: если оператор его изменит, понадобится обновление интеграции через Marketplace.</p></div>
           </details>
         </div>
       </div>
@@ -219,7 +219,7 @@
         <h2>Установите за пять минут</h2>
         <p class="lead">Бесплатно. Нужен Home Assistant и аккаунт Дом.ру или Электронного города.</p>
         <div class="final-ctas">
-          <a class="btn btn-primary" data-track="cta_hacs" href="https://my.home-assistant.io/redirect/hacs_repository/?owner=gentslava&repository=domru-elektronny-gorod&category=integration" rel="noopener">Установить через HACS</a>
+          <a class="btn btn-primary" data-track="cta_hacs" href="https://my.home-assistant.io/redirect/hacs_repository/?owner=gentslava&repository=domru-elektronny-gorod&category=integration" rel="noopener">Установить через Marketplace</a>
         </div>
         <div class="links"><a href="https://github.com/gentslava/domru-elektronny-gorod" rel="noopener">GitHub</a><a href="https://github.com/gentslava/domru-elektronny-gorod#readme" rel="noopener">Инструкция</a><a href="https://boosty.to/gentslava" data-track="open_support" rel="noopener">Поддержать автора</a></div>
       </div>

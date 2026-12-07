@@ -10,18 +10,12 @@ import {
 
 const BASE: WizardAnswers = {
   hasHA: "yes",
-  hasHACS: "yes",
   wantAudio: "no",
   wantTalk: "no",
   wantRtsp: "no",
 };
 
 describe("wizard: видимость вопросов", () => {
-  it("вопрос про HACS скрыт, пока нет Home Assistant", () => {
-    const ids = visibleQuestions({ hasHA: "no" }).map((q) => q.id);
-    expect(ids).not.toContain("hasHACS");
-  });
-
   it("вопрос про HTTPS появляется только при желании говорить", () => {
     expect(visibleQuestions({ wantTalk: "no" }).map((q) => q.id)).not.toContain(
       "hasHTTPS",
@@ -37,8 +31,8 @@ describe("wizard: видимость вопросов", () => {
     expect(isComplete({ ...BASE, wantTalk: "yes", hasHTTPS: "yes" })).toBe(true);
   });
 
-  it("прогресс начинается с шести возможных вопросов и исключает отвергнутые ветки", () => {
-    expect(progressQuestions({})).toHaveLength(6);
+  it("прогресс начинается с пяти возможных вопросов и исключает отвергнутые ветки", () => {
+    expect(progressQuestions({})).toHaveLength(5);
     const withoutHa = progressQuestions({ hasHA: "no" }).map((q) => q.id);
     expect(withoutHa).toHaveLength(5);
     expect(withoutHa[1]).toBe("wantAudio");
@@ -56,13 +50,20 @@ describe("wizard: видимость вопросов", () => {
 });
 
 describe("wizard: сборка плана", () => {
-  it("новичок без HA получает шаги HA и HACS первыми", () => {
-    const plan = buildPlan({ ...BASE, hasHA: "no", hasHACS: undefined });
+  it("новичок без HA получает шаг HA, затем сразу Marketplace", () => {
+    const plan = buildPlan({ ...BASE, hasHA: "no" });
     expect(plan.steps[0]?.title).toContain("Home Assistant");
-    expect(plan.steps[1]?.title).toContain("HACS");
+    expect(plan.steps[1]?.title).toContain("Marketplace");
   });
 
-  it("план всегда содержит HACS deep link и config flow", () => {
+  it("пользователь с HA начинает с Marketplace, без установки HACS", () => {
+    const plan = buildPlan(BASE);
+    expect(plan.steps[0]?.title).toContain("Marketplace");
+    const text = [...plan.steps.map((s) => s.title + s.detail), ...plan.notes].join(" ");
+    expect(text).not.toContain("HACS");
+  });
+
+  it("план всегда содержит deep link в Marketplace и config flow", () => {
     const plan = buildPlan(BASE);
     const links = plan.steps.map((s) => s.link?.href ?? "");
     expect(links.some((l) => l.includes("hacs_repository"))).toBe(true);
