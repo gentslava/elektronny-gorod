@@ -470,8 +470,14 @@ export function entityFill(placeholders: string[]): HTMLElement {
       // фокус из поля: клавиатура телефона не прячется.
       next.addEventListener("mousedown", (e) => e.preventDefault());
       next.addEventListener("click", () => {
-        input.value += "\n";
         input.focus();
+        input.setSelectionRange(input.value.length, input.value.length);
+        // Командой правки, как Enter: перевод строки входит в историю отмены
+        // (Ctrl+Z), а присваивание value её стёрло бы целиком. Браузер сам
+        // шлёт input — высоту пересчитывает его обработчик.
+        if (document.execCommand?.("insertText", false, "\n")) return;
+        // Команды нет — прежняя вставка, без истории отмены.
+        input.value += "\n";
         input.setSelectionRange(input.value.length, input.value.length);
         fit();
       });

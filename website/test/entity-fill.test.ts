@@ -466,6 +466,65 @@ describe("«+ ещё дверь» внутри поля-списка", () => {
     expect(doors.classList.contains("has-next")).toBe(false);
   });
 
+  // CR-133-05: присваивание value стирало всю историю отмены поля. Саму
+  // историю happy-dom не ведёт — её проверяет Playwright-проба; здесь путь:
+  // команда правки insertText с курсором в конце, иначе прежняя вставка.
+  // Пересчёт — ровно один: у команды — из её input, у вставки — свой.
+  async function clickNext(exec: unknown) {
+    const code = await scenarioPage();
+    const doors = input(code, EVENT) as HTMLTextAreaElement;
+    type(doors, "event.podezd_doorbell_call");
+    doors.setSelectionRange(0, 0);
+    Object.defineProperty(document, "execCommand", { value: exec, configurable: true });
+    let inputs = 0;
+    doors.addEventListener("input", () => inputs++);
+    const measure = vi.spyOn(globalThis, "getComputedStyle");
+    try {
+      nextOf(doors).click();
+    } finally {
+      Reflect.deleteProperty(document, "execCommand");
+    }
+    const fits = measure.mock.calls.filter(([el]) => el === doors).length;
+    return { doors, inputs, fits };
+  }
+
+  it("нажатие — командой правки insertText: в историю отмены, input и пересчёт один раз", async () => {
+    let caret = -1;
+    const exec = vi.fn((_cmd: string, _ui: boolean, text: string) => {
+      const el = document.activeElement as HTMLTextAreaElement;
+      caret = el.selectionStart;
+      el.value = el.value.slice(0, el.selectionStart) + text + el.value.slice(el.selectionEnd);
+      el.setSelectionRange(el.value.length, el.value.length);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      return true;
+    });
+    const { doors, inputs, fits } = await clickNext(exec);
+    expect(exec).toHaveBeenCalledTimes(1);
+    expect(exec).toHaveBeenCalledWith("insertText", false, "\n");
+    // Команда вставляет в конец: курсор туда ставится до неё.
+    expect(caret).toBe("event.podezd_doorbell_call".length);
+    expect(doors.value).toBe("event.podezd_doorbell_call\n");
+    expect(inputs).toBe(1);
+    expect(fits).toBe(1);
+    expect(nextOf(doors).hidden).toBe(true);
+    expect(fill.entityValues()[EVENT]).toBe("event.podezd_doorbell_call");
+  });
+
+  it.each([
+    ["вернула false", () => false],
+    ["её нет", undefined],
+  ])("команда правки %s — прежняя вставка, пересчёт один раз", async (_name, exec) => {
+    const { doors, inputs, fits } = await clickNext(exec);
+    expect(doors.value).toBe("event.podezd_doorbell_call\n");
+    expect(document.activeElement).toBe(doors);
+    expect(doors.selectionStart).toBe(doors.value.length);
+    expect(inputs).toBe(0);
+    expect(fits).toBe(1);
+    expect(nextOf(doors).hidden).toBe(true);
+    expect(doors.classList.contains("has-next")).toBe(false);
+    expect(fill.entityValues()[EVENT]).toBe("event.podezd_doorbell_call");
+  });
+
   it("текст строки не попадает ни в значение, ни в код, ни в копию: байт в байт", async () => {
     const code = await scenarioPage();
     const doors = input(code, EVENT);
