@@ -405,6 +405,37 @@ describe("тексты", () => {
   });
 });
 
+describe("приглашение в дом", () => {
+  // С A-156 приглашение работает у обоих операторов: страницы операторов
+  // показывают одну и ту же плитку, и нигде не осталось оговорки, что оно
+  // только для Электронного города.
+  const operatorPages = rendered.filter(({ page }) => ["domru/", "elektronny-gorod/"].includes(page.path));
+  const ONLY_EG = /только для (Электронного города|ЭГ)/i;
+
+  it("страницы обоих операторов на месте", () => {
+    expect(operatorPages.map(({ page }) => page.path).sort()).toEqual(["domru/", "elektronny-gorod/"]);
+  });
+
+  it.each(operatorPages)("$page.file: есть плитка и вопрос о приглашении", ({ html }) => {
+    expect(html).toContain("<h3>Приглашение в дом</h3>");
+    expect(html).toContain("<summary>Как пригласить родственника через Home Assistant?</summary>");
+    expect(html).toContain("create_home_invite");
+  });
+
+  it("нигде нет оговорки, что приглашение только для Электронного города", () => {
+    const texts = [
+      ...rendered.map(({ page, html }) => ({ name: page.file, text: htmlToText(html) })),
+      { name: "seo/llms.txt", text: readSite("seo/llms.txt") },
+      { name: "seo/config.ts", text: readSite("seo/config.ts") },
+    ];
+    for (const { name, text } of texts) {
+      for (const sentence of text.split(/(?<=[.!?])\s+|\n/)) {
+        if (/приглашени/i.test(sentence)) expect(sentence, name).not.toMatch(ONLY_EG);
+      }
+    }
+  });
+});
+
 describe("приватность", () => {
   // Только видимый текст и llms.txt: в атрибутах живут ссылки вроде ЮMoney,
   // а домены операторов (2090000.ru) похожи на номер, но номером не являются.
