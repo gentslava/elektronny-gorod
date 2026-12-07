@@ -339,6 +339,16 @@ automation:
 Проверить сценарии можно без звонка: действие `yandex_station.send_command` с `command: sendText` и `text: открой` передаёт колонке фразу так, будто её сказали вслух, и Алиса ответит, что сейчас никто не звонит.
 
 ```yaml
+template:
+  # Звонок идёт или кончился меньше двух минут назад. Конец звонка — по фазе
+  # вызова: при ответе оператор присылает `ended` сразу, а разговор идёт дальше
+  - binary_sensor:
+      - name: "Домофон: открыть голосом"
+        default_entity_id: binary_sensor.YOUR_INTERCOM_voice_open
+        state: "{{ states('sensor.YOUR_INTERCOM_call_state') in ['ringing', 'connecting', 'active'] }}"
+        delay_off:
+          minutes: 2
+
 automation:
   # 1) Звонок: объявление и мелодия, пока вызов не закончится
   - alias: "Домофон: Алиса объявляет звонок"
@@ -375,7 +385,7 @@ automation:
         target:
           entity_id: media_player.YOUR_STATION
 
-  # 2) «Алиса, открой»: только пока звонят и ещё две минуты после
+  # 2) «Алиса, открой»: пока идёт звонок и ещё две минуты после его конца
   - alias: "Домофон: Алиса, открой"
     triggers:
       - trigger: event
@@ -383,7 +393,7 @@ automation:
         event_data:
           scenario_name: Домофон открыть
     actions:
-      - if: "{{ as_timestamp(states('event.YOUR_INTERCOM_doorbell_call'), 0) > now().timestamp() - 120 }}"
+      - if: "{{ is_state('binary_sensor.YOUR_INTERCOM_voice_open', 'on') }}"
         then:
           - action: media_player.media_stop
             target:

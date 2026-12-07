@@ -341,6 +341,16 @@ Requirements:
 You can test the scenarios without a call: the `yandex_station.send_command` action with `command: sendText` and `text: открой` hands the phrase to the speaker as if it had been spoken, and Alice answers that nobody is ringing.
 
 ```yaml
+template:
+  # The call is on or ended less than two minutes ago. The end comes from the call
+  # phase: on answer the operator sends `ended` at once while the talk goes on
+  - binary_sensor:
+      - name: "Doorbell: voice open"
+        default_entity_id: binary_sensor.YOUR_INTERCOM_voice_open
+        state: "{{ states('sensor.YOUR_INTERCOM_call_state') in ['ringing', 'connecting', 'active'] }}"
+        delay_off:
+          minutes: 2
+
 automation:
   # 1) Call: announcement and ringtone until the call is over
   - alias: "Doorbell: Alice announces the call"
@@ -377,7 +387,7 @@ automation:
         target:
           entity_id: media_player.YOUR_STATION
 
-  # 2) "Alice, open": only while ringing and for two minutes after
+  # 2) "Alice, open": while the call is on and for two minutes after it ends
   - alias: "Doorbell: Alice, open"
     triggers:
       - trigger: event
@@ -385,7 +395,7 @@ automation:
         event_data:
           scenario_name: Домофон открыть
     actions:
-      - if: "{{ as_timestamp(states('event.YOUR_INTERCOM_doorbell_call'), 0) > now().timestamp() - 120 }}"
+      - if: "{{ is_state('binary_sensor.YOUR_INTERCOM_voice_open', 'on') }}"
         then:
           - action: media_player.media_stop
             target:
