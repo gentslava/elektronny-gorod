@@ -14,6 +14,7 @@ const ALLOWED_SERVICE_DOMAINS = new Set([
   "switch",
   "logbook",
   "camera",
+  "timer",
   "elektronny_gorod",
 ]);
 
@@ -56,28 +57,52 @@ describe("библиотека автоматизаций", () => {
   // Конец — по фазе sensor.*_call_state: при ответе оператор шлёт `ended`
   // сразу, а разговор продолжается (call_controller.py, A-90), поэтому время
   // события звонка окно не задаёт. Фазы сверяются с константами интеграции.
-  it("«Алиса, открой»: окно от конца звонка, а не от события", () => {
-    const station = AUTOMATIONS.find((r) => r.id === "yandex-station");
-    const yaml = station?.yaml ?? "";
-    const constants = readFileSync(
-      fileURLToPath(new URL("../../custom_components/elektronny_gorod/const.py", import.meta.url)),
-      "utf8",
-    );
+  describe("«Алиса, открой»", () => {
+    const yaml = AUTOMATIONS.find((r) => r.id === "yandex-station")?.yaml ?? "";
+    const integration = (file: string) =>
+      readFileSync(fileURLToPath(new URL(`../../custom_components/elektronny_gorod/${file}`, import.meta.url)), "utf8");
+    const constants = integration("const.py");
     const phase = (name: string) => constants.match(new RegExp(`^CALL_STATE_${name}: Final = "(\\w+)"`, "m"))?.[1];
-    const inCall = ["RINGING", "CONNECTING", "ACTIVE"].map(phase);
-    const over = ["ENDED", "ERROR", "IDLE"].map(phase);
+    const inCall = ["RINGING", "CONNECTING", "ACTIVE"].map(phase).sort();
+    const words = (list: string) => [...list.matchAll(/\w+/g)].map((m) => m[0]).sort();
+    const open = yaml.slice(yaml.indexOf("scenario_name: Домофон открыть"), yaml.indexOf("# 3)"));
 
-    const sensor = yaml.match(
-      /default_entity_id: (binary_sensor\.\w+)\n\s*state: "\{\{ states\('sensor\.YOUR_INTERCOM_call_state'\) in \[([^\]]*)\] \}\}"\n\s*delay_off:\n\s*minutes: 2\n/,
-    );
-    expect(sensor, "нет датчика окна на фазе вызова с delay_off 2 минуты").not.toBeNull();
-    const listed = [...(sensor?.[2] ?? "").matchAll(/'(\w+)'/g)].map((m) => m[1]);
-    expect(listed.sort()).toEqual([...inCall].sort());
-    for (const p of over) expect(listed).not.toContain(p);
+    it("во время звонка: фазы вызова из интеграции", () => {
+      const during = open.match(/states\('sensor\.YOUR_INTERCOM_call_state'\) in \[([^\]]*)\]/);
+      expect(during, "условие не смотрит на фазу вызова").not.toBeNull();
+      expect(words(during?.[1] ?? "")).toEqual(inCall);
+      expect(yaml).not.toMatch(/now\(\)\.timestamp\(\) - 120/);
+    });
 
-    const open = yaml.slice(yaml.indexOf("scenario_name: Домофон открыть"));
-    expect(open).toMatch(new RegExp(`- if: "\\{\\{ is_state\\('${sensor?.[1]}', 'on'\\) \\}\\}"`));
-    expect(yaml).not.toMatch(/now\(\)\.timestamp\(\) - 120/);
+    it("после звонка: таймер на две минуты, запускается при выходе из фаз вызова", () => {
+      const timer = yaml.match(/^timer:\n(?:\s*#.*\n)*\s*(\w+):\n\s*duration: "00:02:00"\n/m);
+      expect(timer, "нет таймера на две минуты").not.toBeNull();
+      expect(open).toContain(`is_state('timer.${timer?.[1]}', 'active')`);
+
+      const end = yaml.match(
+        /entity_id: sensor\.YOUR_INTERCOM_call_state\n\s*from: \[([^\]]*)\]\n\s*not_to: \[([^\]]*)\]\n\s*actions:\n\s*- action: timer\.start\n\s*target:\n\s*entity_id: timer\.(\w+)/,
+      );
+      expect(end, "нет автоматизации «конец звонка» → timer.start").not.toBeNull();
+      expect(words(end?.[1] ?? "")).toEqual(inCall);
+      expect(words(end?.[2] ?? "")).toEqual(inCall);
+      expect(end?.[3]).toBe(timer?.[1]);
+    });
+
+    // Окно не должно пережить перезапуск HA: восстановленное «можно» без
+    // звонка открыло бы дверь голосом. Template binary_sensor с delay_off
+    // восстанавливает `on` и запускает новый delay_off (ревью #130, HA
+    // 2026.12.0); таймер без `restore` после старта — idle, а сенсор фазы
+    // интеграции не восстанавливается и стартует в idle.
+    it("не переживает перезапуск Home Assistant", () => {
+      expect(yaml).not.toMatch(/restore:\s*true/);
+      expect(yaml).not.toMatch(/^template:/m);
+      expect(yaml).not.toMatch(/delay_off/);
+
+      const sensor = integration("sensor.py");
+      const cls = sensor.match(/class ElektronnyGorodCallStateSensor\(([^)]*)\)/)?.[1];
+      expect(cls).toBe("SensorEntity");
+      expect(sensor).toMatch(/self\._attr_native_value = CALL_STATE_IDLE\n/);
+    });
   });
 
   // Тот же рецепт — «Пример 3» README: правка в одном месте без другого

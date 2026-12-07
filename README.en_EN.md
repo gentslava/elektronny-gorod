@@ -328,7 +328,7 @@ automation:
 
 ### Example 3. Yandex Station: announcement, ringtone and "Alice, open"
 
-Alice announces which door is ringing and plays a ringtone until the door is opened, the call is dropped or it ends. While the call is ringing and for two minutes after, "Алиса, открой" ("Alice, open") opens exactly the door that rang. "Алиса, отбой" ("Alice, hang up") stops the ringtone and drops the call in Home Assistant: the call screen card goes away. It does not decline the call on the panel itself: if the call was not answered, the panel is not told and keeps ringing until its own timeout. You cannot talk to the visitor through the speaker either: its microphone is not accessible, so the conversation stays on the phone or in the [call screen card](#-call-screen-card).
+Alice announces which door is ringing and plays a ringtone until the door is opened, the call is dropped or it ends. While the call is ringing and for two minutes after, "Алиса, открой" ("Alice, open") opens exactly the door that rang. If the call was answered in the operator's app, Home Assistant cannot see when the conversation ended: the two minutes count from the answer. "Алиса, отбой" ("Alice, hang up") stops the ringtone and drops the call in Home Assistant: the call screen card goes away. It does not decline the call on the panel itself: if the call was not answered, the panel is not told and keeps ringing until its own timeout. You cannot talk to the visitor through the speaker either: its microphone is not accessible, so the conversation stays on the phone or in the [call screen card](#-call-screen-card).
 
 Requirements:
 
@@ -341,15 +341,11 @@ Requirements:
 You can test the scenarios without a call: the `yandex_station.send_command` action with `command: sendText` and `text: открой` hands the phrase to the speaker as if it had been spoken, and Alice answers that nobody is ringing.
 
 ```yaml
-template:
-  # The call is on or ended less than two minutes ago. The end comes from the call
-  # phase: on answer the operator sends `ended` at once while the talk goes on
-  - binary_sensor:
-      - name: "Doorbell: voice open"
-        default_entity_id: binary_sensor.YOUR_INTERCOM_voice_open
-        state: "{{ states('sensor.YOUR_INTERCOM_call_state') in ['ringing', 'connecting', 'active'] }}"
-        delay_off:
-          minutes: 2
+timer:
+  # Two minutes after the call ends. The timer is not restored after a Home
+  # Assistant restart: without a call the door does not open by voice
+  doorbell_voice_open:
+    duration: "00:02:00"
 
 automation:
   # 1) Call: announcement and ringtone until the call is over
@@ -387,7 +383,9 @@ automation:
         target:
           entity_id: media_player.YOUR_STATION
 
-  # 2) "Alice, open": while the call is on and for two minutes after it ends
+  # 2) "Alice, open": while the call is on and for two minutes after it ends.
+  # Home Assistant sees an answer in the operator's app as the end of the call:
+  # then the two minutes count from the answer
   - alias: "Doorbell: Alice, open"
     triggers:
       - trigger: event
@@ -395,7 +393,9 @@ automation:
         event_data:
           scenario_name: Домофон открыть
     actions:
-      - if: "{{ is_state('binary_sensor.YOUR_INTERCOM_voice_open', 'on') }}"
+      - if: >-
+          {{ states('sensor.YOUR_INTERCOM_call_state') in ['ringing', 'connecting', 'active']
+             or is_state('timer.doorbell_voice_open', 'active') }}
         then:
           - action: media_player.media_stop
             target:
@@ -430,6 +430,18 @@ automation:
           entity_id: media_player.YOUR_STATION
       - action: elektronny_gorod.hangup
         continue_on_error: true
+
+  # 4) The call is over: two more minutes for "Alice, open"
+  - alias: "Doorbell: call ended"
+    triggers:
+      - trigger: state
+        entity_id: sensor.YOUR_INTERCOM_call_state
+        from: [ringing, connecting, active]
+        not_to: [ringing, connecting, active]
+    actions:
+      - action: timer.start
+        target:
+          entity_id: timer.doorbell_voice_open
 ```
 
 For several doors use the same automations with a list of `event.*_doorbell_call` entities in the trigger and an "event → lock" mapping in `variables`. The operator sends the full address in `gate_name`: Alice cannot read it within three seconds, and the ringtone cuts the announcement off. Use a short name from the same mapping or a longer `delay`. The speaker hears "Алиса, …" over the ringtone. A scenario with the phrase «открой» catches only that exact phrase, so "Алиса, открой YouTube" works as before.

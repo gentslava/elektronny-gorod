@@ -192,7 +192,7 @@ export const AUTOMATIONS: AutomationRecipe[] = [
     title: "Звонок на Яндекс Станции",
     seo: "Звонок домофона на Яндекс Станции и «Алиса, открой»",
     story:
-      "Колонка назовёт дверь и включит мелодию до открытия. Скажите «Алиса, открой», чтобы открыть звонившую дверь. «Алиса, отбой» выключит мелодию и завершит звонок в Home Assistant.",
+      "Колонка назовёт дверь и включит мелодию до открытия. Скажите «Алиса, открой», чтобы открыть звонившую дверь. «Алиса, отбой» выключит мелодию и завершит звонок в Home Assistant. Команда работает во время звонка и две минуты после; если ответили в приложении оператора — две минуты от ответа.",
     chain: [
       "event: ring",
       "Алиса: «Звонок в домофон»",
@@ -211,15 +211,11 @@ export const AUTOMATIONS: AutomationRecipe[] = [
       "Мелодия вызова в /config/www/doorbell_ring.mp3",
       "Сценарии «Домофон открыть» и «Домофон отбой» в «Доме с Алисой»: фраза → колонка → «Выполнить команду: ничего не делай»",
     ],
-    yaml: `template:
-  # Звонок идёт или кончился меньше двух минут назад. Конец звонка — по фазе
-  # вызова: при ответе оператор присылает \`ended\` сразу, а разговор идёт дальше
-  - binary_sensor:
-      - name: "Домофон: открыть голосом"
-        default_entity_id: binary_sensor.YOUR_INTERCOM_voice_open
-        state: "{{ states('sensor.YOUR_INTERCOM_call_state') in ['ringing', 'connecting', 'active'] }}"
-        delay_off:
-          minutes: 2
+    yaml: `timer:
+  # Две минуты после конца звонка. После перезапуска Home Assistant таймер
+  # не восстанавливается: без звонка голосом дверь не открыть
+  doorbell_voice_open:
+    duration: "00:02:00"
 
 automation:
   # 1) Звонок: объявление и мелодия, пока вызов не закончится
@@ -257,7 +253,9 @@ automation:
         target:
           entity_id: media_player.YOUR_STATION
 
-  # 2) «Алиса, открой»: пока идёт звонок и ещё две минуты после его конца
+  # 2) «Алиса, открой»: пока идёт звонок и ещё две минуты после его конца.
+  # Ответ в приложении оператора Home Assistant видит как конец звонка:
+  # тогда две минуты считаются от ответа
   - alias: "Домофон: Алиса, открой"
     triggers:
       - trigger: event
@@ -265,7 +263,9 @@ automation:
         event_data:
           scenario_name: Домофон открыть
     actions:
-      - if: "{{ is_state('binary_sensor.YOUR_INTERCOM_voice_open', 'on') }}"
+      - if: >-
+          {{ states('sensor.YOUR_INTERCOM_call_state') in ['ringing', 'connecting', 'active']
+             or is_state('timer.doorbell_voice_open', 'active') }}
         then:
           - action: media_player.media_stop
             target:
@@ -299,7 +299,19 @@ automation:
         target:
           entity_id: media_player.YOUR_STATION
       - action: elektronny_gorod.hangup
-        continue_on_error: true`,
+        continue_on_error: true
+
+  # 4) Звонок закончился: ещё две минуты на «Алиса, открой»
+  - alias: "Домофон: конец звонка"
+    triggers:
+      - trigger: state
+        entity_id: sensor.YOUR_INTERCOM_call_state
+        from: [ringing, connecting, active]
+        not_to: [ringing, connecting, active]
+    actions:
+      - action: timer.start
+        target:
+          entity_id: timer.doorbell_voice_open`,
   },
   {
     id: "family-notify",
