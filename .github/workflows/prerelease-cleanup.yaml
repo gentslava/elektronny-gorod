@@ -1,11 +1,18 @@
 name: PR Pre-Release Cleanup
 
-# pull_request_target выполняется в контексте base-репозитория и даёт токен с
-# правом записи даже для PR из форка. Код PR здесь намеренно не выкачивается и
-# не выполняется — job состоит из одного вызова gh, поэтому обычный риск
-# pull_request_target не возникает.
+# Удаляет пререлиз `pr-N` и его тег, когда PR закрыт или влит.
+#
+# Событие — pull_request, а не pull_request_target: с декабря 2026 GitHub по
+# умолчанию не запускает pull_request_target в публичных репозиториях
+# (прогоны заканчивались startup_failure, A-153). Код PR здесь не выкачивается
+# и не выполняется — job состоит из одного вызова gh. На pull_request GitHub не
+# запускает PR с merge-конфликтом: такой брошенный PR чистится вручную.
+#
+# Для PR из форка GitHub выдаёт на pull_request только read-only GITHUB_TOKEN,
+# поэтому такой PR пропускается явно: его пререлиз удаляется вручную
+# (`gh release delete pr-N --yes --cleanup-tag`).
 on:
-  pull_request_target:
+  pull_request:
     types: [closed]
 
 permissions:
@@ -13,6 +20,7 @@ permissions:
 
 jobs:
   cleanup:
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -21,7 +29,15 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           REPO: ${{ github.repository }}
+        # Отсутствие пререлиза — норма (PR без сборки), любая другая ошибка
+        # роняет job, чтобы недоступность удаления не выглядела успехом.
         run: |
-          gh release delete "pr-${PR_NUMBER}" \
-            --repo "${REPO}" \
-            --yes --cleanup-tag || echo "No pre-release for this PR — nothing to delete."
+          if out=$(gh release delete "pr-${PR_NUMBER}" \
+                     --repo "${REPO}" --yes --cleanup-tag 2>&1); then
+            echo "Deleted pre-release pr-${PR_NUMBER}."
+          elif grep -q "release not found" <<<"${out}"; then
+            echo "No pre-release for this PR — nothing to delete."
+          else
+            echo "${out}" >&2
+            exit 1
+          fi
