@@ -11,7 +11,7 @@
 | **Мой Дом** (Электронный город / Дом.ру / др.) | `ru.inetra.intercom` | `myhome.proptech.ru` | ✅ да |
 | **Электронный город** (legacy / standalone) | `com.electronnijgorod.novosibirsk` | `my.2090000.ru` + Keycloak | ❌ нет (другой бэкенд) |
 | **Дом.ру Агент** | `com.ertelecom.agent` | (не разбирали) | ❌ нет |
-| **Умный Дом.ру** | `com.ertelecom.smarthome` | `myhome.proptech.ru` + `id.dom.ru` | ⚠️ reference flavour; Keycloak auth не реализован. С 9.12.0 — та же сборка общего кода, что «Мой Дом» 9.12.0, отличие в бренде ([разбор](umnydom-9.12.0-analysis.md)) |
+| **Умный Дом.ру** | `com.ertelecom.smarthome` | `myhome.proptech.ru` + `id.dom.ru` | эмулируется для договоров Дом.ру (A-156, вход через mh-auth; ErID/Keycloak не реализован). С 9.12.0 — та же сборка общего кода, что «Мой Дом» 9.12.0, отличие в бренде ([разбор](umnydom-9.12.0-analysis.md)) |
 
 Подробнее про разделение бэкендов — см. [`docs/architecture/api-reference.md`](../../docs/architecture/api-reference.md) раздел «Backends — separate ecosystems».
 
