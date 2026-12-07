@@ -1,0 +1,106 @@
+name: Website preview
+
+# Предпросмотр сайта для каждого PR, меняющего website/**: сборка ложится в
+# gh-pages/pr-preview/pr-<N>/ и открывается по адресу
+# https://gentslava.github.io/domru-elektronny-gorod/pr-preview/pr-<N>/.
+# Ссылку держит один sticky-комментарий в PR; при закрытии PR папка
+# удаляется, а комментарий обновляется. Подробности — website/docs/deploy.md.
+#
+# Draft PR тоже получают предпросмотр: посмотреть сайт до ready for review —
+# ровно то, зачем он нужен.
+#
+# PR из форков пропускаются целиком. Публикация требует contents: write, а
+# такого токена у fork-PR на pull_request нет; поднимать его через
+# pull_request_target или workflow_run значило бы выкладывать на домен
+# основного сайта код, которого мейнтейнер ещё не видел.
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, closed]
+    paths:
+      - "website/**"
+      - "hacs.json"
+
+permissions: {}
+
+# Один прогон на PR: новый push отменяет недоделанную сборку прошлого, а
+# закрытие PR — её деплой, чтобы удаление не обогнала запоздалая публикация.
+concurrency:
+  group: website-preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: >-
+      github.event.action != 'closed'
+      && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Код PR и его npm-зависимости выполняются только здесь, с read-only
+    # токеном. Право записи есть лишь у deploy, который берёт готовый артефакт.
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+      - name: Build
+        working-directory: website
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build
+        # Страницы предпросмотра получают noindex, nofollow (seo/plugin.ts),
+        # остальная сборка совпадает с production.
+        env:
+          SITE_PREVIEW: "1"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: website-preview
+          path: website/dist
+          retention-days: 1
+          if-no-files-found: error
+
+  deploy:
+    needs: build
+    # На closed сборки нет (build пропущен), но удалять предпросмотр надо.
+    if: >-
+      !cancelled()
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && (needs.build.result == 'success' || github.event.action == 'closed')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      # Экшену деплоя нужен git-репозиторий в workspace — содержимое ему не
+      # важно. Берётся base, а не merge-ref PR: кода PR в job с правом записи
+      # нет вовсе, а refs/pull/N/merge у закрытого PR может уже не быть.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - if: github.event.action != 'closed'
+        uses: actions/download-artifact@v8
+        with:
+          name: website-preview
+          path: preview
+      # Сторонний экшен с правом записи закреплён полным SHA, а не тегом: тег
+      # можно перевесить на другой код. action: auto — деплой на opened /
+      # reopened / synchronize, удаление на closed. Внутри он вызывает
+      # JamesIves/github-pages-deploy-action с force: false (rebase поверх
+      # деплоя master) и marocchino/sticky-pull-request-comment.
+      - uses: rossjrw/pr-preview-action@873417d2df72380da1f3978378fb58560bcde976  # v1.8.2
+        with:
+          source-dir: preview
+          preview-branch: gh-pages
+          umbrella-dir: pr-preview
+          action: auto
+          # QR-код по умолчанию — картинка со стороннего сервиса автора экшена.
+          qr-code: false

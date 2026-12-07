@@ -1,4 +1,3 @@
-
 name: Deploy website
 
 on:
@@ -18,25 +17,30 @@ on:
     types: [completed]
   workflow_dispatch:
 
+# Сайт публикуется из ветки gh-pages (Settings → Pages → Deploy from a
+# branch), а не артефактом Actions: артефакт заменяет сайт целиком, и
+# предпросмотры PR в подпапке pr-preview/ (website-preview.yml) жили бы до
+# первого же деплоя master. Писать в gh-pages — значит contents: write.
 permissions:
-  contents: read
-  pages: write
-  id-token: write
+  contents: write
 
 concurrency:
   group: pages
   cancel-in-progress: true
 
 jobs:
-  build:
+  deploy:
     # Неудачный релиз не публикует сайт с полусобранной версией.
     if: >-
       github.event_name != 'workflow_run'
       || github.event.workflow_run.conclusion == 'success'
 
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -49,16 +53,21 @@ jobs:
           npm run typecheck
           npm test
           npm run build
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: website/dist
+          # Ветку gh-pages GitHub по умолчанию прогоняет через Jekyll, а тот
+          # молча выбрасывает файлы с `_` в начале имени. Сборке Vite Jekyll
+          # не нужен; .nojekyll действует только в корне сайта.
+          touch dist/.nojekyll
 
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@v4
+      # Корень gh-pages — production-сайт: файлы, которых нет в сборке,
+      # удаляются (clean). Исключение — pr-preview/: там живут предпросмотры
+      # открытых PR, и деплой master их не трогает. force: false — rebase
+      # поверх чужих коммитов вместо force-push, иначе одновременный деплой
+      # предпросмотра потерялся бы. Сторонний экшен с правом записи в репозиторий
+      # закреплён полным SHA, а не тегом: тег можно перевесить на другой код.
+      - name: Deploy to gh-pages
+        uses: JamesIves/github-pages-deploy-action@fa24774553152dd7873cd16ebd8d959b010c5445  # v4.9.0
+        with:
+          branch: gh-pages
+          folder: website/dist
+          clean-exclude: pr-preview/
+          force: false
