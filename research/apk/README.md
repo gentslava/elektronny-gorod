@@ -19,7 +19,7 @@
 
 ## Разбор новой версии
 
-Процедура — [`.agents/commands/analyze-apk.md`](../../.agents/commands/analyze-apk.md), инструменты — [`research/scripts/apk/`](../scripts/apk/). Результаты разборов лежат рядом: [`9.9.0-analysis.md`](9.9.0-analysis.md), [`9.10.0-analysis.md`](9.10.0-analysis.md), [`9.11.0-analysis.md`](9.11.0-analysis.md), [`9.12.0-analysis.md`](9.12.0-analysis.md); «Умный Дом.ру» — [`umnydom-9.12.0-analysis.md`](umnydom-9.12.0-analysis.md); «Электронный город» — [`eg-3.7.2-analysis.md`](eg-3.7.2-analysis.md).
+Процедура — [`.agents/commands/analyze-apk.md`](../../.agents/commands/analyze-apk.md), инструменты — [`research/scripts/apk/`](../scripts/apk/). Результаты разборов лежат рядом: [`9.9.0-analysis.md`](9.9.0-analysis.md), [`9.10.0-analysis.md`](9.10.0-analysis.md), [`9.11.0-analysis.md`](9.11.0-analysis.md), [`9.12.0-analysis.md`](9.12.0-analysis.md); «Умный Дом.ру» — [`umnydom-9.12.0-analysis.md`](umnydom-9.12.0-analysis.md), приглашение в дом и временный доступ для Дом.ру — [`9.12.0-domru-invite-temp-pass.md`](9.12.0-domru-invite-temp-pass.md); «Электронный город» — [`eg-3.7.2-analysis.md`](eg-3.7.2-analysis.md).
 
 Эталонный отпечаток подписанта «Мой Дом» — `42b32c89…de74a54`, «Умный Дом.ру» — `3cadb606…430980d`. Пакет с зеркала, у которого он другой, использовать нельзя.
 
