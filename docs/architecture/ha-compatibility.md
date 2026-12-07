@@ -49,6 +49,8 @@ Quality gates:
 | `iot_class` | `cloud_polling` | соответствие реальности | ✅ coordinator polling каждые 5 минут |
 | `config_flow` | `true` | если есть UI flow | ✅ |
 | `integration_type` | `hub` | одна entry → несколько устройств | ✅ |
+| `categories` | `security_safety.doorbells_intercoms`, `security_safety.cameras`, `security_safety.locks_access` | до трёх, основная первой; слаги из `homeassistant/generated/integration_categories.json` (HA 2026.11+) | ✅ домофон — основная; неизвестный слаг у custom-интеграции hassfest только предупреждает |
+| `connectivity` | `cloud` | как интеграция достаёт устройства | ✅ всё через облако оператора; go2rtc — необязательный локальный прокси, не канал к устройствам |
 | `quality_scale` | `silver` | не выше подтверждённого gate | ✅ — каждый модуль выше 95% покрытия, порог закреплён в CI |
 | `after_dependencies` | `["media_source"]` | при необходимости | ✅ — интеграция предоставляет integration platform `media_source` (`media_source.py`) |
 

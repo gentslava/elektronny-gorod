@@ -1,4 +1,4 @@
-Status: Active Owner: Lead Architect Agent Last reviewed: 2026-12-07 (release 5.0.0: PR #122 merged as `0348020` — A-140, A-151 resolved, A-150 partially resolved; A-120 confirmed live; PR #126 merged as `707bad5` — A-153 resolved; 2026-12-03: HA 2026.12 minimum slice B on `feat/ha-2026-12-minimum-r2`: A-150 and A-140 remainder REMEDIATION-IN-REVIEW; 2026-12-01: #117: A-18 revised, PR #118 merged as `214ab9f`: A-152 resolved; 2026-11-30: PR #115 merged as `3b90d4f`: A-55, A-128..A-140, A-147..A-149 resolved; pre-release review 4.1.0..2d065a9: A-129..A-146, A-55/A-128 remediation in fix/pre-5.0-hardening, A-127 reconciled with master 2d065a9; review round 1: A-136 absolute session lifetime, A-138 test wait, A-129 answer past the window; CodeRabbit on PR #115: A-128 non-list answer, A-136 eviction of expired sessions; HA 2026.11/2026.12 compatibility: A-147..A-150)
+Status: Active Owner: Lead Architect Agent Last reviewed: 2026-12-07 (manifest categories/connectivity: A-150 `category` resolved, Labs two-way audio split out as A-154; release 5.0.0: PR #122 merged as `0348020` — A-140, A-151 resolved, A-150 partially resolved; A-120 confirmed live; PR #126 merged as `707bad5` — A-153 resolved; 2026-12-03: HA 2026.12 minimum slice B on `feat/ha-2026-12-minimum-r2`: A-150 and A-140 remainder REMEDIATION-IN-REVIEW; 2026-12-01: #117: A-18 revised, PR #118 merged as `214ab9f`: A-152 resolved; 2026-11-30: PR #115 merged as `3b90d4f`: A-55, A-128..A-140, A-147..A-149 resolved; pre-release review 4.1.0..2d065a9: A-129..A-146, A-55/A-128 remediation in fix/pre-5.0-hardening, A-127 reconciled with master 2d065a9; review round 1: A-136 absolute session lifetime, A-138 test wait, A-129 answer past the window; CodeRabbit on PR #115: A-128 non-list answer, A-136 eviction of expired sessions; HA 2026.11/2026.12 compatibility: A-147..A-150)
 
 Source files:
 - `custom_components/elektronny_gorod/**`
@@ -1612,14 +1612,14 @@ Quality gates:
 
 ### A-150. Изменения ядра 2026.11 и 2026.12, отложенные до подъёма минимума
 
-- **Status:** 🟡 **PARTIALLY RESOLVED** — закрытая часть в `master` через [PR #122](https://github.com/gentslava/domru-elektronny-gorod/pull/122) (merge `0348020`), релиз 5.0.0: slice A — код без совместимого legacy (`21de7fd`..`4264819`, `b3f4212`), slice B — минимум `2026.12.0` в `hacs.json` и публичных документах (`2851410`), CI на одном ядре HA 2026.12.0 поверх PHC с обходом импорта (`85d1319`), событие реестра в тесте в форме ядра (`295cd3d`). Проверено на финальном HA 2026.12.0; сверка исходников 2026.12.0b3 → 2026.12.0 изменений, касающихся интеграции, не нашла ([`ha-compatibility.md`](../architecture/ha-compatibility.md#устаревшие-api-ядра)). Открытыми остаются три пункта ниже: two-way audio ядра, `category` в manifest и предупреждения моков FCM; план — [`2026-11-30-ha-2026-12-minimum.md`](../plans/2026-11-30-ha-2026-12-minimum.md).
+- **Status:** 🟡 **PARTIALLY RESOLVED** — закрытая часть в `master` через [PR #122](https://github.com/gentslava/domru-elektronny-gorod/pull/122) (merge `0348020`), релиз 5.0.0: slice A — код без совместимого legacy (`21de7fd`..`4264819`, `b3f4212`), slice B — минимум `2026.12.0` в `hacs.json` и публичных документах (`2851410`), CI на одном ядре HA 2026.12.0 поверх PHC с обходом импорта (`85d1319`), событие реестра в тесте в форме ядра (`295cd3d`). Проверено на финальном HA 2026.12.0; сверка исходников 2026.12.0b3 → 2026.12.0 изменений, касающихся интеграции, не нашла ([`ha-compatibility.md`](../architecture/ha-compatibility.md#устаревшие-api-ядра)). Открытым остаётся один пункт ниже — предупреждения моков FCM; встроенный two-way audio ядра вынесен в [A-154](#a-154-встроенный-two-way-audio-камеры-ядра-как-замена-своего-микрофона); план — [`2026-11-30-ha-2026-12-minimum.md`](../plans/2026-11-30-ha-2026-12-minimum.md).
 - **Severity:** **P3** — сегодня ничего не ломают; часть требовала минимальной HA 2026.12 (поднят в slice B), часть — решения.
 - **Evidence и что сделать:**
   - unload, вернувший `False`, с 2026.11 ядро поднимает как `ConfigEntryError` с общим текстом — ✅ RESOLVED (`0a36644`): неподтверждённая остановка FCM-приёмника поднимает `ConfigEntryError` с переведённой причиной `fcm_listener_not_stopped`, платформы выгружаются через `async_unload_platforms_or_raise`, методы записи возвращают `None` (`4264819`). Регрессия `test_unload_blocked_when_fcm_stop_raises` через штатную выгрузку;
   - `ir.async_create_issue(config_entry_id=…)` для FCM-issue — ✅ RESOLVED (`a071a78`): issue привязан к записи, при удалении его снимает ядро (`IssueRegistry.async_clear_config_entry` — только удаление, не выгрузка), ручная уборка в `async_remove_entry` удалена. Регрессии `test_remove_entry_deletes_fcm_repair_issue` (штатное удаление) и `test_reload_keeps_live_fcm_repair_issue`;
-  - встроенный two-way audio камеры (Labs, 2026.11) — 🔴 OPEN: оценить как возможную замену собственного uplink-микрофона (ADR-0013), когда выйдет из Labs;
+  - встроенный two-way audio камеры (Labs, 2026.11) — вынесен в [A-154](#a-154-встроенный-two-way-audio-камеры-ядра-как-замена-своего-микрофона): это будущая оценка, а не отложенная правка совместимости;
   - `UpdateFailedUnreachable` (2026.12) — ✅ RESOLVED (`2421401`): таймаут и обрыв сети при запросе списка адресов — недоступность, переход пишется на `info` («is unavailable»); ответ оператора с ошибкой и блокировка ServicePipe остаются `UpdateFailed`. Состояние сущностей и фронты жалоб по подзапросам не меняются;
-  - `category` в manifest — 🔴 OPEN: новое поле; выбрать категорию при следующем изменении manifest;
+  - `category` в manifest — ✅ RESOLVED (ветка `feat/manifest-categories`): поля `categories` (домофоны, камеры, замки из раздела `security_safety`) и `connectivity: ["cloud"]` по схеме hassfest 2026.12;
   - около 600 предупреждений `coroutine ... MagicMock can't be awaited` в `fcm.py:298`, когда в окружении тестов установлен настоящий `firebase-messaging` — 🔴 OPEN: артефакт моков в тестах, не дефект кода; убрать при следующей правке тестов FCM;
   - совместимый с ядрами до 2026.12 код — ✅ RESOLVED: `import probatio` вместо `voluptuous` (`21de7fd`), `DeviceInfo` атрибутами без обхода для `TypedDict` и фикстуры `device_info_fields` (`10e09c8`, [A-147](#a-147-deviceinfo-стал-dataclass-в-ha-202611-доступ-ключом-устарел-в-202612)), `dr.BaseDeviceEntry` вместо голых `identifiers` и `None` из `async_setup_entry`/`async_migrate_entry` (`4264819`). После rebase на `master` то же сделано для устройства камеры соседнего подъезда из PR #118 (`neighbor_camera_device_info`, в `10e09c8`): auto-merge оставил там вызов удалённого `_place_link`. Миграции данных (`async_migrate_entry` 1→2→3, `entity_migration.py`) остаются;
   - устаревшая ветка повторного добавления аккаунта в обход reauth — ✅ RESOLVED (`75a9e09`, закрывает остаток [S-14](security.md#s-14-uuid-не-привязан-к-ha-install_id)): тот же токен или тот же счёт и абонент — abort `already_configured`, запись не меняется; локальный перевод `reauth_successful` удалён — с 2026.10 его переводит ядро;
@@ -1679,6 +1679,16 @@ Quality gates:
 - **Known limitations (решение владельца 2026-12-07):** пререлиз PR из форка удаляется вручную — `gh release delete pr-N --yes --cleanup-tag`. Ежедневная уборка по расписанию и ручной запуск отклонены как лишние; включать `pull_request_target` политикой Actions не стали. Тоже вручную — пререлиз PR из ветки репозитория, закрытого без merge при конфликте с `master`: на `pull_request` GitHub такой PR не запускает ([документация](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request)). Порядок — в [runbook](../aidd/runbooks/release.md#pr-pre-release).
 - **Условие RESOLVED:** закрытие PR из ветки репозитория даёт прогон `cleanup` на `pull_request`, который выполняется (а не `skipped`) и удаляет пререлиз или пишет «nothing to delete».
 
+## Findings 5.0 follow-up (2026-12-07)
+
+### A-154. Встроенный two-way audio камеры ядра как замена своего микрофона
+
+- **Status:** 🔴 **OPEN / backlog** — ждёт выхода функции из Labs.
+- **Severity:** **P3** — сегодня ничего не ломает: собственный uplink-микрофон (ADR-0013) работает.
+- **Area:** `call_camera.py`, `sip/bridge.py`, карточка вызова; [ADR-0013](../decisions/0013-uplink-mic-transport.md).
+- **Evidence:** в HA 2026.11 камера получила встроенный two-way audio в Labs (выделено из [A-150](#a-150-изменения-ядра-202611-и-202612-отложенные-до-подъёма-минимума), где пункт числился отложенной правкой совместимости).
+- **Что сделать:** когда функция выйдет из Labs — сравнить с нашим каналом микрофона (WS-binary, ADR-0013) по задержке, поддержке браузеров и карточке вызова; решение — отдельным ADR или правкой ADR-0013.
+
 ## Maintenance rules (повтор)
 
 См. [`project-map.md#maintenance-rules`](../project/project-map.md#maintenance-rules).
@@ -1711,9 +1721,10 @@ Quality gates:
 | A-27..A-36, A-39..A-41, A-53 | по мере touch / документирование |
 | A-42, A-46 | информация (не задача) |
 | 🟡 A-55, 🟡 A-128 (остаток), 🟡 A-129..A-140, 🟡 A-147..A-149 (`fix/pre-5.0-hardening`); 🔴 A-141..A-146 | доводка перед 5.0 ([план](../plans/2026-11-30-pre-5.0-hardening.md)); открытые — после релиза, по мере touch |
-| 🟡 A-150 (частично: открыты two-way audio ядра, `category`, моки FCM), ✅ A-140 (slices A и B, PR #122) | подъём минимальной HA до 2026.12.0 в 5.0 отдельным PR ([roadmap](../roadmap.md), [план](../plans/2026-11-30-ha-2026-12-minimum.md)) |
+| 🟡 A-150 (частично: открыты моки FCM), ✅ A-140 (slices A и B, PR #122) | подъём минимальной HA до 2026.12.0 в 5.0 отдельным PR ([roadmap](../roadmap.md), [план](../plans/2026-11-30-ha-2026-12-minimum.md)) |
 | ✅ A-151 (PR #119, PR #122) | 5.0, issue #116 ([план](../plans/2026-12-01-issues-116-117.md)) |
 | ✅ A-153 | CI: уборка пререлизов `pr-N` вне итераций, PR #126 |
+| 🔴 A-154 | после 5.0, когда two-way audio ядра выйдет из Labs |
 | ✅ A-152 | камеры соседних подъездов (#117) в 5.0, PR #118; follow-up — тип раздела соседей в `settings/screens` после файла диагностики автора |
 
 ## Next reading
