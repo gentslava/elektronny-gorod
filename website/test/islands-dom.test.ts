@@ -199,6 +199,112 @@ describe("сценарии: смена адреса", () => {
   });
 });
 
+describe("сценарии: фокус после прямой ссылки", () => {
+  it("телефон: фокус на строке открытого сценария, без повторной прокрутки", () => {
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    mount();
+    initAutomations();
+    (document.getElementById("alice-link") as HTMLElement).focus();
+
+    setHash("#alice");
+    window.dispatchEvent(new Event("hashchange"));
+
+    expect(document.activeElement).toBe(row(STATION).querySelector("summary"));
+    expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+  });
+
+  it("загрузка по адресу фокус не трогает", () => {
+    desktop = true;
+    setHash("#alice");
+    mount();
+    initAutomations();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("повторный клик по той же ссылке тоже переводит фокус", () => {
+    setHash("#alice");
+    mount(STATION);
+    initAutomations();
+    const link = document.getElementById("alice-link") as HTMLAnchorElement;
+    link.focus();
+    link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(row(STATION).querySelector("summary"));
+  });
+
+  it("десктоп: фокус на заголовке карточки справа (tabindex=-1)", () => {
+    desktop = true;
+    mount();
+    initAutomations();
+    (document.getElementById("alice-link") as HTMLElement).focus();
+
+    setHash("#alice");
+    window.dispatchEvent(new Event("hashchange"));
+
+    const title = document.querySelector<HTMLElement>(".auto-view .auto-card h3");
+    expect(title?.textContent).toBe(AUTOMATIONS.find((r) => r.id === STATION)?.title);
+    expect(title?.getAttribute("tabindex")).toBe("-1");
+    expect(document.activeElement).toBe(title);
+  });
+});
+
+describe("сценарии: повтор прямой ссылки после load", () => {
+  // Пока страница грузится, остров повторяет выбор по адресу после load:
+  // шрифты и демо выше меняют высоту.
+  // Свойство на самом document, а не spy: снятый spy геттера с прототипа
+  // ломал следующие тесты.
+  beforeEach(() => {
+    Object.defineProperty(document, "readyState", { configurable: true, get: () => "loading" });
+  });
+  afterEach(() => {
+    delete (document as { readyState?: unknown }).readyState;
+  });
+
+  it("без действий посетителя — повторяет выбор и прокрутку", () => {
+    desktop = true;
+    setHash("#alice");
+    mount();
+    initAutomations();
+    scroll.mockClear();
+
+    window.dispatchEvent(new Event("load"));
+
+    expect(document.querySelector(".auto-row.current")?.id).toBe(`recipe-${STATION}`);
+    expect(scrolledTo()).toContain(heading());
+  });
+
+  it("десктоп: выбор посетителя до load не перебивается", () => {
+    desktop = true;
+    setHash("#alice");
+    mount();
+    initAutomations();
+    row("missed-call").querySelector("summary")!.click();
+    scroll.mockClear();
+
+    window.dispatchEvent(new Event("load"));
+
+    expect(document.querySelector(".auto-row.current")?.id).toBe("recipe-missed-call");
+    expect(document.querySelector(".auto-card h3")?.textContent).toBe(
+      AUTOMATIONS.find((r) => r.id === "missed-call")?.title,
+    );
+    expect(scroll).not.toHaveBeenCalled();
+  });
+
+  it("телефон: открытый посетителем сценарий до load не закрывается", () => {
+    setHash("#alice");
+    mount(STATION);
+    initAutomations();
+    const other = row("missed-call");
+    other.hidden = false;
+    other.querySelector("summary")!.click();
+    scroll.mockClear();
+
+    window.dispatchEvent(new Event("load"));
+
+    expect(other.open).toBe(true);
+    expect(scroll).not.toHaveBeenCalled();
+  });
+});
+
 describe("сценарии: содержимое", () => {
   it("заменяет статичный список сборки и ведёт на страницы сценариев", () => {
     mount(STATION, "../scenarios/");

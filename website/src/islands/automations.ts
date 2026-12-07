@@ -84,15 +84,21 @@ export function initAutomations(): void {
     if (split.matches) select(selected);
   };
 
+  // Посетитель сам выбрал сценарий или раскрыл список — отложенный повтор
+  // прямой ссылки (после load) его выбор не перебивает.
+  let replay = false;
+
   // На десктопе строка выбирает сценарий, а не раскрывается.
   rows.forEach((row, index) => {
     row.querySelector("summary")?.addEventListener("click", (e) => {
+      replay = false;
       if (!split.matches) return;
       e.preventDefault();
       select(index);
     });
   });
   more.addEventListener("click", () => {
+    replay = false;
     expanded = !expanded;
     if (!expanded && selected >= (split.matches ? VISIBLE_SPLIT : VISIBLE)) selected = 0;
     paint();
@@ -104,7 +110,9 @@ export function initAutomations(): void {
   // прокрутить. К заголовку секции — на десктопе (открытый сценарий справа)
   // и когда сценарий первый; иначе на телефоне — к раскрытой строке.
   const heading = layout.closest("section")?.querySelector("h2") ?? layout;
-  const openFromHash = (hash: string): boolean => {
+  // `focus` — переход по ссылке на странице. При загрузке по адресу фокус не
+  // трогаем: посетитель пришёл извне, рамка фокуса на заголовке была бы шумом.
+  const openFromHash = (hash: string, focus = false): boolean => {
     const id = recipeFromHash(hash, ids);
     if (!id) return false;
     const index = ids.indexOf(id);
@@ -120,23 +128,36 @@ export function initAutomations(): void {
       revealNow(target);
       target.scrollIntoView({ block: "start" });
     }
+    // Следующий Tab — из открытого сценария, а не от ссылки: на телефоне
+    // фокус на его строке, на десктопе — на заголовке карточки справа.
+    if (focus) {
+      const opened = split.matches
+        ? view.querySelector<HTMLElement>(".auto-card h3")
+        : row?.querySelector<HTMLElement>("summary");
+      opened?.focus({ preventScroll: true });
+    }
     return true;
   };
 
   const linked = openFromHash(location.hash);
   if (linked && document.readyState !== "complete") {
-    // Шрифты и демо выше по странице ещё меняют высоту: повторить после load.
-    window.addEventListener("load", () => openFromHash(location.hash), { once: true });
+    // Шрифты и демо выше по странице ещё меняют высоту: повторить после load,
+    // если посетитель за это время не выбрал другой сценарий.
+    replay = true;
+    window.addEventListener("load", () => {
+      if (replay) openFromHash(location.hash);
+      replay = false;
+    }, { once: true });
   }
   // Страница оператора показывает свой сценарий (data-first) открытым и без
   // адреса; на десктопе он и так открыт справа. Без прокрутки — это не ссылка.
   if (!linked && root.dataset.first && !split.matches && rows[0]) rows[0].open = true;
-  window.addEventListener("hashchange", () => openFromHash(location.hash));
+  window.addEventListener("hashchange", () => openFromHash(location.hash, true));
   // Повторный клик по той же ссылке адрес не меняет — hashchange не будет.
   document.addEventListener("click", (e) => {
     const link = (e.target as HTMLElement).closest<HTMLAnchorElement>("a[href^='#']");
     if (!link || link.hash !== location.hash) return;
-    if (openFromHash(link.hash)) e.preventDefault();
+    if (openFromHash(link.hash, true)) e.preventDefault();
   });
 }
 
@@ -193,6 +214,8 @@ function renderView(recipe: AutomationRecipe, content: HTMLElement[]): HTMLEleme
   head.className = "auto-card-head";
   const title = document.createElement("h3");
   title.textContent = recipe.title;
+  // Цель фокуса после прямой ссылки на сценарий.
+  title.tabIndex = -1;
   const diff = document.createElement("span");
   diff.className = `badge diff-${recipe.difficulty}`;
   diff.textContent = DIFFICULTY_LABELS[recipe.difficulty];
