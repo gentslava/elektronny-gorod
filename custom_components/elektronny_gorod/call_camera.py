@@ -358,10 +358,15 @@ class ElektronnyGorodCallCamera(Camera):
             return None
         srcs = [bridge.go2rtc_src]
         if video_rtsp and self._is_go2rtc_camera_stream(video_rtsp, camera_id):
-            # `#media=video`: от rtsp-источника берём только видео, кодек как есть.
-            # Без фильтра go2rtc отдаёт звук камеры из первого источника и до
-            # моста с голосом гостя по SIP не доходит (A-157).
-            srcs.insert(0, f"{video_rtsp}#media=video")
+            # go2rtc берёт видео у себя же по loopback: там RTSP-авторизация не
+            # спрашивается, и логин с паролем go2rtc из URL камеры не попадают в
+            # его YAML (они могут храниться там ссылками `${ENV}`).
+            # `#media=video`: только видео, кодек как есть. Без фильтра go2rtc
+            # отдаёт звук камеры из первого источника и до моста с голосом гостя
+            # по SIP не доходит (A-157).
+            srcs.insert(
+                0, f"rtsp://127.0.0.1:{GO2RTC_RTSP_PORT}/eg_{camera_id}#media=video"
+            )
         # Иначе видео камеры не проксировано через go2rtc: это прямой URL
         # оператора с токеном (fallback камеры), а PUT пишет источники в YAML
         # go2rtc. Звонок собирается из одного моста — голос важнее видео.

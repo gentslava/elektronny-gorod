@@ -422,6 +422,41 @@ async def test_on_call_state_schedules_teardown_on_error():
         await created[0]
 
 
+async def test_call_stream_video_comes_over_loopback_without_go2rtc_credentials():
+    """Видео камеры go2rtc берёт у себя же по loopback, без логина и пароля.
+
+    URL камеры несёт учётные данные RTSP go2rtc, а PUT пишет источники в YAML
+    go2rtc — там пароль может храниться ссылкой `${ENV}`. RTSP-сервер go2rtc
+    1.9.15 и 1.10.0 не спрашивает авторизацию у loopback-подключений (так же
+    go2rtc сам открывает `ffmpeg:<имя стрима>`), поэтому они не нужны.
+    """
+    bridge = MagicMock(); bridge.go2rtc_src = "ffmpeg:http://192.0.2.10:40020#audio=aac"
+    c = MagicMock(); c.active_call_media.return_value = ("1013", bridge)
+    doorbell = MagicMock()
+    doorbell.stream_source = AsyncMock(
+        return_value="rtsp://go2rtc_user:SYNTHETIC_PASSWORD@192.0.2.20:8554/eg_1013"
+    )
+    upsert = AsyncMock()
+    cam = ElektronnyGorodCallCamera(
+        controller_getter=lambda: c,
+        go2rtc_base_url="http://192.0.2.20:1984",
+        go2rtc_headers={}, rtsp_host="192.0.2.20",
+        doorbell_lookup=lambda cid: doorbell,
+        entry_id="e1",
+    )
+    with patch(f"{_CC}.put_call_stream", new=upsert), patch(
+        f"{_CC}.async_get_clientsession", return_value=MagicMock()
+    ):
+        cam.hass = MagicMock()
+        url = await cam.stream_source()
+    assert upsert.await_args.args[2] == [
+        "rtsp://127.0.0.1:8554/eg_1013#media=video",
+        "ffmpeg:http://192.0.2.10:40020#audio=aac",
+    ]
+    # HA по-прежнему открывает стрим вызова по настроенному адресу go2rtc.
+    assert url == "rtsp://192.0.2.20:8554/eg_intercom_call"
+
+
 async def test_stream_source_uses_shared_go2rtc_rtsp_not_operator_pull():
     """A-88 A3: call stream берёт RTSP eg_<id> через async_go2rtc_video_rtsp."""
     from custom_components.elektronny_gorod.camera import ElektronnyGorodCamera

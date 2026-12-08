@@ -51,7 +51,7 @@ _CALL_RTSP = "rtsp://127.0.0.1:8554/eg_intercom_call"
 _REAL_VIDEO_RTSP = ElektronnyGorodCamera.async_go2rtc_video_rtsp
 
 
-def _entry() -> MockConfigEntry:
+def _entry(**data: str) -> MockConfigEntry:
     user_agent = UserAgent()
     user_agent.operator_id = "1"
     return MockConfigEntry(
@@ -70,6 +70,7 @@ def _entry() -> MockConfigEntry:
             "go2rtc_base_url": "http://127.0.0.1:1984",
             "go2rtc_rtsp_host": "127.0.0.1",
             "go2rtc_keep_warm": False,
+            **data,
         },
     )
 
@@ -197,9 +198,9 @@ def worker() -> Generator[_Worker]:
         yield fake
 
 
-async def _setup(hass: HomeAssistant) -> MockConfigEntry:
+async def _setup(hass: HomeAssistant, **data: str) -> MockConfigEntry:
     assert await async_setup_component(hass, "stream", {})
-    entry = _entry()
+    entry = _entry(**data)
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
@@ -549,15 +550,20 @@ async def test_late_call_stream_build_does_not_outlive_the_call(
 async def test_call_stream_never_carries_the_operator_url(
     hass: HomeAssistant, mock_api, call: _Call, go2rtc_patch: str,
 ) -> None:
-    """В PUT стрима вызова идёт только видео go2rtc-стрима камеры, не оператора.
+    """В PUT стрима вызова — видео go2rtc-стрима камеры без секретов.
 
     Настоящие камера домофона и менеджер стримов: без живого producer видео
-    поднимается через `stream_source()`. Если go2rtc отказал в PATCH, менеджер
-    отдаёт камере прямой URL оператора с токеном (fallback). PUT записывает
-    источники в YAML go2rtc, поэтому такой URL в стрим вызова не идёт: звонок
-    собирается из одного моста — голос гостя важнее видео.
+    поднимается через `stream_source()`. PUT записывает источники в YAML go2rtc,
+    поэтому секретов в них нет:
+    - если go2rtc отказал в PATCH, менеджер отдаёт камере прямой URL оператора
+      с токеном (fallback) — он в стрим вызова не идёт, звонок собирается из
+      одного моста: голос гостя важнее видео;
+    - URL камеры несёт логин и пароль go2rtc, а в YAML go2rtc они могут
+      храниться ссылками `${ENV}`. go2rtc забирает видео у себя же по
+      loopback, где RTSP-авторизация не спрашивается, — без учётных данных.
     """
     token = "SYNTHETIC_OPERATOR_TOKEN"
+    password = "SYNTHETIC_GO2RTC_PASSWORD"
     mock_api.query_camera_stream.return_value = (
         f"https://operator.invalid:18081/rtsp/ACC/{token}/d=1"
     )
@@ -565,7 +571,7 @@ async def test_call_stream_never_carries_the_operator_url(
         side_effect=None if go2rtc_patch == "ok"
         else Go2RtcRequestError("patch", "http_500")
     )
-    entry = await _setup(hass)
+    entry = await _setup(hass, go2rtc_username="go2rtc_user", go2rtc_password=password)
     with (
         patch.object(ElektronnyGorodCamera, "async_go2rtc_video_rtsp", new=_REAL_VIDEO_RTSP),
         patch.object(Go2RtcClient, "async_get_stream", new=AsyncMock(return_value=None)),
@@ -576,7 +582,7 @@ async def test_call_stream_never_carries_the_operator_url(
     call.upsert.assert_awaited_once()
     srcs = call.upsert.await_args.args[2]
     mock_api.query_camera_stream.assert_awaited()
-    assert not any(token in src for src in srcs)
+    assert not any(token in src or password in src for src in srcs)
     if go2rtc_patch == "ok":
         assert srcs == ["rtsp://127.0.0.1:8554/eg_100#media=video", "ffmpeg:http://192.0.2.10:40020#audio=opus"]
     else:
