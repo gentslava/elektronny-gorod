@@ -7,6 +7,11 @@ stdin, выдаёт mpegts/aac в **stdout**, а наш персистентны
 в HLS и MSE как есть, Opus для WebRTC делает источник `ffmpeg:<камера>#audio=opus`,
 который go2rtc ядра добавляет к стриму камеры вызова (A-157).
 
+🔴 Порт выбирает ОС (A-160): фиксированный порт лежал в диапазоне эфемерных портов
+Linux, чужое исходящее соединение занимало его, bind падал `Address in use`, и
+вызов принимался без видео и голоса гостя. go2rtc узнаёт порт из `go2rtc_src`,
+больше от номера ничего не зависит.
+
 🔴 Почему свой сервер, а не `ffmpeg -listen 1`: live-доказано (2026-06-23), что
 `ffmpeg -listen 1 -multiple_requests 1` **выходит на первом же отключении**
 потребителя (`Connection reset by peer` → ffmpeg die). go2rtc при MSE/WebRTC-
@@ -57,9 +62,9 @@ def detect_lan_ip() -> str:
 class AudioBridge:
     """ffmpeg-мост downlink: G.711-кадры → mpegts/aac stdout → персистентный HTTP."""
 
-    def __init__(self, host_ip: str, port: int, payload_type: int) -> None:
+    def __init__(self, host_ip: str, payload_type: int) -> None:
         self._host_ip = host_ip
-        self._port = port
+        self._port: int | None = None  # выбирает ОС на start()
         self._pt = payload_type
         self._proc: asyncio.subprocess.Process | None = None
         # G.711 «тишина»: µ-law=0xFF, A-law=0xD5.
@@ -80,7 +85,10 @@ class AudioBridge:
         HA stream worker падает по своему таймауту 5 с (`Invalid data found`).
         Нативный mpegts готов за доли секунды. Дорожка одна — AAC 8 кГц: её берут
         HLS и MSE; Opus для WebRTC даёт второй источник стрима камеры в go2rtc
-        ядра, `ffmpeg:<камера>#audio=opus`."""
+        ядра, `ffmpeg:<камера>#audio=opus`.
+
+        Порт известен только после `start()`: контроллер отдаёт мост наружу
+        лишь поднятым."""
         return f"http://{self._host_ip}:{self._port}"
 
     def _ffmpeg_args(self) -> list[str]:
@@ -93,7 +101,7 @@ class AudioBridge:
         ]
 
     async def start(self) -> None:
-        """ffmpeg (stdout-mpegts) + HTTP-сервер на нашем порту + keepalive-тишина."""
+        """ffmpeg (stdout-mpegts) + HTTP-сервер на порту от ОС + keepalive-тишина."""
         self._proc = await asyncio.create_subprocess_exec(
             *self._ffmpeg_args(),
             stdin=asyncio.subprocess.PIPE,
@@ -102,9 +110,8 @@ class AudioBridge:
         )
         self._loop = asyncio.get_running_loop()
         self._last_write = 0.0  # → keepalive сразу прайм-тишиной даст ffmpeg вход
-        self._server = await asyncio.start_server(
-            self._handle_client, "0.0.0.0", self._port
-        )
+        self._server = await asyncio.start_server(self._handle_client, "0.0.0.0", 0)
+        self._port = self._server.sockets[0].getsockname()[1]
         self._broadcast = self._loop.create_task(self._broadcast_loop())
         self._keepalive = self._loop.create_task(self._keepalive_loop())
         LOGGER.info("AudioBridge: HTTP-сервер на :%s (src=%s)", self._port, self.go2rtc_src)
