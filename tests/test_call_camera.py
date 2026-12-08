@@ -3,12 +3,16 @@ import asyncio
 
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
-from custom_components.elektronny_gorod.call_camera import ElektronnyGorodCallCamera
+from custom_components.elektronny_gorod.call_camera import (
+    IDLE_FRAME,
+    ElektronnyGorodCallCamera,
+)
 from custom_components.elektronny_gorod.const import (
     CALL_STATE_ENDED,
     CALL_STATE_ERROR,
     EVENT_CALL_STATE,
 )
+from homeassistant.components.camera import Camera, CameraEntityFeature
 from homeassistant.core import Event
 
 _CC = "custom_components.elektronny_gorod.call_camera"
@@ -112,17 +116,21 @@ async def test_stream_source_none_when_upsert_fails():
     assert result is None
 
 
-async def test_available_only_during_active_call():
-    """available=True только при активном вызове (иначе HA не стримит → нет вечных 404)."""
+async def test_available_outside_call_without_stream_feature():
+    """A-155: вне вызова камера доступна, но потока не объявляет.
+
+    «Нет вызова» — штатное состояние, а не неисправность: «Работоспособность»
+    HA считает проблемой любую `unavailable`. Поток защищает отсутствие
+    `STREAM`, а не недоступность.
+    """
     c = MagicMock()
     c.active_call_media.return_value = None
     cam = _cam(c, lambda cid: None)
-    assert cam.available is False
-    c.active_call_media.return_value = ("1013", MagicMock())
     assert cam.available is True
+    assert not cam.supported_features & CameraEntityFeature.STREAM
 
 
-async def test_available_false_when_controller_none():
+async def test_available_when_controller_not_ready():
     cam = ElektronnyGorodCallCamera(
         controller_getter=lambda: None,
         go2rtc_base_url="http://g:1984",
@@ -130,7 +138,7 @@ async def test_available_false_when_controller_none():
         doorbell_lookup=lambda cid: None,
         entry_id="e1",
     )
-    assert cam.available is False
+    assert cam.available is True
 
 
 async def test_camera_image_delegates_to_doorbell_snapshot():
@@ -177,22 +185,74 @@ async def test_mjpeg_fallback_does_not_poll_the_operator_at_stream_rate():
     assert 1.0 <= cam.frame_interval <= 5.0
 
 
-async def test_camera_image_none_without_active_call():
-    """Вне вызова — None (нет кадра), без NotImplementedError."""
+async def test_camera_image_is_local_placeholder_without_active_call():
+    """Вне вызова — валидный JPEG-заглушка из памяти, без обращения к домофону."""
+    c = MagicMock()
+    c.active_call_media.return_value = None
+    lookup = MagicMock()
+    cam = _cam(c, lookup)
+    img = await cam.async_camera_image()
+    assert img is IDLE_FRAME
+    assert img[:3] == b"\xff\xd8\xff" and img[-2:] == b"\xff\xd9"
+    lookup.assert_not_called()
+
+
+def test_on_call_state_ignores_non_terminal_phases():
+    """ringing/connecting не трогают камеру: поток объявляется только на `active`."""
     c = MagicMock()
     c.active_call_media.return_value = None
     cam = _cam(c, lambda cid: None)
-    assert await cam.async_camera_image() is None
-
-
-def test_on_call_state_writes_ha_state():
-    """EVENT_CALL_STATE → запись состояния (чтобы фронт увидел смену available)."""
-    c = MagicMock()
-    c.active_call_media.return_value = None
-    cam = _cam(c, lambda cid: None)
+    cam.hass = MagicMock()
     cam.async_write_ha_state = MagicMock()
-    cam._on_call_state(MagicMock())
+    for phase in ("ringing", "connecting", "idle"):
+        cam._on_call_state(Event(EVENT_CALL_STATE, {"state": phase}))
+    cam.hass.async_create_task.assert_not_called()
+    cam.async_write_ha_state.assert_not_called()
+
+
+async def test_active_of_another_entry_changes_nothing(hass):
+    """`active` чужой записи (у нашего контроллера разговора нет) — камера молчит."""
+    c = MagicMock()
+    c.active_call_media.return_value = None
+    c.in_conversation = False
+    cam = _cam(c, lambda cid: None)
+    cam.hass = hass
+    cam.async_write_ha_state = MagicMock()
+    cam._warm_up = AsyncMock()
+
+    await cam._async_call_started()
+
+    assert not cam.supported_features & CameraEntityFeature.STREAM
+    assert cam.extra_state_attributes == {"video_unavailable": False}
+    cam.async_write_ha_state.assert_not_called()
+    cam._warm_up.assert_not_awaited()
+
+
+async def test_own_call_without_media_marks_video_unavailable(hass):
+    """Наш разговор идёт, а media нет (мост не поднялся): видео не придёт.
+
+    Камера без `STREAM`, но с отметкой — карточка показывает «Видео недоступно»,
+    а не «Загрузка видео…» до отбоя. Конец звонка отметку снимает."""
+    c = MagicMock()
+    c.active_call_media.return_value = None
+    c.in_conversation = True
+    cam = _cam(c, lambda cid: None)
+    cam.hass = hass
+    cam.async_write_ha_state = MagicMock()
+    cam._warm_up = AsyncMock()
+
+    await cam._async_call_started()
+
+    assert not cam.supported_features & CameraEntityFeature.STREAM
+    assert cam.extra_state_attributes == {"video_unavailable": True}
     cam.async_write_ha_state.assert_called_once()
+    cam._warm_up.assert_not_awaited()
+
+    with patch(f"{_CC}.remove_audio_stream", new=AsyncMock()), patch(
+        f"{_CC}.async_get_clientsession", return_value=MagicMock()
+    ):
+        await cam._async_call_finished()
+    assert cam.extra_state_attributes == {"video_unavailable": False}
 
 
 async def test_stream_source_dedup_same_call_no_rebuild():
@@ -498,4 +558,31 @@ async def test_answered_call_warms_the_stream_up(hass) -> None:
     cam._on_call_state(MagicMock(data={"state": CALL_STATE_ACTIVE}))
     await hass.async_block_till_done()
 
+    cam._warm_up.assert_awaited_once()
+
+
+async def test_failed_provider_choice_still_publishes_the_call(hass) -> None:
+    """Сбор стрима упал при выборе провайдера — звонок всё равно объявляет поток.
+
+    Сборка — та же, что у прогрева, и так же best-effort: плеер повторит её
+    при открытии. Без публикации карточка ждала бы видео весь разговор.
+    """
+    c = MagicMock()
+    c.active_call_media.return_value = ("1013", MagicMock())
+    cam = _cam(c, lambda cid: None)
+    cam.hass = hass
+    cam.async_write_ha_state = MagicMock()
+    cam._warm_up = AsyncMock()
+
+    # Начало звонка уже держит лок и зовёт базовый выбор провайдера мимо
+    # своего `async_refresh_providers`, поэтому ошибка подставляется в базовый.
+    with patch.object(
+        Camera,
+        "async_refresh_providers",
+        AsyncMock(side_effect=RuntimeError("go2rtc упал")),
+    ):
+        await cam._async_call_started()
+
+    assert cam.supported_features & CameraEntityFeature.STREAM
+    cam.async_write_ha_state.assert_called_once()
     cam._warm_up.assert_awaited_once()

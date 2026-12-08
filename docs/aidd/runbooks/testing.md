@@ -18,6 +18,8 @@ python3.14 -m venv .venv
 .venv/bin/pip install "homeassistant==$(pin HA_VERSION)"
 # PyAV для remux-тестов архива — версия из manifest `stream` установленного ядра
 .venv/bin/pip install "$(.venv/bin/python -c 'import importlib.util, json, pathlib; m = pathlib.Path(importlib.util.find_spec("homeassistant").origin).parent / "components/stream/manifest.json"; print(next(r for r in json.loads(m.read_text())["requirements"] if r.startswith("av==")))')"
+# go2rtc-client для тестов с настоящим WebRTC-провайдером go2rtc ядра — версия из manifest `go2rtc`
+.venv/bin/pip install "$(.venv/bin/python -c 'import importlib.util, json, pathlib; m = pathlib.Path(importlib.util.find_spec("homeassistant").origin).parent / "components/go2rtc/manifest.json"; print(next(r for r in json.loads(m.read_text())["requirements"] if r.startswith("go2rtc-client==")))')"
 ```
 
 ## Запуск

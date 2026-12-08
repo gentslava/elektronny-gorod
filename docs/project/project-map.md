@@ -289,6 +289,7 @@ elektronny-gorod/
 | [`tests/test_sip_uplink.py`](../../tests/test_sip_uplink.py) | `UplinkSink`: микрофон-PCM → resample 8к → G.711-кадры + джиттер-буфер (ADR-0013) |
 | [`tests/test_uplink_ws.py`](../../tests/test_uplink_ws.py) | WS-команда `intercom_uplink`: выбор контроллера, binary-handler → `feed_uplink`, no-active-call error, unsub-cleanup, sample_rate range (ADR-0013) |
 | [`tests/test_call_camera.py`](../../tests/test_call_camera.py) | `ElektronnyGorodCallCamera`: one-build-per-call, concurrent first-open dedup, rebuild/teardown и terminal lifecycle (A-81/A-88) |
+| [`tests/test_call_camera_lifecycle.py`](../../tests/test_call_camera_lifecycle.py) | камера вызова на настоящих `Camera`/`Stream` ядра: `idle` вне звонка, `STREAM` и WebRTC-провайдер при готовом media, остановка HA Stream после звонка с preload и без (A-155) |
 | [`tests/test_go2rtc_audio.py`](../../tests/test_go2rtc_audio.py) | PATCH-first `upsert_audio_stream` / `remove_audio_stream` — контракт с go2rtc REST (A-81/A-88) |
 | [`tests/test_config_flow_keep_warm.py`](../../tests/test_config_flow_keep_warm.py) | default-off main/hidden flags, dependency и initial/options persistence |
 | [`tests/test_go2rtc_client.py`](../../tests/test_go2rtc_client.py) | PATCH-only stream verb, preload list/PUT/DELETE, active-producer parsing, auth URL и no-secret errors |

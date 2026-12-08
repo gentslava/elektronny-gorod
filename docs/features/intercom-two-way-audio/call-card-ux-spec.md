@@ -356,7 +356,7 @@
 | Сущность/сервис | Статус | Назначение |
 |---|---|---|
 | `camera.<intercom>` | есть | Видео домофона (peacetime, без звука) — для `ringing` |
-| `camera.intercom_call` | есть (Slice 1) | Видео **+ звук гостя** на время активного вызова; вне вызова unavailable |
+| `camera.intercom_call` | есть (Slice 1) | Видео **+ звук гостя** на время активного вызова; вне вызова `idle` без потока, снимок — заглушка; `video_unavailable`, если в звонке видео не будет (A-155) |
 | `event.<intercom>_doorbell` | есть | `ring`/`ended` (device_class doorbell) — триггер показа |
 | `lock.<intercom>` | есть | Открытие двери (`lock.unlock` = accessControlOpen) |
 | `sensor.<intercom>_call_state` | **NEW (рекоменд.)** | enum `idle/ringing/connecting/active/ended/error` + атрибуты `call_id, intercom_name, camera_entity, lock_entity, started_at` — **единый источник истины** для карточки и автоматизаций |

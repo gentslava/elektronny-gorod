@@ -2,13 +2,18 @@
 
 Одна сущность на entry. stream_source() при активном вызове пересобирает go2rtc-стрим
 eg_intercom_call (СВЕЖИЙ video-RTSP домофона + аудио-мост) → RTSP. Рефреш-на-открытии
-убирает EOF (как у камер). Вне вызова → None. HA-native отдаёт video+audio (4G, без
-экспозиции go2rtc). camera.py stream-lifecycle не трогаем.
+убирает EOF (как у камер). HA-native отдаёт video+audio (4G, без экспозиции go2rtc).
+camera.py stream-lifecycle не трогаем.
+
+Вне вызова (A-155) камера доступна и в `idle`: без `STREAM`, без источника, снимок —
+локальная заглушка. `STREAM` объявляется, только пока media вызова готово.
 """
 from __future__ import annotations
 
 import asyncio
+import base64
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 from aiohttp import ClientTimeout
@@ -37,13 +42,22 @@ from .sip.call_controller import CALL_STREAM_NAME, DoorbellCallController
 # разговора это две штуки в секунду. Две секунды всё ещё «живой» вид гостя.
 CALL_FRAME_INTERVAL_SECONDS = 2.0
 
+# Кадр вне вызова: тёмный JPEG 16×9 из готовых байтов. Снимок, постер и MJPEG
+# штатного плеера получают валидную картинку без обращений к оператору.
+IDLE_FRAME = base64.b64decode(
+    "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkz"
+    "ODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P/wAALCAAJABABAREA/8QAFQABAQAAAAAA"
+    "AAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oACAEBAAA/AIcB/9k="
+)
+
 
 class ElektronnyGorodCallCamera(Camera):
     """Camera-сущность активного вызова (video домофона + downlink-аудио)."""
 
     _attr_has_entity_name = True
     _attr_name = None  # имя берётся из DeviceInfo(name="Вызов домофона")
-    _attr_supported_features = CameraEntityFeature.STREAM
+    # `STREAM` — только на время готового media вызова (`_async_call_started`).
+    _attr_supported_features = CameraEntityFeature(0)
     _attr_frame_interval = CALL_FRAME_INTERVAL_SECONDS
 
     def __init__(
@@ -73,19 +87,30 @@ class ElektronnyGorodCallCamera(Camera):
         # окно `cache is None` и пере-собирают стрим (double upsert + double
         # operator-pull). Зеркалит A-68 future-паттерн из `camera.stream_source`.
         self._inflight_stream_future: asyncio.Future[str | None] | None = None
+        # Наш разговор идёт, а media нет (аудио-мост не поднялся): видео этого
+        # звонка не придёт. Без отметки карточка не отличит это от «media ещё
+        # готовится» и ждала бы видео до отбоя.
+        self._video_unavailable = False
+        # Начало и конец вызова идут задачами. Выбор провайдера ждёт регистрацию
+        # в go2rtc (REST: preload), и провайдер присваивается камере только по её
+        # окончании. Без лока конец, пришедший в это окно, не видел бы провайдера
+        # и не снимал его, а поздняя регистрация оставляла бы провайдера и
+        # preload после звонка. Лок заставляет конец дождаться начатого выбора и
+        # снять всё уже после него. Под ним идёт любой выбор провайдера, не
+        # только наш: ядро запускает свой отдельной задачей на смену `STREAM` в
+        # записи состояния и на регистрацию провайдера (`async_refresh_providers`).
+        self._call_lock = asyncio.Lock()
         self._attr_unique_id = f"{DOMAIN}_{entry_id}_intercom_call"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, f"{entry_id}_intercom_call")}, name="Вызов домофона"
         )
 
     async def async_added_to_hass(self) -> None:
-        """Слушать смену фазы вызова, чтобы обновлять `available`/снапшот в UI.
+        """Слушать смену фазы вызова: `STREAM` камеры следует за media вызова.
 
-        `available` этой сущности зависит от активного вызова, но HA не узнает об
-        изменении без записи состояния. Контроллер шлёт `EVENT_CALL_STATE` на
-        каждой смене фазы (ringing/active/ended/…) — по нему пишем state, тогда
-        фронтенд видит камеру доступной во время разговора и запрашивает стрим
-        (иначе весь звонок висит «Видео недоступно» и видео не запрашивается)."""
+        Контроллер шлёт `EVENT_CALL_STATE` на каждой смене фазы. На `active`
+        камера объявляет `STREAM`, на `ended`/`error` снимает его и гасит HA
+        Stream, иначе фронтенд не узнает, что видео появилось или кончилось."""
         await super().async_added_to_hass()
         self.async_on_remove(
             self.hass.bus.async_listen(EVENT_CALL_STATE, self._on_call_state)
@@ -93,15 +118,86 @@ class ElektronnyGorodCallCamera(Camera):
 
     @callback
     def _on_call_state(self, event: Event) -> None:
-        """Фаза вызова изменилась → обновить state; на `active` — прогреть стрим."""
+        """Фаза вызова изменилась: `active` — объявить поток, конец — снять."""
         state = (getattr(event, "data", None) or {}).get("state")
-        self.async_write_ha_state()
         if state == CALL_STATE_ACTIVE:
-            self.hass.async_create_task(self._warm_up())
+            self.hass.async_create_task(self._async_call_started())
         elif state in (CALL_STATE_ENDED, CALL_STATE_ERROR):
+            self.hass.async_create_task(self._async_call_finished())
+
+    async def _async_call_started(self) -> None:
+        """Media вызова готово → `STREAM`, провайдер, публикация, прогрев.
+
+        Провайдер (WebRTC через go2rtc ядра) выбирается до публикации `STREAM`:
+        карточка монтирует плеер по опубликованному биту, а frontend читает
+        capabilities один раз на плеер. Опубликуй бит раньше — плеер получил бы
+        их без WebRTC и так бы и остался."""
+        async with self._call_lock:
+            if self._media() is None:
+                controller = self._controller_getter()
+                if controller is not None and controller.in_conversation:
+                    # Наш вызов, но мост не поднялся: видео не будет до конца звонка.
+                    self._video_unavailable = True
+                    self.async_write_ha_state()
+                # Иначе `active` чужой записи — эта камера ни при чём.
+                return
+            self._attr_supported_features = CameraEntityFeature.STREAM
+            try:
+                await super().async_refresh_providers(write_state=False)
+            except Exception:  # noqa: BLE001 — сбор стрима best-effort, как warm-up
+                LOGGER.debug("call-camera: выбор провайдера не удался", exc_info=True)
+            self.async_write_ha_state()
+        await self._warm_up()
+
+    async def _async_call_finished(self) -> None:
+        """Конец вызова: снять `STREAM` и провайдер, погасить HA Stream и go2rtc-стрим.
+
+        Ждёт начатый выбор провайдера (`_call_lock`) — начала звонка или ядра:
+        провайдер, чья регистрация ещё шла, снимается вместе с preload уже после
+        неё. Источник при этом закрыт проверками `_is_current`: HLS-открытие
+        идёт мимо лока."""
+        async with self._call_lock:
+            self._attr_supported_features = CameraEntityFeature(0)
+            self._video_unavailable = False
+            # Без `STREAM` провайдера нет: refresh снимает WebRTC-провайдер,
+            # его preload и сессии до того, как исчезнет источник.
+            await super().async_refresh_providers(write_state=False)
+            self.async_write_ha_state()
+            await self._async_stop_ha_stream()
             # A-88: снять go2rtc-стрим вызова — иначе HA Stream worker ретраит
             # мёртвый `eg_intercom_call` (404 каждые ~60–90 с после звонка).
-            self.hass.async_create_task(self._teardown_call_stream())
+            await self._teardown_call_stream()
+
+    async def async_refresh_providers(self, *, write_state: bool = True) -> None:
+        """Выбор провайдера ядром — под тем же локом, что начало и конец звонка.
+
+        Публикация `STREAM` в записи состояния запускает этот выбор ещё раз
+        отдельной задачей. Если первая сборка источника на начале не удалась, он
+        повторяет её, а затем ждёт регистрацию в go2rtc; без лока конец звонка
+        проходил бы в этом окне, и провайдер с preload доставались бы камере уже
+        вне звонка. Начало и конец, сами держащие лок, зовут базовый выбор
+        напрямую (`asyncio.Lock` не реентерабелен); запись состояния под локом
+        только ставит задачу и этот метод не ждёт."""
+        async with self._call_lock:
+            await super().async_refresh_providers(write_state=write_state)
+
+    async def _async_stop_ha_stream(self) -> None:
+        """Отсоединить HA Stream вызова и остановить его worker.
+
+        `None` из `stream_source()` не останавливает уже созданный Stream: ядро
+        отдаёт сохранённый `self.stream` следующему открытию, а worker ретраит
+        снятый источник. С preload `Stream.stop()` worker не останавливает
+        вовсе. Preload — настройка пользователя в общем объекте prefs ядра, его
+        не трогаем: отсоединяемый Stream получает свою копию без keepalive."""
+        stream, self.stream = self.stream, None
+        if stream is None:
+            return
+        if stream.dynamic_stream_settings.preload_stream:
+            stream.dynamic_stream_settings = replace(
+                stream.dynamic_stream_settings, preload_stream=False
+            )
+        await stream.stop()
+        LOGGER.debug("call-camera: HA Stream вызова остановлен")
 
     async def _teardown_call_stream(self) -> None:
         """Best-effort снятие `eg_intercom_call` из go2rtc + сброс anti-churn кэша."""
@@ -138,22 +234,32 @@ class ElektronnyGorodCallCamera(Camera):
             LOGGER.debug("call-camera warm-up не удался", exc_info=True)
 
     @property
-    def available(self) -> bool:
-        """Доступна ТОЛЬКО во время активного вызова.
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """`video_unavailable`: идёт наш звонок, а видео не придёт (A-155).
 
-        Вне вызова HA не должен пытаться стримить/снимать эту сущность: иначе
-        HA Stream worker бесконечно ретраит мёртвый `rtsp://…/eg_intercom_call`
-        (404, спам в логе), а снапшот-запросы валятся. Пока `active_call_media`
-        None — entity `unavailable`, карточка показывает чистый плейсхолдер."""
-        controller = self._controller_getter()
-        return controller is not None and controller.active_call_media() is not None
+        Отличает для карточки «видео готовится» (нет `STREAM`, отметки нет) от
+        «видео не будет» (нет `STREAM`, отметка есть)."""
+        return {"video_unavailable": self._video_unavailable}
 
-    def _active_doorbell(self) -> Camera | None:
-        """Камера домофона активного вызова (для снапшота), либо None."""
+    def _media(self) -> tuple[str, Any] | None:
+        """(camera_id, bridge) активного вызова этой записи, либо None."""
         controller = self._controller_getter()
         if controller is None:
             return None
-        media = controller.active_call_media()
+        return controller.active_call_media()
+
+    def _is_current(self, bridge: Any) -> bool:
+        """Мост `bridge` всё ещё принадлежит идущему вызову.
+
+        Сборка стрима ждёт сеть, звонок за это время может кончиться. Поздний
+        результат не должен пережить teardown: ни стримом в go2rtc, ни URL,
+        по которому ядро создаст и запустит Stream."""
+        media = self._media()
+        return media is not None and media[1] is bridge
+
+    def _active_doorbell(self) -> Camera | None:
+        """Камера домофона активного вызова (для снапшота), либо None."""
+        media = self._media()
         if media is None:
             return None
         camera_id, _bridge = media
@@ -167,10 +273,10 @@ class ElektronnyGorodCallCamera(Camera):
         Базовый `Camera.camera_image()` кидает `NotImplementedError` — раньше это
         валило постер `ha-camera-stream` и любой снапшот (серый прямоугольник +
         спам ошибок в логе). Делегируем на камеру домофона активного вызова; вне
-        вызова — None (нет кадра, без ошибки)."""
+        вызова — локальная заглушка: оператора не трогаем, HTTP-снимок валиден."""
         doorbell = self._active_doorbell()
         if doorbell is None:
-            return None
+            return IDLE_FRAME
         # Во время звонка кадр нужен живой: гость стоит у двери сейчас, а не
         # когда камеру смотрели в прошлый раз. Приложение оператора здесь тоже
         # перезапрашивает снимок (api-reference §Snapshot). `getattr` — потому
@@ -191,10 +297,7 @@ class ElektronnyGorodCallCamera(Camera):
         оба пере-фетчат operator-URL и пере-собирают общий forpost-продюсер → у
         второго клиента видео пустое / рвётся. Паттерн зеркалит `camera` (A-68).
         """
-        controller = self._controller_getter()
-        if controller is None:
-            return None
-        media = controller.active_call_media()
+        media = self._media()
         if media is None:
             self._call_stream_cache = None  # звонок кончился → сброс кэша
             return None
@@ -204,7 +307,9 @@ class ElektronnyGorodCallCamera(Camera):
             return cached[1]
         # dedup конкурентных сборок в пределах одного звонка (A-68-паттерн).
         if self._inflight_stream_future is not None:
-            return await self._inflight_stream_future
+            result = await self._inflight_stream_future
+            # Пока ждали чужую сборку, звонок мог кончиться: URL ядру уже не нужен.
+            return result if self._is_current(bridge) else None
         loop = asyncio.get_running_loop()
         fut: asyncio.Future[str | None] = loop.create_future()
         self._inflight_stream_future = fut
@@ -237,7 +342,8 @@ class ElektronnyGorodCallCamera(Camera):
             video_rtsp = await doorbell.async_go2rtc_video_rtsp()
         else:
             video_rtsp = await doorbell.stream_source()
-        if not video_rtsp:
+        if not video_rtsp or not self._is_current(bridge):
+            # Звонок кончился, пока ждали видео: teardown прошёл, собирать нечего.
             return None
         srcs = [f"{video_rtsp}#video=copy", bridge.go2rtc_src]
         try:
@@ -253,6 +359,11 @@ class ElektronnyGorodCallCamera(Camera):
                 "Стрим вызова не создан в go2rtc (%s) — видео вызова недоступно",
                 type(exc).__name__,
             )
+            return None
+        if not self._is_current(bridge):
+            # Звонок кончился, пока go2rtc принимал стрим: teardown уже снял его,
+            # а этот upsert воскресил. Снять снова и не отдавать URL ядру.
+            await self._teardown_call_stream()
             return None
         url = f"rtsp://{self._rtsp_host}:{GO2RTC_RTSP_PORT}/{CALL_STREAM_NAME}"
         self._call_stream_cache = (bridge, url)  # anti-churn: собрано на звонок

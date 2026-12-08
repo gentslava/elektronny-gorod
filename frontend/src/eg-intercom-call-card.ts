@@ -9,7 +9,7 @@ import { customElement, property, state } from "lit/decorators.js";
 import "./eg-event-history-card.js";
 import { type ActionKind, type CallPhase, type CallView, deriveView, toPhase } from "./state-machine.js";
 import { pickCameraEntity } from "./components/call-video.js";
-import { type StageState } from "./components/call-stage.js";
+import { type StageState, mountsPlayer, resolveStageState } from "./components/call-stage.js";
 import "./components/call-stage.js";
 import "./components/open-control.js";
 import "./components/eg-icon.js";
@@ -393,13 +393,17 @@ export class EgIntercomCallCard extends LitElement {
     return { text, fraction: remaining / ANSWER_WINDOW_MS };
   }
 
-  /** Состояние видео-области: завершён / связь прервана / камера недоступна / живое. */
+  /** Состояние видео-области: завершён / связь прервана / камера недоступна / ждём видео / живое. */
   private _stageState(view: CallView, cam: string | undefined, phase: CallPhase): StageState {
-    if (phase === "ended") return "ended";
-    if (view.isError) return "connection_lost";
-    const camObj = cam ? this.hass?.states[cam] : undefined;
-    if (!camObj || camObj.state === "unavailable") return "camera_off";
-    return "live";
+    return resolveStageState({
+      ended: phase === "ended",
+      isError: view.isError,
+      // По выбранной сущности, а не по фазе: без `doorbell_camera` превью звонка
+      // — тоже камера вызова, и её плеер так же ждёт `STREAM`.
+      callCamera: cam !== undefined && cam === this._config.camera,
+      answered: phase === "active",
+      cam: cam ? this.hass?.states[cam] : undefined,
+    });
   }
 
   /** Причина баннера микрофона (или "none"): active + мик не захвачен + есть повод. */
@@ -541,7 +545,7 @@ export class EgIntercomCallCard extends LitElement {
     return html`
       <ha-card class="compact phase-${phase}">
         <div class="cx-thumb">
-          ${cam
+          ${mountsPlayer(stageState)
             ? html`<eg-call-video .hass=${this.hass} .entity=${cam} .muted=${true}></eg-call-video>`
             : nothing}
           ${stageState === "live" ? html`<span class="cx-live">LIVE</span>` : nothing}

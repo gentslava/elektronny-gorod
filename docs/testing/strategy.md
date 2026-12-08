@@ -78,7 +78,7 @@ tests/
 ├── conftest.py                    # PHC fixtures + optional HA-module mocks
 ├── test_init.py / test_config_flow.py / test_options_flow_clear_creds.py / test_reauth_reload.py
 ├── test_http.py / test_api_push.py / test_api_camera.py / test_api_history.py / test_api_sip.py / test_diagnostics.py
-├── test_camera_*.py / test_call_camera.py / test_go2rtc_*.py
+├── test_camera_*.py / test_call_camera*.py / test_go2rtc_*.py
 ├── test_stream_manager*.py / test_sensor_rtsp_urls.py / test_config_flow_keep_warm.py
 ├── test_event.py / test_history.py / test_history_ws.py / test_media_source.py / test_archive_hls.py / test_api_media.py / test_clip_proxy.py / test_history_translations.py / test_fcm.py / test_sensor_call_state.py
 ├── test_sip_*.py / test_uplink_ws.py
@@ -220,7 +220,7 @@ Mocked tests prove policy and orchestration, not end-to-end playback. Before mer
 - `test_capped_exponential_backoff_avoids_overflow`.
 - `test_normalize_login` — таблица границ.
 
-### 9. Realtime intercom (`test_fcm.py`, `test_sip_*.py`, `test_call_camera.py`)
+### 9. Realtime intercom (`test_fcm.py`, `test_sip_*.py`, `test_call_camera*.py`)
 
 - FCM parsing и dispatcher lifecycle; bounded watchdog state machine `HEALTHY → SUSPECT → VERIFYING → OPEN → VERIFYING → HEALTHY`.
 - Разбор Web Push заголовков `crypto-key`/`encryption`: реальная http_ece-криптография без мока, на форме, снятой с прода (`dh=<87>; p256ecdsa=<87>`). Проверяются обе исторические ошибки — `binascii.Error` без padding и `Invalid EC key.` с ним — и то, что нормализация их снимает. Плюс выбор сегмента по метке независимо от порядка, восстановление метки у значения без неё, правка `app_data` на настоящем protobuf и изоляция патча: соседний клиент того же класса остаётся нетронутым. Тесты с реальной зависимостью берут её в обход `conftest`-мока и скипаются, если её нет.
@@ -236,6 +236,7 @@ Mocked tests prove policy and orchestration, not end-to-end playback. Before mer
 - При проверке сигнала открытия замка `test_lock.py` дожидается обработчиков HA после вызова сервиса. Проверка учитывает и отправленный сигнал, и его отсутствие при отказе оператора.
 - RTP G.711, AudioBridge downlink, UplinkSink/WebSocket uplink.
 - One-build-per-call, concurrent first-open dedup, shared producer и teardown.
+- Камера вызова на настоящих `Camera` и `Stream` ядра (`test_call_camera_lifecycle.py`, A-155): после настоящего setup без звонка она `idle` без `STREAM`, HA Stream не создаётся, HTTP-снимок отдаёт JPEG-заглушку без обращений к оператору и go2rtc. Звонок идёт публичным путём контроллера (FCM `ring` → `async_answer`); `STREAM` публикуется при готовом media, и в момент публикации WebRTC-провайдер уже выбран. Отбой и BYE с панели, с preload и без, останавливают и отсоединяют HA Stream, не меняя настройку пользователя; следующий звонок получает новый Stream; выгрузка во время звонка тоже не оставляет worker. Поздний ответ сети после отбоя — на шаге видео и на шаге upsert, с preload и без, и BYE между сборкой и пробуждением ждущего HLS-открытия — не оставляет ни стрима в go2rtc, ни Stream у камеры; конец звонка во время выбора провайдера не оставляет `STREAM` и провайдера. Конец звонка, пока настоящий `WebRTCProvider` go2rtc ядра ещё регистрирует камеру (REST `preload.list`, при preload — `preload.enable`), при отбое, BYE и выгрузке записи не оставляет ни провайдера, ни preload; то же для выбора провайдера, который ядро само ставит задачей на публикации `STREAM`, когда первая сборка источника сорвалась, а повторная в этой задаче прошла; подменён только REST-клиент go2rtc. Если аудио-мост не поднялся, камера несёт `video_unavailable`. Сам worker подменён заглушкой, которая держит «соединение» до просьбы ядра выйти. Карточка поверх этого — `frontend/test/call-card-dom.test.ts`: настоящий рендер в happy-dom, full и compact, с подменённым `ha-camera-stream`, который, как фронтенд, читает capabilities только при смене сущности; плеер камеры вызова появляется только со `STREAM`, в том числе когда состояния приходят одной пачкой, снимается на `ended` и для следующего звонка создаётся заново.
 
 ## Тестовые зависимости и команды
 
@@ -260,6 +261,7 @@ PYTHONPATH=. .venv/bin/pytest tests/ \
 - **turbojpeg mock** в `tests/conftest.py` — `pytest-homeassistant-custom-component` не тянет optional HA-extras, нужно для `homeassistant.components.camera.img_util`.
 - **Path-filter на push и pull_request** — docs-only коммиты CI не запускают.
 - **Проверяемое ядро — выпущенное.** Пин `HA_VERSION` — финальный релиз, не бета: прежний пин current-плеча молча ставил бету, и gate «current HA» проверял не то ядро, которое получат пользователи (A-140).
+- **go2rtc-client по пину ядра.** Тесты камеры вызова с настоящим WebRTC-провайдером go2rtc ядра (`test_call_end_during_go2rtc_registration_leaves_no_provider`, A-155) импортируют `homeassistant.components.go2rtc`, а тот — `go2rtc-client`, которого PHC не тянет. Шаг CI ставит требование `go2rtc-client==…` из manifest интеграции `go2rtc` установленного ядра и импортирует пакет, как с PyAV: без него тесты ушли бы в `importorskip`. Локально — по [`runbooks/testing.md`](../aidd/runbooks/testing.md).
 - **PyAV по пину ядра.** PHC PyAV не тянет, и без неё remux-тесты `test_archive_hls.py` молча уходили в `importorskip`. Шаг CI читает требование `av==…` из manifest интеграции `stream` установленного ядра (после установки ядра поверх PHC) и ставит ровно его, затем импортирует `av` — сломанное колесо роняет шаг, а не превращает тесты в skip. Так job проверяет ту PyAV, с которой работает его версия HA, и пин не поднимается руками вместе с ядром.
 - **Отдельный job `pyright`** — статический анализ не смешан с прогоном тестов: у него своя установка (HA-типы берутся из ядра, поэтому окружение то же, что в job-е pytest, из тех же пинов `env`) и своё условие падения. pyright ставится через pip, а не сторонним экшеном. Стаб `typings/voluptuous/__init__.pyi`, которым CI закрывал подмену `voluptuous` на `probatio` на HA 2026.10, удалён вместе с записью в `.gitignore`: интеграция импортирует `probatio` сама (A-140).
 - **Ruff** отдельным job проверяет production-код на изменяемые значения аргументов по умолчанию, замыкания на переменные цикла и отдельные блокирующие вызовы в async-функциях. Точный набор и версия закреплены в workflow.

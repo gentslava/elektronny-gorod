@@ -120,6 +120,18 @@ jobs:
           pip install "$AV_REQ"
           python -c 'import av; print("PyAV", av.__version__)'
 
+      # go2rtc-client нужен тестам камеры вызова с настоящим WebRTC-провайдером
+      # go2rtc ядра (A-155): ядро импортирует его в `homeassistant.components.go2rtc`,
+      # PHC его не тянет, и без него тесты уходят в importorskip. Пин — из manifest
+      # интеграции `go2rtc` установленного ядра, как у PyAV; импорт сразу после
+      # установки роняет шаг, а не превращает тесты в skip.
+      - name: Install go2rtc-client pinned by HA go2rtc
+        run: |
+          GO2RTC_REQ=$(python -c 'import importlib.util, json, pathlib; m = pathlib.Path(importlib.util.find_spec("homeassistant").origin).parent / "components/go2rtc/manifest.json"; print(next(r for r in json.loads(m.read_text())["requirements"] if r.startswith("go2rtc-client==")))')
+          echo "go2rtc-client из manifest go2rtc: $GO2RTC_REQ"
+          pip install "$GO2RTC_REQ"
+          python -c 'import go2rtc_client'
+
       # Обход PHC 0.13.375 на ядре 2026.12, только то, без чего suite не
       # стартует. Плагин PHC грузится раньше conftest, поэтому обход выполняется
       # до запуска pytest в том же процессе, а не в тестах. Оба обхода уходят,
