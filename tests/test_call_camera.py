@@ -12,7 +12,7 @@ from custom_components.elektronny_gorod.const import (
     CALL_STATE_ERROR,
     EVENT_CALL_STATE,
 )
-from homeassistant.components.camera import CameraEntityFeature
+from homeassistant.components.camera import Camera, CameraEntityFeature
 from homeassistant.core import Event
 
 _CC = "custom_components.elektronny_gorod.call_camera"
@@ -239,7 +239,6 @@ async def test_own_call_without_media_marks_video_unavailable(hass):
     cam = _cam(c, lambda cid: None)
     cam.hass = hass
     cam.async_write_ha_state = MagicMock()
-    cam.async_refresh_providers = AsyncMock()
     cam._warm_up = AsyncMock()
 
     await cam._async_call_started()
@@ -573,10 +572,16 @@ async def test_failed_provider_choice_still_publishes_the_call(hass) -> None:
     cam = _cam(c, lambda cid: None)
     cam.hass = hass
     cam.async_write_ha_state = MagicMock()
-    cam.async_refresh_providers = AsyncMock(side_effect=RuntimeError("go2rtc упал"))
     cam._warm_up = AsyncMock()
 
-    await cam._async_call_started()
+    # Начало звонка уже держит лок и зовёт базовый выбор провайдера мимо
+    # своего `async_refresh_providers`, поэтому ошибка подставляется в базовый.
+    with patch.object(
+        Camera,
+        "async_refresh_providers",
+        AsyncMock(side_effect=RuntimeError("go2rtc упал")),
+    ):
+        await cam._async_call_started()
 
     assert cam.supported_features & CameraEntityFeature.STREAM
     cam.async_write_ha_state.assert_called_once()
