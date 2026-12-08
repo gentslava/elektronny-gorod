@@ -3,6 +3,7 @@
 - **Date:** 2026-06-23
 - **Status:** approved (brainstorming) → к плану реализации
 - **Связь:** [audio-bridge-design.md](audio-bridge-design.md), [call-answer-model.md](call-answer-model.md), ADR-0012 (register-on-ring), audit A-84 (go2rtc config bloat).
+- **Revised 2026-12-08 ([ADR-0018](../../decisions/0018-guest-audio-ws-downlink.md), [A-162](../../audit/project-audit.md)):** в карточке вызова голос гостя больше не идёт внутри видео. Видео `camera.intercom_call` в карточке всегда без звука (muted-автоплей стартует без жеста), голос гостя — отдельная WS-подписка `elektronny_gorod/intercom_downlink` и Web Audio карточки. Звук в самом стриме вызова остаётся для штатного окна камеры и сторонних карточек. Ниже — исходный дизайн «видео + звук в одном плеере».
 
 ## Goal
 

@@ -1,4 +1,4 @@
-Status: Active Owner: Architecture Agent Last reviewed: 2026-11-26 (ServicePipe / WAF error flow synced for A-92)
+Status: Active Owner: Architecture Agent Last reviewed: 2026-12-08 (guest audio over HA WebSocket independent of video, ADR-0018 / A-162; earlier: ServicePipe / WAF error flow synced for A-92)
 
 Source files:
 - `custom_components/elektronny_gorod/__init__.py`
@@ -150,6 +150,7 @@ async_setup_entry:
      restore Store → silent baseline/poll → 5-minute interval; unload отменяет interval
   11. async_register_history_ws_command(hass) — entity-scoped browse старых вызовов
   12. async_register_uplink_ws_command(hass) — WS-команда intercom_uplink (ADR-0013)
+      async_register_downlink_ws_command(hass) — WS-команда intercom_downlink (ADR-0018)
   13. await async_register_uplink_card(hass) — static bundle call/history cards
       (команды и static path идемпотентны, регистрируются один раз на интеграцию)
   14. _migrate_legacy_disabled_state (one-time per entry)
@@ -396,13 +397,20 @@ HA service call lock.unlock
 
   Пользователь «Ответить» → сервис elektronny_gorod.answer
     → DoorbellCallController.answer(call_id)
-      → SipManager.accept(on_downlink)
+      → SipManager.accept(on_downlink = DoorbellCallController._dispatch_downlink)
         → sip/dialog.py build_200_ok (эхо Via/Record-Route) → UDP ответ
         → sip/rtp.py: uplink G.711 + STUN-keepalive (активируют RTP-latching)
-        → downlink: on_downlink(frame) → sip/bridge.py AudioBridge.feed_downlink()
+        → downlink: кадр гостя → каждому приёмнику разговора (ADR-0018):
+          • первый приёмник — sip/bridge.py AudioBridge.feed_downlink() (без go2rtc / мост не поднялся — счётчик кадров)
           → ffmpeg: G.711 → mpegts/aac → HTTP-сервер (порт выбирает ОС, A-160)
           → go2rtc: put_call_stream(eg_intercom_call, [rtsp://127.0.0.1:8554/eg_<camera>#media=video, http://<lan>:<port>])  # только PUT; mpegts моста go2rtc читает сам, Opus для WebRTC — ffmpeg:<камера>#audio=opus go2rtc ядра (A-157)
       → ElektronnyGorodCallCamera.stream_source() → eg_intercom_call → RTSP → HA-native WebRTC → браузер
+          • WS-подписчики: карточка вызова → HA-WS elektronny_gorod/intercom_downlink
+            → downlink_ws: пакеты по 2 кадра (40 мс), JSON-событие с base64 PCMU; конец разговора — {"ended": true}
+            → карточка: DownlinkPlayer — μ-law → Web Audio (AudioBufferSourceNode, запас 80 мс); видео карточки без звука
+
+  Диагностика звонка (карточка, ADR-0018): снимок раз в 2 с и на событиях → сервис system_log.write
+    (logger custom_components.elektronny_gorod.card) — без адресов и идентификаторов
 
   Uplink (говорить гостю, ADR-0013):
     Lovelace-карта getUserMedia → Int16 PCM по HA-WS elektronny_gorod/intercom_uplink
