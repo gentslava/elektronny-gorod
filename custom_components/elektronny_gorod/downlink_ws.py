@@ -8,7 +8,8 @@ ADR-0018. Голос гостя не зависит от видеоплеера:
 2. Подписчик — ещё один приёмник downlink контроллера (`add_downlink_sink`),
    рядом с аудио-мостом go2rtc: мост и AAC-дорожка стрима вызова остаются для
    других поверхностей HA. Мост не поднялся — подписчик всё равно слышит гостя.
-3. Кадры копятся по `_BATCH_FRAMES` и уходят JSON-событием с base64: писатель
+3. Кадры копятся по `_BATCH_FRAMES` (неполный пакет — не дольше
+   `_PARTIAL_DEADLINE_SEC`) и уходят JSON-событием с base64: писатель
    WebSocket в ядре HA шлёт любое исходящее сообщение TEXT-фреймом, бинарного
    исходящего канала у команды нет.
 4. Снятие — unsubscribe/разрыв соединения (`connection.subscriptions[msg_id]`)
@@ -18,6 +19,7 @@ ADR-0018. Голос гостя не зависит от видеоплеера:
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 from collections.abc import Callable
 from typing import Any
@@ -37,6 +39,11 @@ from .uplink_ws import _find_active_controller
 _BATCH_FRAMES = 2
 _SAMPLE_RATE = 8000
 _FRAME_MS = 20
+# Срок неполного пакета, с. RTP домофона ровный (A-158: медиана 20 мс, p95 21 мс),
+# второй кадр приходит через ~20 мс и шлёт пакет по счёту; но разрыв RTP > 40 мс
+# бывает до раза за вызов, и без срока первый кадр ждал бы весь разрыв. 40 мс —
+# два кадра: в ровном потоке срок не срабатывает, при разрыве кадр не застревает.
+_PARTIAL_DEADLINE_SEC = 0.04
 
 
 class _DownlinkSubscription:
@@ -47,14 +54,34 @@ class _DownlinkSubscription:
         self._msg_id = msg_id
         self._buf = bytearray()
         self._frames = 0
+        self._deadline: asyncio.TimerHandle | None = None
 
     @callback
     def feed(self, frame: bytes) -> None:
-        """Кадр гостя → буфер; набралось `_BATCH_FRAMES` — событие карточке."""
+        """Кадр гостя → буфер; набралось `_BATCH_FRAMES` — событие карточке.
+
+        Неполный пакет уходит не позже `_PARTIAL_DEADLINE_SEC` после первого кадра."""
         self._buf += frame
         self._frames += 1
         if self._frames >= _BATCH_FRAMES:
             self._flush()
+        elif self._deadline is None:
+            self._deadline = asyncio.get_running_loop().call_later(
+                _PARTIAL_DEADLINE_SEC, self._flush
+            )
+
+    @callback
+    def close(self) -> None:
+        """Подписку сняли (unsubscribe, разрыв): неполный пакет не отправлять."""
+        self._cancel_deadline()
+        self._buf = bytearray()
+        self._frames = 0
+
+    @callback
+    def _cancel_deadline(self) -> None:
+        if self._deadline is not None:
+            self._deadline.cancel()
+            self._deadline = None
 
     @callback
     def end(self) -> None:
@@ -66,6 +93,7 @@ class _DownlinkSubscription:
 
     @callback
     def _flush(self) -> None:
+        self._cancel_deadline()
         if not self._buf:
             return
         data = base64.b64encode(self._buf).decode("ascii")
@@ -105,8 +133,14 @@ def ws_intercom_downlink(
     remove: Callable[[], None] = controller.add_downlink_sink(
         subscription.feed, on_end=subscription.end
     )
+
+    @callback
+    def _unsubscribe() -> None:
+        remove()
+        subscription.close()
+
     # Снятие при unsubscribe команды и при разрыве соединения — силами HA.
-    connection.subscriptions[msg["id"]] = remove
+    connection.subscriptions[msg["id"]] = _unsubscribe
     connection.send_result(msg["id"])
     LOGGER.debug("intercom_downlink: подписка на голос гостя (msg_id=%s)", msg["id"])
 

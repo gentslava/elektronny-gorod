@@ -41,6 +41,24 @@ export interface WatchedVideo {
   currentTime: number;
   muted: boolean;
   play: () => Promise<void> | void;
+  /** Счётчик показанных кадров (Media Playback Quality), если браузер его ведёт. */
+  getVideoPlaybackQuality?: () => { totalVideoFrames: number };
+}
+
+/** Что сторож знает о видео: идёт ли и можно ли это измерить. */
+export interface VideoProgress {
+  live: boolean;
+  /** false — картинка без `<video>` (MJPEG-`img` плеера HA): прогресс не измерить. */
+  measurable: boolean;
+}
+
+function videoFrames(v: WatchedVideo): number | undefined {
+  try {
+    const q = v.getVideoPlaybackQuality?.();
+    return typeof q?.totalVideoFrames === "number" ? q.totalVideoFrames : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** `HTMLMediaElement.HAVE_CURRENT_DATA`: кадр есть (после `loadeddata`). */
@@ -51,6 +69,15 @@ const WATCH_INTERVAL_MS = 1000;
 function errName(err: unknown): string {
   const name = err && typeof err === "object" && "name" in err ? (err as { name: unknown }).name : undefined;
   return typeof name === "string" && /^[A-Za-z]{1,40}$/.test(name) ? name : "Error";
+}
+
+/** Есть ли `img` под корнем, включая открытые shadow root (MJPEG плеера HA). */
+function hasImage(root: ParentNode): boolean {
+  if (root.querySelector("img")) return true;
+  for (const el of root.querySelectorAll("*")) {
+    if (el.shadowRoot && hasImage(el.shadowRoot)) return true;
+  }
+  return false;
 }
 
 /** Все `<video>` под корнем, включая открытые shadow root вложенных плееров. */
@@ -64,11 +91,13 @@ export function findVideos(root: ParentNode): HTMLVideoElement[] {
 
 /**
  * Сторож кадров (чистая логика — юнит-тест). `tick` будит паузу после
- * `loadeddata` и отвечает, идёт ли видео: хоть одно не на паузе и его
- * currentTime вырос с прошлого тика.
+ * `loadeddata` и отвечает, идёт ли видео: хоть одно не на паузе и у него
+ * прибавились показанные кадры. `currentTime` MediaStream растёт и при замёрзшем
+ * видео, пока идёт звуковая дорожка, поэтому он — только запасной признак для
+ * браузера, который кадры не считает (счётчик стоит на нуле).
  */
 export class VideoWatch {
-  private _last = new WeakMap<WatchedVideo, number>();
+  private _last = new WeakMap<WatchedVideo, { t: number; f: number | undefined }>();
 
   /** `onEvent` — для диагностики звонка: `play_nudge`, `play_err_<имя ошибки>`. */
   constructor(private readonly _onEvent: (name: string) => void = () => {}) {}
@@ -88,8 +117,11 @@ export class VideoWatch {
         }
       }
       const prev = this._last.get(v);
-      this._last.set(v, v.currentTime);
-      if (!v.paused && prev !== undefined && v.currentTime > prev) advancing = true;
+      const frames = videoFrames(v);
+      this._last.set(v, { t: v.currentTime, f: frames });
+      if (v.paused || prev === undefined) continue;
+      const counted = frames !== undefined && prev.f !== undefined && (frames > 0 || prev.f > 0);
+      if (counted ? frames > prev.f! : v.currentTime > prev.t) advancing = true;
     }
     return advancing;
   }
@@ -113,6 +145,7 @@ export class EgCallVideo extends LitElement {
   );
   private _watchTimer?: number;
   private _live = false;
+  private _measurable = true;
 
   public override connectedCallback(): void {
     super.connectedCallback();
@@ -124,18 +157,22 @@ export class EgCallVideo extends LitElement {
     super.disconnectedCallback();
     if (this._watchTimer) clearInterval(this._watchTimer);
     this._watchTimer = undefined;
-    this._setLive(false);
+    this._setLive(false, true);
   }
 
   private _checkVideo(): void {
     const playing = this._provider === "ha" || this._provider === "webrtc";
-    this._setLive(playing && this._watch.tick(findVideos(this.renderRoot)));
+    const videos = findVideos(this.renderRoot);
+    // Нет `<video>`, но есть `img` — плеер HA показывает MJPEG: кадры не измерить.
+    const measurable = videos.length > 0 || !hasImage(this.renderRoot);
+    this._setLive(playing && this._watch.tick(videos), measurable);
   }
 
-  private _setLive(live: boolean): void {
-    if (live === this._live) return;
+  private _setLive(live: boolean, measurable: boolean): void {
+    if (live === this._live && measurable === this._measurable) return;
     this._live = live;
-    this.dispatchEvent(new CustomEvent("video-live", { detail: { live }, bubbles: true, composed: true }));
+    this._measurable = measurable;
+    this.dispatchEvent(new CustomEvent<VideoProgress>("video-live", { detail: { live, measurable }, bubbles: true, composed: true }));
   }
 
   private async _resolveProvider(): Promise<void> {
@@ -162,7 +199,7 @@ export class EgCallVideo extends LitElement {
     if (changed.has("entity")) {
       // Другая камера — другое видео: LIVE заново по её кадрам.
       this._watch.reset();
-      this._setLive(false);
+      this._setLive(false, true);
     }
     if (this._provider === "webrtc") this._syncWebrtc(changed);
   }

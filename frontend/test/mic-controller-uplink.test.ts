@@ -317,6 +317,31 @@ describe("MicController: один владелец запуска захвата
     expect(conn.socket!.sent.map((f) => f[0])).toEqual([1]);
   });
 
+  it("stop() во время ожидания подписки освобождает дорожку и контекст сразу, не дожидаясь ответа", async () => {
+    const reply = deferred();
+    conn.replies = [() => reply.promise];
+    const started = mic.start();
+    await flush(); // getUserMedia отдал дорожку, подписка в полёте
+    expect(tracks).toHaveLength(1);
+
+    mic.stop();
+    expect(tracks[0].stopped).toBe(true);
+    expect(contexts.every((c) => c.closed)).toBe(true);
+    reply.resolve({ handler_id: 1 });
+    await started;
+  });
+
+  it("отказ до первого await (нет getUserMedia) — карточка узнаёт, что запуск кончился", async () => {
+    vi.stubGlobal("navigator", {});
+    const seen: boolean[] = [];
+    const m = new MicController(() => conn as never, () => seen.push(m.engaged));
+    await m.start();
+    await flush();
+    expect(m.engaged).toBe(false);
+    expect(seen[seen.length - 1]).toBe(false);
+    expect(m.lastError).not.toBe("");
+  });
+
   it("R2: два start() до ответа подписки — один захват и одна подписка; stop() глушит всё", async () => {
     const reply = deferred();
     conn.replies = [() => reply.promise, 2];

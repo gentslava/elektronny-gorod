@@ -7,6 +7,7 @@ downlink контроллера вызова. Контроллер настоя�
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import errno
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -14,6 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from custom_components.elektronny_gorod.const import DOMAIN
 from custom_components.elektronny_gorod.downlink_ws import (
     _BATCH_FRAMES,
+    _PARTIAL_DEADLINE_SEC,
     async_register_downlink_ws_command,
     ws_intercom_downlink,
 )
@@ -258,6 +260,64 @@ async def test_next_call_does_not_inherit_subscribers():
     c._dispatch_downlink(_F2)
 
     assert _events(conn) == [{"ended": True}]
+
+
+async def test_partial_batch_flushes_after_deadline_on_rtp_gap():
+    """Разрыв RTP: одиночный кадр уходит по сроку, а не ждёт следующего кадра."""
+    c = _controller()
+    await _answered(c)
+    conn = _connection()
+    _subscribe(_hass_with(c), conn)
+
+    c._dispatch_downlink(_F1)
+    conn.send_message.assert_not_called()
+    await asyncio.sleep(_PARTIAL_DEADLINE_SEC * 2)
+    assert _audio(conn) == _F1
+
+    c._dispatch_downlink(_F2)  # после разрыва поток снова пакетами по счёту
+    c._dispatch_downlink(_F3)
+    assert _audio(conn) == _F1 + _F2 + _F3
+    assert len(_events(conn)) == 2
+
+
+async def test_full_batch_cancels_deadline():
+    c = _controller()
+    await _answered(c)
+    conn = _connection()
+    _subscribe(_hass_with(c), conn)
+
+    c._dispatch_downlink(_F1)
+    c._dispatch_downlink(_F2)
+    await asyncio.sleep(_PARTIAL_DEADLINE_SEC * 2)
+    assert len(_events(conn)) == 1  # срок не отправил пустой или повторный пакет
+
+
+async def test_unsubscribe_cancels_partial_batch():
+    c = _controller()
+    await _answered(c)
+    conn = _connection()
+    _subscribe(_hass_with(c), conn)
+
+    c._dispatch_downlink(_F1)
+    conn.subscriptions[5]()
+    await asyncio.sleep(_PARTIAL_DEADLINE_SEC * 2)
+    conn.send_message.assert_not_called()
+
+
+async def test_call_end_flushes_partial_once():
+    c = _controller()
+    await _answered(c)
+    conn = _connection()
+    _subscribe(_hass_with(c), conn)
+
+    c._dispatch_downlink(_F1)
+    c._schedule_audio_cleanup()
+    await asyncio.sleep(_PARTIAL_DEADLINE_SEC * 2)
+    assert _events(conn) == [
+        {"codec": "PCMU", "sample_rate": 8000, "frame_ms": 20,
+         "data": base64.b64encode(_F1).decode("ascii")},
+        {"ended": True},
+    ]
 
 
 def test_register_command_once():

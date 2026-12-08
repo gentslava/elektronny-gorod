@@ -85,6 +85,26 @@ describe("VideoWatch: LIVE только когда видео идёт (A-162)",
     expect(w.tick([webrtc, hls])).toBe(true);
   });
 
+  it("кадры стоят, а currentTime растёт (звук MediaStream идёт) — не LIVE", () => {
+    const w = new VideoWatch();
+    let frames = 120;
+    const v = video({ currentTime: 5, getVideoPlaybackQuality: () => ({ totalVideoFrames: frames }) });
+    w.tick([v]);
+    v.currentTime = 6; // время идёт, кадров нет
+    expect(w.tick([v])).toBe(false);
+    frames = 145;
+    v.currentTime = 7;
+    expect(w.tick([v])).toBe(true);
+  });
+
+  it("браузер не считает кадры (счётчик 0) — признак currentTime", () => {
+    const w = new VideoWatch();
+    const v = video({ currentTime: 1, getVideoPlaybackQuality: () => ({ totalVideoFrames: 0 }) });
+    w.tick([v]);
+    v.currentTime = 2;
+    expect(w.tick([v])).toBe(true);
+  });
+
   it("reset — новое видео сравнивается заново", () => {
     const w = new VideoWatch();
     const v = video({ currentTime: 1 });

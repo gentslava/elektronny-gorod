@@ -172,6 +172,7 @@ describe("CallDiagnostics: частота, склейка, остановка", 
     let release!: () => void;
     collect.mockImplementationOnce(() => new Promise((r) => (release = () => r({ ph: "active" }))));
     diag.start("start"); // первый снимок ждёт сбора
+    await advance(0);
     diag.cancel();
     release();
     await advance(5000);
@@ -187,10 +188,46 @@ describe("CallDiagnostics: частота, склейка, остановка", 
     let release!: () => void;
     collect.mockImplementationOnce(() => new Promise((r) => (release = () => r({ ph: "ended" }))));
     diag.stop("phase_ended");
+    await advance(0); // последний снимок уже собирается
     diag.cancel();
     release();
     await advance(0);
     expect(sent).toHaveLength(1); // только стартовый
+  });
+
+  it("cancel в том же стеке, что stop, гасит ещё не начатый последний снимок", async () => {
+    diag.start("start");
+    await advance(0);
+    diag.stop("phase_ended");
+    diag.cancel();
+    await advance(0);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("событие, ждущее срока, не даёт второй записи, если его отправил тик", async () => {
+    diag.start("start"); // запись 1 в 0 мс
+    await advance(1500);
+    diag.event("a"); // запись 2 в 1500 мс
+    await advance(100);
+    diag.event("b"); // срок на 2000 мс
+    await advance(400); // в 2000 мс тик забирает «b»
+    await advance(100);
+    expect(parsed().map((p) => p.ev)).toEqual([["start"], ["a"], ["b"]]);
+  });
+
+  it("последняя запись stop() остаётся последней, даже если прежний снимок ещё собирается", async () => {
+    let release!: () => void;
+    collect.mockImplementationOnce(() => ({ ph: "active" }));
+    collect.mockImplementationOnce(() => new Promise((r) => (release = () => r({ ph: "active", rtc: {} }))));
+    diag.start("start");
+    await advance(2000); // тиковый снимок ждёт getStats
+    diag.stop("phase_ended");
+    await advance(0);
+    release();
+    await advance(0);
+    const events = parsed().map((p) => p.ev);
+    expect(events[events.length - 1]).toEqual(["phase_ended"]);
+    expect(parsed().map((p) => p.seq)).toEqual([1, 2, 3]);
   });
 
   it("ошибка сбора и отправки не ломает репортёр", async () => {

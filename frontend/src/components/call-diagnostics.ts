@@ -238,6 +238,9 @@ export class CallDiagnostics {
   private _t0 = 0;
   // Эпоха записи: cancel() её меняет, и снимок, собиравшийся до отмены, не уходит.
   private _epoch = 0;
+  // Записи идут строго по очереди: снимок, ждущий getStats, не обгонит следующий,
+  // и последняя запись `stop()` остаётся последней в журнале.
+  private _chain: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly _collect: () => Promise<Record<string, unknown>> | Record<string, unknown>,
@@ -305,14 +308,20 @@ export class CallDiagnostics {
   }
 
   private _flush(): void {
+    // Пакет событий мог ждать своего срока, а его уже отправил тик или stop().
+    if (this._flushTimer) clearTimeout(this._flushTimer);
+    this._flushTimer = undefined;
     const events = this._pending;
     this._pending = [];
     this._lastSent = this._now();
-    void this._emit(events, ++this._seq, (this._lastSent - this._t0) / 1000);
+    const seq = ++this._seq;
+    const t = (this._lastSent - this._t0) / 1000;
+    const epoch = this._epoch; // запись принадлежит эпохе, в которой её поставили в очередь
+    this._chain = this._chain.then(() => this._emit(events, seq, t, epoch));
   }
 
-  private async _emit(events: string[], seq: number, t: number): Promise<void> {
-    const epoch = this._epoch;
+  private async _emit(events: string[], seq: number, t: number, epoch: number): Promise<void> {
+    if (epoch !== this._epoch) return;
     let data: Record<string, unknown>;
     try {
       data = await this._collect();

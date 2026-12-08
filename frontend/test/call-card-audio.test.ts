@@ -95,10 +95,14 @@ class FakeSocket {
 class FakeConn {
   public socket = new FakeSocket();
   public readonly downlink: { msg: unknown }[] = [];
+  /** Сколько раз карточка сняла подписку голоса гостя. */
+  public downlinkUnsubs = 0;
   public readonly uplink: { resolve: (v: { handler_id: number }) => void }[] = [];
   public subscribeMessage = async (_cb: unknown, msg: unknown): Promise<() => Promise<void>> => {
     this.downlink.push({ msg });
-    return async () => undefined;
+    return async () => {
+      this.downlinkUnsubs++;
+    };
   };
   public sendMessagePromise = (): Promise<unknown> =>
     new Promise((resolve) => this.uplink.push({ resolve }));
@@ -114,10 +118,10 @@ let conn: FakeConn;
 let logs: Record<string, unknown>[];
 let tracks: { stopped: boolean; stop: () => void }[];
 
-function hass(phase: string, calls: string[] = []): unknown {
+function hass(phase: string, calls: string[] = [], features = 2): unknown {
   return {
     states: {
-      [CALL_CAM]: { entity_id: CALL_CAM, state: "idle", attributes: { supported_features: 2 } },
+      [CALL_CAM]: { entity_id: CALL_CAM, state: "idle", attributes: { supported_features: features } },
       [SENSOR]: { entity_id: SENSOR, state: phase, attributes: { intercom_name: "Test", call_id: "c1" } },
     },
     connection: conn,
@@ -244,8 +248,10 @@ describe("голос гостя отдельно от видео (ADR-0018)", ()
 
   it("после отбоя подписка снята, звук усыплён", async () => {
     await mount("active");
+    expect(conn.downlinkUnsubs).toBe(0);
     card!.hass = hass("ended");
     await flush();
+    expect(conn.downlinkUnsubs).toBe(1);
     expect(FakeAudioContext.all[0].state).toBe("suspended");
   });
 });
@@ -280,6 +286,52 @@ describe("LIVE только по идущим кадрам (A-162)", () => {
     },
     10000,
   );
+});
+
+describe("ревью CodeRabbit PR #138", () => {
+  it(
+    "MJPEG-плеер (img без video): ни LIVE, ни вечной «Загрузки видео…»",
+    async () => {
+      await mount("active");
+      const stage = find(card!.shadowRoot!, "eg-call-stage")!;
+      const player = find(card!.shadowRoot!, "ha-camera-stream") as FakeCameraStream;
+      player.shadowRoot!.replaceChildren(document.createElement("img"));
+      await new Promise((r) => setTimeout(r, 1200));
+      expect(stage.shadowRoot!.querySelector(".live")).toBeNull();
+      expect(stage.shadowRoot!.querySelector(".chip.pending")).toBeNull();
+    },
+    10000,
+  );
+
+  it("звук заблокирован, видео ещё нет («Загрузка видео…») — CTA есть и будит голос гостя", async () => {
+    FakeAudioContext.allowResume = false;
+    card = document.createElement("eg-intercom-call-card") as Card;
+    card.setConfig({ camera: CALL_CAM, call_state: SENSOR, mic_autostart: false });
+    card.hass = hass("active", [], 0); // STREAM ещё не опубликован
+    document.body.append(card);
+    await flush();
+    const stage = find(card.shadowRoot!, "eg-call-stage")!;
+    expect(stage.shadowRoot!.querySelector(".fallback")).not.toBeNull();
+    expect(stage.shadowRoot!.querySelector(".cta")).not.toBeNull();
+
+    FakeAudioContext.allowResume = true;
+    (stage.shadowRoot!.querySelector("button.tap") as HTMLButtonElement).click();
+    await flush();
+    expect(FakeAudioContext.all[0].state).toBe("running");
+    expect(stage.shadowRoot!.querySelector(".cta")).toBeNull();
+  });
+});
+
+describe("микрофон на HTTP (ревью CodeRabbit PR #138)", () => {
+  it("тап «Нет доступа» без getUserMedia — подсказка про HTTPS остаётся", async () => {
+    Object.defineProperty(window, "isSecureContext", { configurable: true, value: false });
+    vi.stubGlobal("navigator", {});
+    await mount("active");
+    expect(find(card!.shadowRoot!, ".mic-banner")).toBeDefined();
+    button(s.action.micNoAccess)!.click();
+    await flush();
+    expect(find(card!.shadowRoot!, ".mic-banner")).toBeDefined();
+  });
 });
 
 describe("один владелец захвата микрофона через настоящую кнопку (ревью A-161)", () => {

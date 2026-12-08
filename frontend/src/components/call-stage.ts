@@ -111,35 +111,41 @@ export class EgCallStage extends LitElement {
   /** Язык (ru/en) — прокидывается картой. */
   @property() public uiLang: Lang = "ru";
 
-  /** Сторож eg-call-video: видео действительно идёт (currentTime растёт). */
+  /** Сторож eg-call-video: видео действительно идёт (прибавляются кадры). */
   @state() private _videoLive = false;
+  /** Прогресс видео измерим (есть `<video>`); MJPEG-`img` — ни LIVE, ни «Загрузка». */
+  @state() private _videoMeasurable = true;
 
   private _unmute = (): void => {
     this.dispatchEvent(new CustomEvent("unmute", { bubbles: true, composed: true }));
   };
 
-  private _onVideoLive = (e: CustomEvent<{ live: boolean }>): void => {
+  private _onVideoLive = (e: CustomEvent<{ live: boolean; measurable?: boolean }>): void => {
     this._videoLive = e.detail.live;
+    this._videoMeasurable = e.detail.measurable !== false;
   };
 
   protected override willUpdate(changed: PropertyValues): void {
     // Плеер снят или камера другая — прежних кадров больше нет.
     if (changed.has("entity") || pickStageContent(this.stageState) !== "video") {
       this._videoLive = false;
+      this._videoMeasurable = true;
     }
   }
 
   protected override render(): TemplateResult {
     const s = t(this.uiLang);
     const content = pickStageContent(this.stageState);
+    // CTA звука и над заглушками: голос гостя не зависит от видео, и без картинки
+    // его тоже бывает нужно разбудить касанием.
     if (content === "placeholder-pending") {
-      return this._placeholder("loader-circle", "muted", t(this.uiLang).video.loading, "");
+      return html`${this._placeholder("loader-circle", "muted", t(this.uiLang).video.loading, "")}${this._audioCta()}`;
     }
     if (content === "placeholder-camera") {
-      return this._placeholder("video-off", "muted", s.stage.cameraOff.title, s.stage.cameraOff.sub);
+      return html`${this._placeholder("video-off", "muted", s.stage.cameraOff.title, s.stage.cameraOff.sub)}${this._audioCta()}`;
     }
     if (content === "placeholder-connection") {
-      return this._placeholder("wifi-off", "err", s.stage.connectionLost.title, s.stage.connectionLost.sub);
+      return html`${this._placeholder("wifi-off", "err", s.stage.connectionLost.title, s.stage.connectionLost.sub)}${this._audioCta()}`;
     }
     return html`
       ${content === "video"
@@ -153,21 +159,26 @@ export class EgCallStage extends LitElement {
       <div class="top">
         ${this.live && this._videoLive
           ? html`<span class="live"><span class="live-dot" aria-hidden="true"></span>LIVE</span>`
-          : this.live
+          : this.live && this._videoMeasurable
             ? html`<span class="chip pending"><eg-icon class="spin" name="loader-circle"></eg-icon>${s.video.loading}</span>`
             : nothing}
         ${this.soundOff
           ? html`<span class="chip"><eg-icon name="volume-x"></eg-icon>${s.stage.soundOffChip}</span>`
           : nothing}
       </div>
-      ${this.audioBlocked
-        ? html`
-            <button class="tap" @click=${this._unmute} aria-label=${s.stage.unmuteAria}></button>
-            <span class="cta" aria-hidden="true">
-              <eg-icon name="volume-x"></eg-icon>${s.stage.unmuteCta}
-            </span>
-          `
-        : nothing}
+      ${this._audioCta()}
+    `;
+  }
+
+  /** Звук гостя заблокирован: CTA внизу и прозрачный tap-слой поверх всей области. */
+  private _audioCta(): TemplateResult | typeof nothing {
+    if (!this.audioBlocked) return nothing;
+    const s = t(this.uiLang);
+    return html`
+      <button class="tap" @click=${this._unmute} aria-label=${s.stage.unmuteAria}></button>
+      <span class="cta" aria-hidden="true">
+        <eg-icon name="volume-x"></eg-icon>${s.stage.unmuteCta}
+      </span>
     `;
   }
 

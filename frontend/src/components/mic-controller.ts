@@ -70,7 +70,7 @@ interface AudioCtxRefs {
   src: MediaStreamAudioSourceNode;
 }
 
-/** Освободить захват (в т.ч. частично собранный незавершённым запуском). */
+/** Освободить захват (в т.ч. частично собранный незавершённым запуском). Идемпотентно. */
 function releaseCapture(c: Partial<AudioCtxRefs>): void {
   try {
     if (c.node) {
@@ -87,10 +87,14 @@ function releaseCapture(c: Partial<AudioCtxRefs>): void {
     /* ignore */
   }
   try {
-    void c.ac?.close();
+    c.ac?.close().catch(() => undefined);
   } catch {
     /* ignore */
   }
+  c.node = undefined;
+  c.src = undefined;
+  c.stream = undefined;
+  c.ac = undefined;
 }
 
 /** Управляет захватом микрофона и его отправкой в HA. Без Lit — реюзабельно/тестируемо. */
@@ -117,6 +121,9 @@ export class MicController {
   // start() во время запуска возвращает тот же промис: второго захвата нет.
   private _run?: object;
   private _starting?: Promise<void>;
+  // Ресурсы незавершённого запуска (дорожка, AudioContext): stop() освобождает их
+  // сразу, не дожидаясь, пока запуск дождётся ответа подписки или worklet-а.
+  private _startRes?: Partial<AudioCtxRefs>;
 
   // Persisted-флаг «на этом origin микрофон уже успешно разрешали» — снимает
   // необходимость ручного тапа на каждый звонок, когда Permissions API упорно
@@ -190,7 +197,11 @@ export class MicController {
     this._sent = 0;
     this._emit("ul_start");
     const starting = this._start(run).finally(() => {
-      if (this._starting === starting) this._starting = undefined;
+      if (this._starting !== starting) return;
+      this._starting = undefined;
+      // Запуск закончился (в т.ч. отказом до первого await): кнопка и баннер
+      // должны увидеть, что микрофон больше не «запускается».
+      this._onChange();
     });
     this._starting = starting;
     this._onChange(); // кнопка сразу «включён»: второй тап выключает
@@ -207,24 +218,24 @@ export class MicController {
       this._fail("микрофон недоступен (нужен HTTPS-origin)");
       return;
     }
-    // Ресурсы этого запуска: при отмене (stop() во время await) их освобождает
-    // сам запуск — stop() о них ещё не знает.
-    let stream: MediaStream | undefined;
-    let ac: AudioContext | undefined;
-    let node: AudioWorkletNode | undefined;
-    let src: MediaStreamAudioSourceNode | undefined;
+    // Ресурсы этого запуска видны и stop() (`_startRes`): выключение освобождает
+    // дорожку сразу. Полученное уже после отмены освобождает сам запуск.
+    const res: Partial<AudioCtxRefs> = {};
+    this._startRes = res;
     const cancelled = (): boolean => {
       if (this._run === run) return false;
-      releaseCapture({ ac, stream, node, src });
+      releaseCapture(res);
       return true;
     };
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
+      const stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
+      res.stream = stream;
       if (cancelled()) return;
       const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      ac = new Ctor();
+      const ac = new Ctor();
+      res.ac = ac;
       const sampleRate = ac.sampleRate;
 
       // Переподписка посреди разговора могла начаться до stop() — дождёмся её,
@@ -247,13 +258,15 @@ export class MicController {
       await ac.audioWorklet.addModule(this._workletUrl());
       if (cancelled()) return;
       const capture = new AudioWorkletNode(ac, "eg-pcm-int16", { numberOfOutputs: 0 });
-      node = capture;
+      res.node = capture;
       capture.port.onmessage = (e: MessageEvent<Int16Array>) => {
         this._sendFrame(e.data, sampleRate, capture);
       };
-      src = ac.createMediaStreamSource(stream);
+      const src = ac.createMediaStreamSource(stream);
+      res.src = src;
       src.connect(capture);
 
+      if (this._startRes === res) this._startRes = undefined; // владелец теперь _ctx
       this._ctx = { ac, stream, node: capture, src };
       this._emit("ul_on");
       this.active = true;
@@ -262,7 +275,7 @@ export class MicController {
       this._onChange();
     } catch (err) {
       if (cancelled()) return;
-      releaseCapture({ ac, stream, node, src });
+      releaseCapture(res);
       this._fail(errorText(err));
     }
   }
@@ -271,6 +284,8 @@ export class MicController {
     if (this.engaged) this._emit("ul_stop");
     this._run = undefined; // незавершённый запуск больше не владелец
     this._starting = undefined;
+    if (this._startRes) releaseCapture(this._startRes);
+    this._startRes = undefined;
     const c = this._ctx;
     if (c) releaseCapture(c);
     this._ctx = undefined;
