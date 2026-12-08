@@ -124,6 +124,10 @@ export class EgIntercomCallCard extends LitElement {
   private _doorbells: DoorbellCfg[] = [];
   private _openAction: OpenAction = "hold";
   private _prevKey = ""; // "<call_state>|<phase>" активного домофона — для детекта переходов
+  /** Карточку отсоединяли: при возврате согласовать звук, таймеры и диагностику с фазой. */
+  private _detached = false;
+  /** Поколение входа в разговор: выход из него и отсоединение отменяют продолжение `_enterActive`. */
+  private _activeGen = 0;
   private _tick?: number;
   private _errHide?: number;
   private _openReset?: number;
@@ -162,7 +166,12 @@ export class EgIntercomCallCard extends LitElement {
     }
     this._config = config;
     this._doorbells = list;
-    if (config.diagnostics !== false && typeof window !== "undefined") installPeerConnectionTracker();
+    if (config.diagnostics === false) {
+      // Выключили посреди звонка — запись прекращается сразу, без последнего снимка.
+      this._diagStop("", false);
+    } else if (typeof window !== "undefined") {
+      installPeerConnectionTracker();
+    }
     this._openAction = resolveOpenAction(config.open_action, isCoarsePointer());
   }
 
@@ -174,8 +183,24 @@ export class EgIntercomCallCard extends LitElement {
     return { camera: "", doorbells: [{ call_state: "", doorbell_camera: "", lock: "" }] };
   }
 
+  /**
+   * HA (`hui-card`, `hui-conditional-base`) скрывает карточку `removeChild` и
+   * показывает тот же элемент `appendChild`. На отсоединении звук, микрофон и
+   * диагностика снимаются; на возврате — поднимаются заново по текущей фазе.
+   */
+  public override connectedCallback(): void {
+    super.connectedCallback();
+    if (!this._detached) return;
+    this._detached = false;
+    if (this._endedEntity) this._clearEnded(); // таймер удержания «завершён» снят при уходе
+    this._prevKey = "";
+    this._syncPhase(true);
+  }
+
   public override disconnectedCallback(): void {
     super.disconnectedCallback();
+    this._detached = true;
+    this._activeGen++; // недождавшийся вход в разговор не запустит микрофон у снятой карточки
     this._diagStop("card_removed");
     this._mic.stop();
     this._downlink.dispose();
@@ -255,11 +280,16 @@ export class EgIntercomCallCard extends LitElement {
         this._clearEnded();
       }
     }
+    this._syncPhase(false);
+  }
+
+  /** Фаза сменилась (или карточку вернули, `resume`) — согласовать звук и таймеры. */
+  private _syncPhase(resume: boolean): void {
     const a = this._active;
     const key = a ? `${a.call_state}|${this._phase}` : "idle";
     if (key !== this._prevKey) {
-      this._onPhase(this._phase, a);
       this._prevKey = key;
+      this._onPhase(this._phase, a, resume);
     }
   }
 
@@ -288,12 +318,12 @@ export class EgIntercomCallCard extends LitElement {
     return this._mmss(Math.max(0, Math.floor((Date.now() - start) / 1000)));
   }
 
-  private _onPhase(phase: CallPhase, active: DoorbellCfg | undefined): void {
+  private _onPhase(phase: CallPhase, active: DoorbellCfg | undefined, resume = false): void {
     if (phase === "active") this._diagStart("phase_active");
     else if (phase === "connecting") this._diagEvent("phase_connecting");
     else if (phase !== "ringing") this._diagStop(`phase_${phase}`);
     if (phase === "active") {
-      void this._enterActive();
+      void this._enterActive(resume);
     } else if (phase === "ringing") {
       this._ringingSince = Date.now();
       this._startTick(); // тикаем для отсчёта окна ответа
@@ -308,24 +338,29 @@ export class EgIntercomCallCard extends LitElement {
     }
   }
 
-  private async _enterActive(): Promise<void> {
-    this._muted = false;
+  /** Вход в разговор. `resume` — карточку вернули посреди разговора: выбор «Звук» сохраняется. */
+  private async _enterActive(resume = false): Promise<void> {
+    const gen = ++this._activeGen;
+    // Продолжение после await годно, только пока это тот же вход в разговор у
+    // присоединённой карточки: иначе микрофон запустился бы у снятого элемента.
+    const current = (): boolean => gen === this._activeGen && this.isConnected && this._phase === "active";
+    if (!resume) this._muted = false;
     // Голос гостя — отдельной подпиской, а не из видео. Компактный превью молчит,
     // как и раньше: рядом обычно полная карточка, двойной звук не нужен.
     if (this._config.layout !== "compact") {
-      this._downlink.setMuted(false);
+      this._downlink.setMuted(this._muted);
       void this._downlink.start();
     }
     this._startTick();
     if (this._config.mic === false) return; // микрофон отключён конфигом — не захватываем (privacy)
     this._micPerm = await this._mic.queryPermission();
-    // фаза могла смениться за время await (active → ended/idle) — не стартуем мик задним числом
-    if (this._phase !== "active") return;
+    if (!current()) return;
     const autoStart =
       this._config.mic_autostart !== false
       && shouldAutoStartMic(this._micPerm, this._mic.secure, this._mic.hasGrantedBefore());
     if (autoStart) {
       await this._mic.start();
+      if (!current()) return;
       // permission-статус мог стать «granted» после успешного захвата — обновим
       // для корректного скрытия баннера/индикатора.
       this._micPerm = await this._mic.queryPermission();
@@ -333,6 +368,7 @@ export class EgIntercomCallCard extends LitElement {
   }
 
   private _exitActive(): void {
+    this._activeGen++;
     this._mic.stop();
     this._downlink.stop();
     this._stopTick();
@@ -660,9 +696,11 @@ export class EgIntercomCallCard extends LitElement {
     if (this._diagEnabled) this._diag.event(event);
   }
 
-  private _diagStop(event: string): void {
+  /** Конец диагностики: `final` — с последним снимком, иначе (опцию выключили) — сразу тишина. */
+  private _diagStop(event: string, final = true): void {
     if (!this._diag.running) return;
-    this._diag.stop(event);
+    if (final) this._diag.stop(event);
+    else this._diag.cancel();
     this._downlink.onEvent = undefined;
     this._mic.onEvent = undefined;
     this._diagConn?.removeEventListener?.("ready", this._onDiagWsReady);

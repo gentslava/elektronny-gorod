@@ -182,10 +182,13 @@ const PC_REGISTRY = "__egCallPeerConnections";
 type PcRegistry = Set<WeakRef<RTCPeerConnection>>;
 
 /**
- * Запомнить RTCPeerConnection, которые страница создаёт дальше (подкласс того же
- * конструктора: instanceof и прототип прежние). Плеер HA свой peer connection не
- * отдаёт, а связать его с `<video>` можно только по общим трекам — без полей
- * компонентов HA. Ставится один раз на страницу и только при включённой диагностике.
+ * Запомнить RTCPeerConnection, которые страница создаёт дальше: глобальный
+ * конструктор заменяется подклассом исходного (`instanceof` исходного сохраняется,
+ * медиаметоды не переопределены). Плеер HA свой peer connection не отдаёт, а связать
+ * его с `<video>` можно только по общим трекам — без полей компонентов HA. Ставится
+ * один раз на страницу при первой карточке с включённой диагностикой и живёт до
+ * перезагрузки страницы: снимать общий хук нельзя, пока им могут пользоваться
+ * другие карточки и чужие обёртки. Сам он ничего не отправляет — только WeakRef.
  */
 export function installPeerConnectionTracker(win: Window = window): void {
   const w = win as unknown as Record<string, unknown>;
@@ -233,6 +236,8 @@ export class CallDiagnostics {
   private _lastSent = Number.NEGATIVE_INFINITY;
   private _seq = 0;
   private _t0 = 0;
+  // Эпоха записи: cancel() её меняет, и снимок, собиравшийся до отмены, не уходит.
+  private _epoch = 0;
 
   constructor(
     private readonly _collect: () => Promise<Record<string, unknown>> | Record<string, unknown>,
@@ -284,6 +289,16 @@ export class CallDiagnostics {
     this._flush();
   }
 
+  /** Выключить без последнего снимка: опцию `diagnostics` сняли посреди звонка. */
+  public cancel(): void {
+    if (this._timer) clearInterval(this._timer);
+    this._timer = undefined;
+    if (this._flushTimer) clearTimeout(this._flushTimer);
+    this._flushTimer = undefined;
+    this._pending = [];
+    this._epoch++;
+  }
+
   private _tick(): void {
     if (this._now() - this._lastSent < this._opts.minGapMs) return;
     this._flush();
@@ -297,12 +312,14 @@ export class CallDiagnostics {
   }
 
   private async _emit(events: string[], seq: number, t: number): Promise<void> {
+    const epoch = this._epoch;
     let data: Record<string, unknown>;
     try {
       data = await this._collect();
     } catch {
       data = { collect_error: true };
     }
+    if (epoch !== this._epoch) return;
     const snapshot = scrub({ seq, t: Math.round(t * 10) / 10, ev: events, ...data });
     try {
       await this._send(DIAG_PREFIX + JSON.stringify(snapshot));

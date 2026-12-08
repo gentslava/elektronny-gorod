@@ -1,4 +1,6 @@
-// Голос гостя по HA-WebSocket (ADR-0018): подписка `elektronny_gorod/intercom_downlink`
+import { errorCode, errorText, isConnectionLost } from "../util/ha-ws.js";
+
+/** Частота downlink: подписка `elektronny_gorod/intercom_downlink`
 // → события с G.711 μ-law (base64) → декод → Web Audio. Не зависит от видеоплеера:
 // гостя слышно и без картинки. Без Lit — реюзабельно и тестируемо, как MicController.
 //
@@ -262,18 +264,33 @@ export class DownlinkPlayer {
     // Без жеста (ответили на другом устройстве, страницу открыли позже) браузер
     // может не запустить звук — тогда `blocked`, тап по CTA вызовет prime().
     this.prime();
+    // Слушаем `ready` до первой подписки: разрыв до её ответа — тоже часть разговора.
+    this._attachReady(conn);
+    let lost = false;
     try {
       await this._subscribe(conn, run);
     } catch (err) {
-      this._emit(`dl_err_${errorCode(err)}`);
-      this._fail(run, errorText(err));
-      return;
+      if (!this._lostOrFail(run, err)) return;
+      lost = true;
     }
     if (this._run !== run) return;
-    this._emit("dl_sub");
+    if (!lost) this._emit("dl_sub");
     this.active = true;
     this.lastError = "";
-    this._attachReady(conn);
+    // Разрыв до ответа: hajs отклонил подписку и переподключится сам (`ready`).
+    // Если сокет уже новый — `ready` прошёл раньше, подписываемся сразу.
+    if (lost && conn.socket) this._onReady();
+  }
+
+  /**
+   * Отказ подписки: разрыв соединения — разговор продолжается, ждём `ready`
+   * (true); ответ сервера (`no_active_call` и др.) — плеер останавливается (false).
+   */
+  private _lostOrFail(run: object, err: unknown): boolean {
+    this._emit(`dl_err_${errorCode(err)}`);
+    if (isConnectionLost(err)) return true;
+    this._fail(run, errorText(err));
+    return false;
   }
 
   /** Подписаться на текущем сокете; отменённый запуск сразу отдаёт подписку назад. */
@@ -375,8 +392,7 @@ export class DownlinkPlayer {
     const pending = this._subscribe(conn, run)
       .then(() => this._emit("dl_sub"))
       .catch((err: unknown) => {
-        this._emit(`dl_err_${errorCode(err)}`);
-        this._fail(run, errorText(err));
+        this._lostOrFail(run, err); // разрыв — ждём следующий `ready`
       })
       .finally(() => {
         if (this._resubscribing === pending) this._resubscribing = undefined;
@@ -430,16 +446,4 @@ export class DownlinkPlayer {
     this.lastError = msg;
     this.stop();
   }
-}
-
-/** Код ошибки HA-WS (`no_active_call` и т. п.) — в диагностику, без текста. */
-export function errorCode(err: unknown): string {
-  const code = err && typeof err === "object" && "code" in err ? (err as { code: unknown }).code : undefined;
-  return typeof code === "string" && /^[a-z0-9_]{1,40}$/i.test(code) ? code : "error";
-}
-
-function errorText(err: unknown): string {
-  if (err instanceof Error) return err.message;
-  if (err && typeof err === "object" && "message" in err) return String((err as { message: unknown }).message);
-  return String(err);
 }

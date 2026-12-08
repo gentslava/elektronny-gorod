@@ -65,6 +65,9 @@ function emitFrame(): void {
 
 const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 
+/** Чем hajs 9.9.0 отклоняет команды в полёте при закрытии сокета (`connectionLost()`). */
+const CONNECTION_LOST = { type: "result", success: false, error: { code: 3, message: "Connection lost" } };
+
 function deferred(): { promise: Promise<SubscribeReply>; resolve: (v: SubscribeReply) => void; reject: (e: unknown) => void } {
   let resolve!: (v: SubscribeReply) => void;
   let reject!: (e: unknown) => void;
@@ -157,13 +160,54 @@ describe("MicController: подписка uplink привязана к соке�
     expect(oldSocket.sent).toHaveLength(1);
   });
 
+  it("разрыв до ответа переподписки посреди разговора — микрофон жив, после восстановления кадры идут", async () => {
+    const pending = deferred();
+    conn.replies = [1, () => pending.promise, 3];
+    await mic.start();
+    conn.reconnect();
+    emitFrame(); // переподписка на втором сокете
+    expect(conn.subscribes).toHaveLength(2);
+
+    conn.socket = undefined; // hajs `_handleClose`: сокета нет, команда в полёте отклонена
+    pending.reject(CONNECTION_LOST);
+    await flush();
+    expect(mic.active).toBe(true);
+    expect(mic.lastError).toBe("");
+
+    const third = new FakeSocket();
+    conn.socket = third;
+    emitFrame(); // первый кадр на новом сокете — новая подписка
+    await flush();
+    emitFrame();
+    expect(conn.subscribes).toHaveLength(3);
+    expect(third.sent.map((f) => f[0])).toEqual([3]);
+  });
+
+  it("разрыв до ответа первой подписки — захват поднимается и подписывается на новом сокете", async () => {
+    const pending = deferred();
+    conn.replies = [() => pending.promise, 2];
+    const started = mic.start();
+    await flush();
+    conn.socket = undefined;
+    pending.reject(CONNECTION_LOST);
+    await started;
+    expect(mic.active).toBe(true);
+
+    const fresh = new FakeSocket();
+    conn.socket = fresh;
+    emitFrame();
+    await flush();
+    emitFrame();
+    expect(fresh.sent.map((f) => f[0])).toEqual([2]);
+  });
+
   it("ошибка подписки на start(): микрофон не активен и кадры не уходят", async () => {
     conn.replies = [() => Promise.reject({ code: "no_active_call", message: "Нет активного вызова" })];
     await mic.start();
     emitFrame();
 
     expect(mic.active).toBe(false);
-    expect(mic.lastError).not.toBe("");
+    expect(mic.lastError).toBe("Нет активного вызова");
     expect(conn.socket!.sent).toHaveLength(0);
   });
 

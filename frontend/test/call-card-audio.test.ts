@@ -369,3 +369,90 @@ describe("диагностика звонка в журнал HA (ADR-0018)", ()
     expect(logs).toHaveLength(0);
   });
 });
+
+describe("lifecycle карточки во время разговора (ревью PR #138)", () => {
+  it("R2: HA скрыл и снова показал ту же карточку — голос гостя возобновляется", async () => {
+    await mount("active");
+    expect(conn.downlink).toHaveLength(1);
+    const el = card!;
+    el.remove(); // hui-card/hui-conditional-base: removeChild того же элемента
+    await flush();
+    expect(conn.downlink).toHaveLength(1);
+
+    document.body.append(el); // appendChild того же элемента
+    el.hass = hass("active");
+    await flush();
+    expect(conn.downlink).toHaveLength(2);
+    const ctx = FakeAudioContext.all[FakeAudioContext.all.length - 1];
+    expect(ctx.state).not.toBe("closed");
+  });
+
+  it("R2: повторный показ без нового hass тоже возобновляет голос", async () => {
+    await mount("active");
+    const el = card!;
+    el.remove();
+    await flush();
+    document.body.append(el);
+    await flush();
+    expect(conn.downlink).toHaveLength(2);
+  });
+
+  function stubPermission(query: () => Promise<{ state: string }>): void {
+    vi.stubGlobal("navigator", {
+      permissions: { query },
+      mediaDevices: {
+        getUserMedia: async () => {
+          const tr = { stopped: false, stop(): void { this.stopped = true; } };
+          tracks.push(tr);
+          return { getTracks: () => [tr] };
+        },
+      },
+    });
+  }
+
+  it("R3/SEC-R1: карточку убрали, пока ждали Permissions.query — микрофон не захватывается", async () => {
+    let grant!: (v: { state: string }) => void;
+    stubPermission(() => new Promise((r) => (grant = r)));
+    await mount("active", { mic_autostart: true });
+    card!.remove();
+    grant({ state: "granted" });
+    await flush();
+    for (const r of conn.uplink) r.resolve({ handler_id: 1 });
+    await flush();
+    for (const w of Worklet.all) w.port.onmessage?.({ data: new Int16Array([1]) });
+
+    expect(tracks).toHaveLength(0);
+    expect(conn.uplink).toHaveLength(0);
+    expect(conn.socket.binary).toHaveLength(0);
+  });
+
+  it("R3: разрешение отдаётся сразу, карточку убрали после первого рендера — захвата нет", async () => {
+    stubPermission(async () => ({ state: "granted" }));
+    card = document.createElement("eg-intercom-call-card") as Card;
+    card.setConfig({ camera: CALL_CAM, call_state: SENSOR, mic_autostart: true });
+    card.hass = hass("active");
+    document.body.append(card);
+    await (card as unknown as { updateComplete: Promise<unknown> }).updateComplete;
+    card.remove();
+    await flush();
+    for (const r of conn.uplink) r.resolve({ handler_id: 1 });
+    await flush();
+    for (const w of Worklet.all) w.port.onmessage?.({ data: new Int16Array([1]) });
+
+    expect(tracks.filter((t) => !t.stopped)).toHaveLength(0);
+    expect(conn.socket.binary).toHaveLength(0);
+  });
+
+  it(
+    "SEC-R2: diagnostics: false во время звонка сразу останавливает запись в журнал",
+    async () => {
+      await mount("active");
+      const before = logs.length;
+      expect(before).toBeGreaterThan(0);
+      card!.setConfig({ camera: CALL_CAM, call_state: SENSOR, mic_autostart: false, diagnostics: false });
+      await new Promise((r) => setTimeout(r, 2300));
+      expect(logs).toHaveLength(before);
+    },
+    10000,
+  );
+});

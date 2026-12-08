@@ -186,9 +186,13 @@ interface SubRecord {
   options?: { resubscribe?: boolean };
   callback: (ev: Ev) => void;
   unsubscribed: boolean;
+  settled: boolean;
   resolve: () => void;
   reject: (e: unknown) => void;
 }
+
+/** Чем hajs 9.9.0 отклоняет команды в полёте при закрытии сокета (`connectionLost()`). */
+const CONNECTION_LOST = { type: "result", success: false, error: { code: 3, message: "Connection lost" } };
 
 class FakeConn {
   public socket?: FakeSocket = new FakeSocket();
@@ -209,10 +213,17 @@ class FakeConn {
         options,
         callback: callback as (ev: Ev) => void,
         unsubscribed: false,
-        resolve: () => res(async () => {
-          rec.unsubscribed = true;
-        }),
-        reject: rej,
+        settled: false,
+        resolve: () => {
+          rec.settled = true;
+          res(async () => {
+            rec.unsubscribed = true;
+          });
+        },
+        reject: (e: unknown) => {
+          rec.settled = true;
+          rej(e);
+        },
       };
       this.subs.push(rec);
       if (this.autoReply) rec.resolve();
@@ -236,6 +247,23 @@ class FakeConn {
 
   public fireReady(): void {
     for (const cb of this._ready) cb();
+  }
+
+  /**
+   * Разрыв как в hajs 9.9.0 `_handleClose`: сокета нет, подписки в полёте
+   * (resubscribe: false) отклонены `connectionLost()`; установленные снял сервер.
+   */
+  public drop(): void {
+    if (this.socket) this.socket.readyState = 3;
+    this.socket = undefined;
+    for (const rec of this.subs) if (!rec.settled) rec.reject(CONNECTION_LOST);
+  }
+
+  /** Восстановление hajs: новый сокет (`_setSocket`), затем `ready`. */
+  public reopen(): FakeSocket {
+    this.socket = new FakeSocket();
+    this.fireReady();
+    return this.socket;
   }
 
   public emit(ev: Ev, index = this.subs.length - 1): void {
@@ -394,6 +422,57 @@ describe("DownlinkPlayer", () => {
       conn.fireReady();
       await flush();
       expect(conn.subs).toHaveLength(1);
+    });
+
+    it("разрыв до ответа первой подписки — после восстановления подписка на новом сокете", async () => {
+      conn.autoReply = false;
+      const started = player.start();
+      await flush();
+      conn.drop();
+      await started;
+      await flush();
+      expect(player.engaged).toBe(true); // разговор идёт, ждём связь
+
+      conn.autoReply = true;
+      const fresh = conn.reopen();
+      await flush();
+      expect(conn.subs).toHaveLength(2);
+      expect(conn.subs[1].socket).toBe(fresh);
+      expect(player.active).toBe(true);
+      conn.emit(chunk(), 1);
+      expect(ctx().sources).toHaveLength(1);
+    });
+
+    it("разрыв до ответа переподписки — после следующего восстановления подписка снова", async () => {
+      await player.start();
+      conn.autoReply = false;
+      conn.drop();
+      conn.reopen(); // переподписка ушла и висит
+      await flush();
+      expect(conn.subs).toHaveLength(2);
+      conn.drop(); // снова разрыв до её ответа
+      await flush();
+      conn.autoReply = true;
+      const third = conn.reopen();
+      await flush();
+
+      expect(conn.subs).toHaveLength(3);
+      expect(conn.subs[2].socket).toBe(third);
+      expect(player.active).toBe(true);
+      conn.emit(chunk(), 2);
+      expect(ctx().sources).toHaveLength(1);
+    });
+
+    it("ошибка сервера (не разрыв) — плеер останавливается с читаемой ошибкой", async () => {
+      await player.start();
+      conn.autoReply = false;
+      conn.drop();
+      conn.reopen();
+      await flush();
+      conn.subs[1].reject({ code: "no_active_call", message: "Нет активного вызова" });
+      await flush();
+      expect(player.active).toBe(false);
+      expect(player.lastError).toBe("Нет активного вызова");
     });
 
     it("после stop() переподключение не подписывает заново", async () => {

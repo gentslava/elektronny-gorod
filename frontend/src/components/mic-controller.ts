@@ -4,6 +4,8 @@
 // Порт проверенной логики из www/eg-intercom-mic-card.js (slot-leak guard сохранён).
 // Чистая логика gate-решения вынесена в shouldAutoStartMic (юнит-тест).
 
+import { errorText, isConnectionLost } from "../util/ha-ws.js";
+
 export type MicPermission = "granted" | "denied" | "prompt" | "unknown";
 
 /**
@@ -230,7 +232,16 @@ export class MicController {
       // полученная уже после stop(), остаётся для следующего запуска на этом сокете.
       await this._subscribing?.catch(() => undefined);
       if (cancelled()) return;
-      if (!this._validSub(conn, sampleRate)) await this._subscribe(conn, sampleRate);
+      if (!this._validSub(conn, sampleRate)) {
+        try {
+          await this._subscribe(conn, sampleRate);
+        } catch (err) {
+          // Разрыв до ответа — разговор идёт: захват поднимаем, а подписку
+          // сделает первый кадр на новом сокете (как переподписку в разговоре).
+          if (!isConnectionLost(err)) throw err;
+          this._emit("ul_lost");
+        }
+      }
       if (cancelled()) return;
 
       await ac.audioWorklet.addModule(this._workletUrl());
@@ -252,7 +263,7 @@ export class MicController {
     } catch (err) {
       if (cancelled()) return;
       releaseCapture({ ac, stream, node, src });
-      this._fail(err instanceof Error ? err.message : String(err));
+      this._fail(errorText(err));
     }
   }
 
@@ -321,7 +332,10 @@ export class MicController {
       if (!this._subscribing) {
         this._emit("ul_resub");
         this._subscribe(conn, sampleRate).catch((err: unknown) => {
-          if (this._ctx?.node === node) this._fail(err instanceof Error ? err.message : String(err));
+          // Разрыв до ответа — не конец разговора: следующий кадр на новом сокете
+          // подпишется снова. Отказ сервера — микрофон останавливается.
+          if (isConnectionLost(err)) this._emit("ul_lost");
+          else if (this._ctx?.node === node) this._fail(errorText(err));
         });
       }
       return;

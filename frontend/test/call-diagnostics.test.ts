@@ -168,6 +168,19 @@ describe("CallDiagnostics: частота, склейка, остановка", 
     expect(diag.running).toBe(false);
   });
 
+  it("cancel: ни последнего снимка, ни уже собиравшегося, ни тиков", async () => {
+    let release!: () => void;
+    collect.mockImplementationOnce(() => new Promise((r) => (release = () => r({ ph: "active" }))));
+    diag.start("start"); // первый снимок ждёт сбора
+    diag.cancel();
+    release();
+    await advance(5000);
+    diag.event("late");
+    await advance(1000);
+    expect(sent).toHaveLength(0);
+    expect(diag.running).toBe(false);
+  });
+
   it("ошибка сбора и отправки не ломает репортёр", async () => {
     collect.mockImplementationOnce(() => {
       throw new Error("boom");

@@ -122,4 +122,3 @@ def async_register_downlink_ws_command(hass: HomeAssistant) -> None:
         return
     websocket_api.async_register_command(hass, ws_intercom_downlink)
     hass.data[_WS_REGISTERED] = True
-
