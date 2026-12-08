@@ -1,4 +1,4 @@
-Status: Active Owner: Reverse Engineer Agent + HA Expert Agent Last reviewed: 2026-12-01 (HAR 9.11.0 `sms-wrong-code` и `screens-neighbors`; static APK diff 9.11.0 → 9.12.0 — 2026-11-27; static «Умный Дом.ру» 9.9.0 → 9.12.0 — 2026-12-01)
+Status: Active Owner: Reverse Engineer Agent + HA Expert Agent Last reviewed: 2026-12-07 (бренд записи NTK/ERTH, A-156; HAR 9.11.0 `sms-wrong-code` и `screens-neighbors`; static APK diff 9.11.0 → 9.12.0 — 2026-11-27; static «Умный Дом.ру» 9.9.0 → 9.12.0 — 2026-12-01)
 
 Source files:
 - `custom_components/elektronny_gorod/api.py` (текущая реализация)
@@ -73,17 +73,17 @@ Evidence labels in this reference:
 
 | Приложение | Package | Brand-code (UA) | Backend | Auth |
 |---|---|---|---|---|
-| **«Мой Дом»** (наша цель) | `ru.inetra.intercom` | `ntk` | `myhome.proptech.ru` | Signed-request (sha1+md5 hashes) → `MHAT<uuid>` token |
-| «Умный дом» (Дом.ру) | `com.ertelecom.smarthome` | `erth` | `myhome.proptech.ru` (+ `api-mobile.dom.ru` для biller) | **Keycloak OAuth2 PKCE** через `id.dom.ru/realms/b2c`, `client_id=proptech-client` → **JWT** Bearer |
+| **«Мой Дом»** (записи «Электронного города») | `ru.inetra.intercom` | `ntk` | `myhome.proptech.ru` | Signed-request (sha1+md5 hashes) → `MHAT<uuid>` token |
+| **«Умный Дом.ру»** (записи Дом.ру, A-156) | `com.ertelecom.smarthome` | `erth` | `myhome.proptech.ru` (+ `api-mobile.dom.ru` для biller в старых HAR) | вход по `AUTH_PROVIDER`: `myhome` — тот же mh-auth (SMS/пароль) → `MHAT`; `erid` — Keycloak OAuth2 PKCE (`id.dom.ru/realms/b2c`, `proptech-client`) → JWT |
 | «Электронный город» (старое) | `com.electronnijgorod.novosibirsk` | — | `my.2090000.ru` (`api.novotelecom.ru` для OAuth) | Keycloak OAuth2 (`client_id=mlk:android`) |
 
 🎯 **`myhome.proptech.ru` принимает оба формата** Bearer-токенов:
 - `MHAT<uuid>` (issued endpoint'ами `/auth/v[23]/auth/...`) — для «Мой Дом».
 - Standard **JWT RS256** от Keycloak Дом.ру (`iss: https://id.dom.ru/realms/b2c`, `azp: proptech-client`) — для «Умный дом» Дом.ру.
 
-UA-поле `brand-code` (4-е по счёту) — `ntk` для «Мой Дом», `erth` для «Умный дом» Дом.ру. Это **operator/brand discriminator**, а не feature-flag.
+UA-поле `brand-code` (3-е по счёту) — `ntk` для «Мой Дом», `erth` для «Умный Дом.ру». Это бренд **сборки приложения**, а не оператора договора: оператор — отдельное поле UA и заголовок `operator`, и «Умный Дом.ру» на аккаунте Новотелекома шлёт `erth` с оператором 1.
 
-**Наша HA integration реализует только «Мой Дом»** (`myhome.proptech.ru`). Старое приложение использует совсем другой DTO (`{id, type, category, objectId, title, isMain, address, model, mac, ip}` через `/api/ntk-video-equipment/rest/v1/devices`) и Keycloak — реализация параллельного backend-клиента — отдельная задача.
+**Интеграция эмулирует «Мой Дом» для договоров «Электронного города» и «Умный Дом.ру» для договоров Дом.ру** (`myhome.proptech.ru`, оба через mh-auth; A-156, полная карта брендовых полей — [`research/apk/9.12.0-domru-invite-temp-pass.md`](../../research/apk/9.12.0-domru-invite-temp-pass.md#7-карта-бренда-ntk--erth-и-профиль-записи-a-156)). Брендовые поля — UA, `appId` push-регистрации, `app` приглашения, SIP `app-id` и Firebase-проект — меняются только набором (`brand.py`). Старое приложение использует совсем другой DTO (`{id, type, category, objectId, title, isMain, address, model, mac, ip}` через `/api/ntk-video-equipment/rest/v1/devices`) и Keycloak — реализация параллельного backend-клиента — отдельная задача.
 
 ⚠️ **Capture HAR от ЭГ через MITM-proxy не работает.** Сервер `my.2090000.ru` имеет anti-MITM WAF: 403 на первый же `GET /api/appVersionCheck` с response header `x-sp-crid` (correlation id WAF). Patched через apk-mitm APK НЕ помогает — header `ntk-user-agent: MLK/3.6.6 (...)` приложение шлёт правильно (interceptor работает), но WAF блокирует по **TLS fingerprint (JA3)**: handshake Charles/mitmproxy ≠ handshake OkHttp Android. Решение существует только через **in-process Frida** (frida-gadget injected в APK, hook OkHttp до encryption — TLS handshake делает приложение само, свой JA3 сохраняется). Для нашей integration ЭГ не нужен, в scope не входит.
 
@@ -120,9 +120,9 @@ user-agent: <UA-pattern>
 <Manufacturer> <Model> | Android <ver> | <brand-code> | <app_version> (<app_version_code>) | <account_id> | <operator_id> | <uuid> | <place_id>
 ```
 
-Поле `<brand-code>` — discriminator оператора:
-- `ntk` — «Мой Дом» (Электронный город / Новотелеком), наш target.
-- `erth` — «Умный дом» (Дом.ру / ЭР-Телеком).
+Поле `<brand-code>` — бренд приложения (`zyc.name().lowercase()`), а не оператор:
+- `ntk` — «Мой Дом»; интеграция шлёт его для договоров «Электронного города» (`operatorId` 1).
+- `erth` — «Умный Дом.ру»; интеграция шлёт его для договоров Дом.ру (A-156).
 
 Примеры:
 
@@ -552,7 +552,7 @@ Body отсутствует, и `Content-Type` не объявляется: в H
 | Мой Дом / NTK | `2` |
 | Умный Дом.ру / ERTH | `4` |
 
-Static-only, 9.12.0: `app` берётся из константы бренда сборки, а не из оператора договора — «Мой Дом» шлёт `2` для любого оператора, «Умный Дом.ру» — `4`. Ответ сервера на `app=2` для договора Дом.ру не проверен.
+Static-only, 9.12.0: `app` берётся из константы бренда сборки, а не из оператора договора — «Мой Дом» шлёт `2` для любого оператора, «Умный Дом.ру» — `4` ([разбор](../../research/apk/9.12.0-domru-invite-temp-pass.md)). Интеграция шлёт `app` бренда, которым представляется запись: `2` для «Электронного города», `4` для Дом.ру (`brand.py`, A-93/A-156). Ответ сервера на `app=4` живьём пока не наблюдался.
 
 Runtime response (`Мой Дом` 9.9.0, `app=2`, HTTP 200):
 
@@ -569,7 +569,7 @@ Runtime response (`Мой Дом` 9.9.0, `app=2`, HTTP 200):
 
 Повтор того же POST без `Authorization` возвращает **HTTP 401** с коротким `text/plain` body, а не JSON error envelope. Клиент не должен безусловно вызывать JSON parser на auth failure. Commit-safe fixtures: [`tests/fixtures/mobile_app_9_9_0`](../../tests/fixtures/mobile_app_9_9_0/README.md).
 
-Для `Умный Дом.ру` значение `app=4` пока подтверждено APK DTO/enum; exact runtime POST на доступном аккаунте не получен. Поэтому первый HA slice должен быть NTK-only либо выбирать brand только по уже известному operator contract, не угадывая его из имени entry.
+Для `Умный Дом.ру` значение `app=4` подтверждено APK DTO/enum; runtime POST с `app=4` не получен. Интеграция шлёт его только в профиле «Умного Дом.ру» целиком (UA `erth`, `appId: 4`, Firebase ERTH, SIP `app-id=erth`), а не подставляет в «Мой Дом»-профиль.
 
 Поле `message` — готовый текст для пересылки, и оно **содержит ту же ссылку дословно** (важно для redaction: маска по ключу `link` его не закрывает, см. S-27). В наблюдённом тексте оператор сам сообщает гостю, что приглашение действительно 30 минут; это единственный известный нам источник срока — отдельного поля с TTL в ответе нет, и подтверждения живым замером у нас тоже нет.
 
@@ -1529,7 +1529,7 @@ Common request body shape (оба POST):
 {
   "appVersionCode": "number",
   "installationId": "string",       // тот же UUID, что и в UA (per-install)
-  "appId": "number",                // 2 для «Мой Дом»
+  "appId": "number",                // бренд: 2 — «Мой Дом», 4 — «Умный Дом.ру»
   "appVersion": "string",
   "platform": "string",             // "google" (не "android")
   "isDevelop": "boolean",
@@ -1558,7 +1558,7 @@ Responses:
 
 ### `DELETE /rest/v1/subscriberNotifications`
 
-Request body — **тот же shape, что POST, но без `pushToken`** (наблюдалось в HAR: приложение шлёт DELETE с телом device-регистрации без поля токена).
+Request body — **тот же shape, что POST, но без `pushToken`** (наблюдалось в HAR: приложение шлёт DELETE с телом device-регистрации без поля токена). `appId` — бренд записи, как в POST. Static 9.12.0: DELETE строится тем же `ze3.a`, что POST, и поле токена в нём nullable, а не вырезано явно.
 
 Response: 200.
 
@@ -1566,7 +1566,7 @@ Response: 200.
 
 ### FCM data-push: событие вызова (вне HTTPS)
 
-Само событие вызова приходит **по FCM** (Firebase data-message), не через REST выше. Чтобы принять его без Android-устройства, интеграция эмулирует регистрацию FCM-клиента приложения (`firebase-messaging`: checkin → register → MTalk-сокет) с публичным Firebase-конфигом приложения (`project_id`, `app_id`, `sender_id`, `api_key`, `bundle_id` — общие для всех пользователей, не секреты; см. [ADR-0011](../decisions/0011-doorbell-fcm-channel.md)). Per-device FCM-токен и FCM-creds генерятся в рантайме, в этом документе — placeholders.
+Само событие вызова приходит **по FCM** (Firebase data-message), не через REST выше. Чтобы принять его без Android-устройства, интеграция эмулирует регистрацию FCM-клиента приложения (`firebase-messaging`: checkin → register → MTalk-сокет) с публичным Firebase-конфигом приложения (`project_id`, `app_id`, `sender_id`, `api_key`, `bundle_id` — общие для всех пользователей, не секреты; см. [ADR-0011](../decisions/0011-doorbell-fcm-channel.md)). Конфиг — бренда записи: `ntk-myhome` / `ru.inetra.intercom` у «Мой Дом», `myhome-3b9cc` / `com.ertelecom.smarthome` у «Умного Дом.ру» (`res/values/strings.xml` сборок 9.12.0; полные значения — `brand.py`). Пару «`appId` бренда + токен чужого проекта» приложение не строит, поэтому при смене бренда интеграция регистрирует токен заново (A-156); проба `firebase-messaging` 0.4.5 регистрируется в обоих проектах. Per-device FCM-токен и FCM-creds генерятся в рантайме, в этом документе — placeholders.
 
 🟢 Эмпирически (`research/intercom-call-probe/FINDINGS.md`) подтверждено, что вызов несёт **именно FCM**, а не STOMP `/events` (только `availableFeatures`) и не SIP (медиа-канал самого разговора).
 

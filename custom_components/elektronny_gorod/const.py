@@ -99,21 +99,13 @@ CALL_STATE_ERROR: Final = "error"
 # был стабилен между рестартами (как access_token/refresh_token).
 CONF_FCM_CREDENTIALS: Final = "fcm_credentials"
 
-# Firebase/FCM конфиг приложения «Мой Дом / NTK» (project ntk-myhome).
-# Публичные идентификаторы из APK (как BASE_API_URL) — НЕ секреты: Firebase
-# API key дизайнерски публичен (защита — package+SHA1 restriction). Нужны для
-# серверной регистрации устройства в FCM. См. ADR-0011, mirror-app-behavior.
-FCM_PROJECT_ID: Final = "ntk-myhome"
-FCM_APP_ID: Final = "1:369367231553:android:323a999f9f228a40"
-FCM_SENDER_ID: Final = "369367231553"
-FCM_API_KEY: Final = "AIzaSyB_26K8ZB7iu7qZBpBf5c4NLgvTC3Yrgpk"
-FCM_BUNDLE_ID: Final = "ru.inetra.intercom"
+# Firebase-конфиг и прочие поля бренда приложения — в `brand.py`: они
+# меняются только набором (A-156).
 
-# Код бренда для приглашения в дом. `2` — «Мой Дом» (NTK, operatorId 1),
-# подтверждён живым запросом. `4` — «Умный Дом.ру» (ERTH): известен только
-# из энума приложения, рантайма на нём никто не снимал, поэтому в запрос он
-# не подставляется — см. `HOME_INVITE_APP_BY_OPERATOR`.
-HOME_INVITE_APP_BY_OPERATOR: Final = {"1": 2}
+# `operatorId` Новотелекома («Электронный город»); остальные — филиалы Дом.ру
+# (справочник `GET /public/v1/operators`, api-reference). По нему выбираются
+# производитель устройства адреса (device.py) и приложение записи (brand.py).
+OPERATOR_ID_ELEKTRONNY_GOROD: Final = 1
 
 APP_VERSION: Final = {
     "name": "9.12.0",

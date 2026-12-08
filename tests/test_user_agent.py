@@ -7,6 +7,9 @@
 """
 from __future__ import annotations
 
+import pytest
+
+from custom_components.elektronny_gorod.brand import MY_HOME, SMART_DOMRU
 from custom_components.elektronny_gorod.const import APP_VERSION
 from custom_components.elektronny_gorod.user_agent import UserAgent
 
@@ -71,3 +74,34 @@ def test_round_trip_keeps_what_it_should() -> None:
     restored.from_json(agent.json())
 
     assert restored.json() == agent.json()
+
+
+@pytest.mark.parametrize(("brand", "field"), [(MY_HOME, "ntk"), (SMART_DOMRU, "erth")])
+def test_user_agent_names_the_app_of_the_entry(brand, field) -> None:
+    """Третье поле User-Agent — бренд приложения (`su7`, A-156)."""
+    agent = UserAgent()
+    agent.from_json(_STORED)
+    agent.brand = brand
+
+    assert str(agent).split(" | ")[2] == field
+
+
+def test_entry_without_stored_brand_stays_my_home() -> None:
+    """Записи до A-156 бренда не хранят и остаются «Мой Дом» до решения."""
+    agent = UserAgent()
+    agent.from_json(_STORED)
+
+    assert agent.brand is None
+    assert agent.app is MY_HOME
+    assert str(agent).split(" | ")[2] == "ntk"
+
+
+def test_round_trip_keeps_the_brand() -> None:
+    agent = UserAgent()
+    agent.from_json(_STORED)
+    agent.brand = SMART_DOMRU
+    restored = UserAgent()
+    restored.from_json(agent.json())
+
+    assert restored.brand is SMART_DOMRU
+    assert restored.uuid == _STORED["uuid"]

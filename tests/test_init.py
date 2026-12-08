@@ -54,6 +54,7 @@ async def test_setup_with_surviving_fcm_owner_loads_without_replacement(
     coordinator = MagicMock()
     coordinator.data = {}
     coordinator.api = MagicMock()
+    coordinator.user_agent = UserAgent()
     coordinator.async_config_entry_first_refresh = AsyncMock()
     coordinator.async_unsubscribe = MagicMock(return_value=None)
     history_manager = MagicMock()

@@ -13,7 +13,10 @@ import uuid
 from .digest import build_authorization, digest_response
 
 # push-params приложения оператора (call-answer-model.md §4) — зеркалируем формат.
-PUSH_APP_ID = "com.novotelecom.domophone"
+# `app-id` — бренд сборки (`brand.py`: `com.novotelecom.domophone` у «Мой Дом»,
+# `erth` у «Умного Дом.ру»); по нему SIP-сервер выбирает, через какой
+# Firebase-проект будить телефон, поэтому он обязан совпадать с проектом
+# `pn-tok`.
 _CRLF = "\r\n"
 REGISTER_EXPIRES = 30  # короткий, как приложение (свежесть регистрации)
 
@@ -24,6 +27,7 @@ def build_contact(
     port: int,
     fcm_token: str,
     *,
+    push_app_id: str,
     fcm_call_id: str | None = None,
     include_transport: bool = True,
 ) -> str:
@@ -32,7 +36,7 @@ def build_contact(
     transport_param = ";transport=udp" if include_transport else ""
     return (
         f"<sip:{login}@{host}:{port}{transport_param}"
-        f";app-id={PUSH_APP_ID};pn-type=google{call_param};pn-tok={fcm_token}>"
+        f";app-id={push_app_id};pn-type=google{call_param};pn-tok={fcm_token}>"
     )
 
 

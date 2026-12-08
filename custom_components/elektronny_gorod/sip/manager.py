@@ -143,8 +143,13 @@ class SipManager:
         uplink_provider: Callable[[], bytes | None] | None = None,
         on_ended: Callable[[], None] | None = None,
         on_cancelled: Callable[[], None] | None = None,
+        *,
+        push_app_id: str,
     ) -> None:
         self._fcm_token = fcm_token
+        # Бренд приложения в push-params; обязан совпадать с Firebase-проектом
+        # `fcm_token` (`brand.py`), поэтому без значения по умолчанию.
+        self._push_app_id = push_app_id
         self._uplink_provider = uplink_provider
         # on_ended — вызов завершён удалённой стороной (BYE, in-call).
         # on_cancelled — неотвеченный вызов отменён (CANCEL: сброс панели / др. устройство).
@@ -190,6 +195,7 @@ class SipManager:
                 self._fcm_token,
                 SIP_USER_AGENT,
                 on_bye=self._on_remote_bye,
+                push_app_id=self._push_app_id,
                 on_cancel=self._on_remote_cancel,
                 fcm_call_id=fcm_call_id,
                 accept_sdp=True,

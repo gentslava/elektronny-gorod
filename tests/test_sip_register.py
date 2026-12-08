@@ -6,8 +6,10 @@ Expires=30, Supported: outbound/gruu/path.
 """
 from __future__ import annotations
 
+import pytest
+
+from custom_components.elektronny_gorod.brand import MY_HOME, SMART_DOMRU
 from custom_components.elektronny_gorod.sip.register import (
-    PUSH_APP_ID,
     build_contact,
     build_register,
     build_register_authorization,
@@ -15,9 +17,11 @@ from custom_components.elektronny_gorod.sip.register import (
 
 
 def test_build_contact_has_app_push_params() -> None:
-    c = build_contact("000", "1.2.3.4", 5066, "FCMTOKEN123")
+    c = build_contact(
+        "000", "1.2.3.4", 5066, "FCMTOKEN123", push_app_id=MY_HOME.sip_push_app_id
+    )
     assert c.startswith("<sip:000@1.2.3.4:5066;transport=udp")
-    assert f"app-id={PUSH_APP_ID}" in c
+    assert "app-id=com.novotelecom.domophone" in c
     assert "pn-type=google" in c
     assert "pn-tok=FCMTOKEN123" in c
     assert c.endswith(">")
@@ -29,11 +33,28 @@ def test_build_contact_official_profile_binds_fcm_call_id() -> None:
         "1.2.3.4",
         5066,
         "FCMTOKEN123",
+        push_app_id=MY_HOME.sip_push_app_id,
         fcm_call_id="FCM-CALL-42",
         include_transport=False,
     )
     assert "Call-Id:%20FCM-CALL-42" in contact
     assert ";transport=udp" not in contact
+
+
+@pytest.mark.parametrize(
+    ("brand", "app_id"),
+    [(MY_HOME, "com.novotelecom.domophone"), (SMART_DOMRU, "erth")],
+)
+def test_contact_app_id_is_the_brand_of_the_app(brand, app_id) -> None:
+    """`app-id` — бренд сборки (`zyc.b`), как у приложения в linphone.
+
+    По нему SIP-сервер выбирает Firebase-проект для пуша, поэтому у
+    «Умного Дом.ру» это `erth`, а не пакет «Мой Дом» (A-156).
+    """
+    contact = build_contact(
+        "000", "1.2.3.4", 5066, "TOK", push_app_id=brand.sip_push_app_id
+    )
+    assert f";app-id={app_id};pn-type=google" in contact
 
 
 def test_build_register_structure() -> None:

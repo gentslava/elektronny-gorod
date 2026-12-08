@@ -22,7 +22,7 @@
 | Сценарий Яндекс Станции (YAML, фразы, что понадобится) | `src/data/automations.ts` (`yandex-station`), плитка «Алиса объявит звонок» и FAQ страниц операторов, `seo/llms.txt` | `README.md`, «Пример 3. Яндекс Станция» |
 | Сценарий: текст, YAML, сущности, что понадобится | `src/data/automations.ts` — единственная копия: из неё остров, страница `scenarios/<id>/`, хаб, статичный список и строка `llms.txt` (поле `seo` — заголовок страницы) | `README.md`, `services.yaml`, сущности интеграции |
 | Короткие адреса сценариев (`#alice`) | `RECIPE_ALIASES` в `src/lib/recipe-link.ts`, ссылки «Как настроить» в features | id сценариев в `src/data/automations.ts` |
-| Различия операторов (например, приглашение в дом пока только для Электронного города) | FAQ главной, `domru/index.html`, `elektronny-gorod/index.html` | `README.md` |
+| Различия операторов (сейчас по составу их нет: возможности одинаковы) | FAQ главной, `domru/index.html`, `elektronny-gorod/index.html` | `README.md` |
 | Шаги установки | `src/data/wizard.ts` | `README.md`, `docs/features/**/call-screen-setup.md` |
 | Deep links | `src/data/project.ts` и CTA во всех `index.html` (главная и страницы операторов) | `README.md` (my.home-assistant.io) |
 

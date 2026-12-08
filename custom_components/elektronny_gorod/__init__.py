@@ -24,9 +24,16 @@ from homeassistant.exceptions import (
     HomeAssistantError,
     ServiceValidationError,
 )
-from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
+from homeassistant.core import (
+    HomeAssistant,
+    ServiceCall,
+    ServiceResponse,
+    SupportsResponse,
+    callback,
+)
 
 from .api import ElektronnyGorodAPI
+from .brand import brand_for_places
 from .http import error_status
 from .clip_proxy import async_release_clip_cache
 from .const import (
@@ -34,7 +41,6 @@ from .const import (
     LOGGER,
     CONF_ACCESS_TOKEN,
     CONF_OPERATOR_ID,
-    HOME_INVITE_APP_BY_OPERATOR,
     CONF_REFRESH_TOKEN,
     CONF_USER_AGENT,
     CONF_USE_GO2RTC,
@@ -157,6 +163,39 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
+@callback
+def _async_settle_app_brand(
+    hass: HomeAssistant,
+    entry: ElektronnyGorodConfigEntry,
+    coordinator: ElektronnyGorodUpdateCoordinator,
+) -> None:
+    """Определить и запомнить приложение, которым представляется запись (A-156).
+
+    Оператор из ответа входа бренд уже задал (координатор). Записи,
+    добавленной готовым токеном, оператор неизвестен — бренд берётся из
+    `place.operatorId` адресов. Запоминается он в сохранённом User-Agent:
+    иначе такая запись после каждого рестарта начинала бы опрос «Моим
+    Домом». Пишется только поле бренда — остальное в записи описывает
+    устройство и не трогается.
+    """
+    agent = coordinator.user_agent
+    if agent.brand is None:
+        agent.brand = brand_for_places((coordinator.data or {}).get("places"))
+    if agent.brand is None:
+        return
+    stored = json.loads(entry.data[CONF_USER_AGENT])
+    if stored.get("brand") == agent.brand.code:
+        return
+    stored["brand"] = agent.brand.code
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, CONF_USER_AGENT: json.dumps(stored)}
+    )
+    # Клиент координатора уже ходит с этим брендом: запись догнала его, а не
+    # наоборот. Без обновления снимка первая же смена настроек go2rtc
+    # приняла бы это за новые учётные данные и перезагрузила запись.
+    coordinator.credentials = operator_credentials(entry.data)
+
+
 async def async_setup_entry(
     hass: HomeAssistant, entry: ElektronnyGorodConfigEntry
 ) -> None:
@@ -164,6 +203,8 @@ async def async_setup_entry(
     coordinator = ElektronnyGorodUpdateCoordinator(hass, entry=entry)
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
+    # До FCM: push-токен регистрируется в Firebase-проекте бренда.
+    _async_settle_app_brand(hass, entry, coordinator)
 
     stream_manager: CameraStreamManager | None = None
     go2rtc_cfg = read_go2rtc_entry_settings(entry)
@@ -527,19 +568,8 @@ async def _service_create_home_invite(
         hass, call, "invite_requires_admin"
     )
 
-    operator_id = str(entry.data.get(CONF_OPERATOR_ID) or "")
-    app_id = HOME_INVITE_APP_BY_OPERATOR.get(operator_id)
-    if app_id is None:
-        # Код бренда для этого оператора живым запросом не подтверждён.
-        # Подставить его наугад значило бы сходить к оператору от имени
-        # человека с непроверенным запросом.
-        raise ServiceValidationError(
-            translation_domain=DOMAIN,
-            translation_key="invite_operator_unsupported",
-        )
-
     try:
-        invite = await entry.runtime_data.api.create_home_invite(place_id, app_id)
+        invite = await entry.runtime_data.api.create_home_invite(place_id)
     except (ClientError, TimeoutError, ValueError) as err:
         # Сетевой отказ наружу нельзя отдавать сырым: HA показал бы
         # «Unknown error», а текст aiohttp содержит URL с id адреса.

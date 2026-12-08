@@ -81,6 +81,7 @@ custom_components/elektronny_gorod/
 ├── entity_migration.py    # стабильные unique_id + registry migration
 ├── helpers.py             # dedupe, hash_password (SHA1+MD5), normalize_login
 ├── user_agent.py          # эмуляция Android-клиента (Pixel 6-10)
+├── brand.py               # бренд приложения записи: «Мой Дом» / «Умный Дом.ру» (A-156)
 ├── time.py                # таймстемпы для auth
 ├── const.py               # ключи конфигов, дефолты go2rtc, APP_VERSION
 ├── strings.json           # источник переводов

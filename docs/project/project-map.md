@@ -1,4 +1,4 @@
-Status: Active Owner: Project Cartographer Agent Last reviewed: 2026-12-01 (#117: response_schema.py, neighbor camera tests; 2026-11-26: A-92 HTTP, diagnostics and tests)
+Status: Active Owner: Project Cartographer Agent Last reviewed: 2026-12-07 (A-156: brand.py; 2026-12-01: #117: response_schema.py, neighbor camera tests; 2026-11-26: A-92 HTTP, diagnostics and tests)
 
 Source files:
 - `custom_components/elektronny_gorod/**`
@@ -95,6 +95,7 @@ elektronny-gorod/
 │   ├── response_schema.py         ← обезличенная схема ответа оператора для diagnostics (#117)
 │   ├── helpers.py                 ← utils + auth crypto
 │   ├── user_agent.py              ← эмуляция Android-клиента
+│   ├── brand.py                   ← бренд приложения записи: «Мой Дом» / «Умный Дом.ру» (A-156)
 │   ├── time.py                    ← timestamp helpers
 │   ├── const.py                   ← константы
 │   ├── strings.json               ← UI-строки
@@ -236,7 +237,8 @@ elektronny-gorod/
 | Файл | Назначение | Особенности |
 |---|---|---|
 | [`helpers.py`](../../custom_components/elektronny_gorod/helpers.py) | `dedupe_by_id`, `hash_password` (SHA1+base64), `hash_password_timestamp` (MD5 с reverse-engineered prefix/secret) | ⚠️ hardcoded «соль» |
-| [`user_agent.py`](../../custom_components/elektronny_gorod/user_agent.py) | эмуляция Android (Pixel 6-10) — выбирается случайно | ⚠️ ToS-зона серого |
+| [`user_agent.py`](../../custom_components/elektronny_gorod/user_agent.py) | эмуляция Android (Pixel 6-10) — выбирается случайно; поле `brand` — приложение записи | ⚠️ ToS-зона серого |
+| [`brand.py`](../../custom_components/elektronny_gorod/brand.py) | `AppBrand`: брендовые поля «Мой Дом» / «Умный Дом.ру» (UA, `appId`, SIP `app-id`, Firebase), выбор по оператору и по адресам | меняются только набором (A-156) |
 | [`time.py`](../../custom_components/elektronny_gorod/time.py) | timestamp для auth | UTC (A-31/A-117) |
 | [`const.py`](../../custom_components/elektronny_gorod/const.py) | константы, APP_VERSION, ANDROID_DEVICES | — |
 

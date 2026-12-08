@@ -3,8 +3,7 @@
 Приглашение делает принявшего абонентом адреса у оператора, и принять
 его может любой, кто открыл ссылку. Поэтому проверяется не только то,
 что запрос уходит по верному адресу, но и то, чего не происходит:
-ссылка не оседает в журнале, действие не достаётся не-администратору, а
-неподтверждённому оператору запрос вообще не отправляется.
+ссылка не оседает в журнале, а действие не достаётся не-администратору.
 
 Контракт снят с расшифрованного трафика приложения и зафиксирован в
 [api-reference], фикстуры — в `tests/fixtures/mobile_app_9_9_0/`.
@@ -26,6 +25,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 
 from custom_components.elektronny_gorod.api import ElektronnyGorodAPI
+from custom_components.elektronny_gorod.brand import MY_HOME, SMART_DOMRU
 from custom_components.elektronny_gorod.const import (
     BASE_API_URL,
     CONF_ACCESS_TOKEN,
@@ -75,7 +75,7 @@ async def test_invite_request_matches_the_app(hass) -> None:
     api = _api(hass)
     api.http.post = AsyncMock(return_value=_response(200, _success_payload()))
 
-    await api.create_home_invite(_PLACE, _NTK_APP)
+    await api.create_home_invite(_PLACE)
 
     api.http.post.assert_awaited_once_with(
         f"/api/mh-auth/mobile/v1/guests/link?placeId={_PLACE}&app={_NTK_APP}", None
@@ -91,10 +91,33 @@ async def test_invite_query_survives_a_hostile_place_id(hass) -> None:
     api = _api(hass)
     api.http.post = AsyncMock(return_value=_response(200, _success_payload()))
 
-    await api.create_home_invite("1&app=4", _NTK_APP)
+    await api.create_home_invite("1&app=4")
 
     assert api.http.post.await_args.args[0] == (
         f"/api/mh-auth/mobile/v1/guests/link?placeId=1%26app%3D4&app={_NTK_APP}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("brand", "app"), [(MY_HOME, 2), (SMART_DOMRU, 4)], ids=["ntk", "erth"]
+)
+async def test_invite_app_is_the_brand_of_the_entry(hass, brand, app) -> None:
+    """`app` — код бренда приложения, которым представляется запись.
+
+    Приложение берёт его из своей сборки (`p85.a` читает `AppInfo.vendorId`):
+    «Мой Дом» шлёт 2, «Умный Дом.ру» — 4, и от договора это не зависит.
+    Запись абонента Дом.ру представляется «Умным Дом.ру» (A-156), поэтому
+    и приглашение уходит с его кодом.
+    """
+    agent = UserAgent()
+    agent.brand = brand
+    api = ElektronnyGorodAPI(hass, agent)
+    api.http.post = AsyncMock(return_value=_response(200, _success_payload()))
+
+    await api.create_home_invite(_PLACE)
+
+    assert api.http.post.await_args.args[0] == (
+        f"/api/mh-auth/mobile/v1/guests/link?placeId={_PLACE}&app={app}"
     )
 
 
@@ -104,7 +127,7 @@ async def test_invite_returns_link_and_message(hass) -> None:
     payload = _success_payload()
     api.http.post = AsyncMock(return_value=_response(200, payload))
 
-    assert await api.create_home_invite(_PLACE, _NTK_APP) == payload["data"]
+    assert await api.create_home_invite(_PLACE) == payload["data"]
 
 
 async def test_invite_refusal_is_not_disguised_as_emptiness(hass) -> None:
@@ -117,7 +140,7 @@ async def test_invite_refusal_is_not_disguised_as_emptiness(hass) -> None:
     api.http.post = AsyncMock(side_effect=ClientError(_response(401)))
 
     with pytest.raises(ClientError):
-        await api.create_home_invite(_PLACE, _NTK_APP)
+        await api.create_home_invite(_PLACE)
 
 
 def _wire_response(
@@ -157,7 +180,7 @@ async def test_unauthorized_answer_is_not_parsed_as_json(hass) -> None:
         return_value=session,
     ):
         with pytest.raises(ClientError):
-            await api.create_home_invite(_PLACE, _NTK_APP)
+            await api.create_home_invite(_PLACE)
 
     response.json.assert_not_awaited()
 
@@ -180,7 +203,7 @@ async def test_invite_never_reaches_the_journal_through_the_wire(hass, caplog) -
         "custom_components.elektronny_gorod.http.async_get_clientsession",
         return_value=session,
     ):
-        invite = await api.create_home_invite(_PLACE, _NTK_APP)
+        invite = await api.create_home_invite(_PLACE)
 
     assert invite["link"].endswith(_SECRET)
     assert _SECRET not in caplog.text
@@ -192,7 +215,7 @@ async def test_invite_refuses_a_response_that_is_not_a_response(hass) -> None:
     api.http.post = AsyncMock(return_value=object())
 
     with pytest.raises(TypeError):
-        await api.create_home_invite(_PLACE, _NTK_APP)
+        await api.create_home_invite(_PLACE)
 
 
 # ─── Действие ───────────────────────────────────────────────────────────────
@@ -302,7 +325,7 @@ async def test_invite_reaches_the_caller(hass) -> None:
     api, entry = await _setup(hass)
 
     assert await _call(hass, _place_device(hass, entry)) == _invite()
-    api.create_home_invite.assert_awaited_once_with(_PLACE, _NTK_APP)
+    api.create_home_invite.assert_awaited_once_with(_PLACE)
 
 
 async def test_only_link_and_message_leave_the_integration(hass) -> None:
@@ -403,20 +426,31 @@ async def test_invite_is_refused_without_a_caller(hass) -> None:
     api.create_home_invite.assert_not_awaited()
 
 
-async def test_unconfirmed_operator_is_refused_without_asking(hass) -> None:
-    """Неподтверждённому оператору запрос не уходит вовсе.
+@pytest.mark.parametrize(
+    "operator_id",
+    [
+        # Филиал Дом.ру: код оператора не `1`.
+        "2",
+        # Запись, добавленная готовым токеном: оператор из ответа входа не
+        # приходил, и в записи осталось начальное значение config flow.
+        "null",
+    ],
+)
+async def test_invite_is_not_refused_for_any_operator(
+    hass, operator_id: str
+) -> None:
+    """Действие уходит к оператору для любого договора.
 
-    Код бренда для «Дом.ру» известен только из энума приложения, живого
-    запроса на нём никто не наблюдал. Отправить его наугад — значит от
-    имени человека сходить к оператору с непроверенным запросом.
+    До A-156 запись с оператором не `1` получала отказ ещё до запроса. Код
+    бренда в запросе выбирает API по бренду записи — см.
+    `test_invite_app_is_the_brand_of_the_entry`.
     """
-    api, entry = await _setup(hass, operator_id="2")
+    api, entry = await _setup(hass, operator_id=operator_id)
 
-    with pytest.raises(ServiceValidationError) as err:
-        await _call(hass, _place_device(hass, entry))
+    result = await _call(hass, _place_device(hass, entry))
 
-    assert err.value.translation_key == "invite_operator_unsupported"
-    api.create_home_invite.assert_not_awaited()
+    api.create_home_invite.assert_awaited_once_with(_PLACE)
+    assert result == _invite()
 
 
 async def test_a_device_that_is_not_a_place_is_named_as_such(hass) -> None:
@@ -466,8 +500,8 @@ async def test_unloaded_entry_is_named_as_such(hass) -> None:
 async def test_invite_goes_to_the_account_that_owns_the_place(hass) -> None:
     """Два аккаунта не путаются: запрос уходит владельцу адреса.
 
-    Ошибка тут означала бы поход к оператору с чужим токеном и чужим
-    кодом бренда — то есть выдачу ключа от чужой квартиры.
+    Ошибка тут означала бы поход к оператору с чужим токеном — то есть
+    выдачу ключа от чужой квартиры.
     """
     other_place = "2000000"
     first_api, first_entry = await _setup(hass)
@@ -477,14 +511,13 @@ async def test_invite_goes_to_the_account_that_owns_the_place(hass) -> None:
 
     await _call(hass, _place_device(hass, first_entry))
 
-    first_api.create_home_invite.assert_awaited_once_with(_PLACE, _NTK_APP)
+    first_api.create_home_invite.assert_awaited_once_with(_PLACE)
     second_api.create_home_invite.assert_not_awaited()
 
-    # Обратная сторона: адрес второй записи ведёт к её оператору, и он
-    # неподтверждённый — значит маршрут ушёл именно туда, а не к первой.
-    with pytest.raises(ServiceValidationError) as err:
-        await _call(hass, _place_device(hass, second_entry, other_place))
-    assert err.value.translation_key == "invite_operator_unsupported"
+    # Обратная сторона: адрес второй записи уходит её API, первую не трогая.
+    await _call(hass, _place_device(hass, second_entry, other_place))
+    second_api.create_home_invite.assert_awaited_once_with(other_place)
+    first_api.create_home_invite.assert_awaited_once()
 
 
 async def test_routing_reads_the_owner_without_the_deprecated_field(hass) -> None:
@@ -505,7 +538,7 @@ async def test_routing_reads_the_owner_without_the_deprecated_field(hass) -> Non
     ):
         await _call(hass, device_id)
 
-    api.create_home_invite.assert_awaited_once_with(_PLACE, _NTK_APP)
+    api.create_home_invite.assert_awaited_once_with(_PLACE)
 
 
 async def test_pre_migration_device_id_still_reaches_a_loaded_owner(hass) -> None:
@@ -539,7 +572,7 @@ async def test_pre_migration_device_id_still_reaches_a_loaded_owner(hass) -> Non
     await _call(hass, legacy_id)
 
     first_api.create_home_invite.assert_not_awaited()
-    second_api.create_home_invite.assert_awaited_once_with(_PLACE, _NTK_APP)
+    second_api.create_home_invite.assert_awaited_once_with(_PLACE)
 
 
 @pytest.mark.parametrize(
@@ -628,7 +661,7 @@ async def test_transport_survives_a_payload_that_is_not_an_object(hass) -> None:
     api = _api(hass)
     for payload in ([], "строка", None, {"data": []}, {"data": ["x"]}, {"data": "строка"}):
         api.http.post = AsyncMock(return_value=_response(200, payload))
-        assert await api.create_home_invite(_PLACE, _NTK_APP) == {}
+        assert await api.create_home_invite(_PLACE) == {}
 
 
 async def test_invite_link_key_stays_under_redaction() -> None:
@@ -650,7 +683,6 @@ async def test_refusals_are_translated() -> None:
         data = json.loads((base / name).read_text(encoding="utf-8"))
         for key in (
             "invite_requires_admin",
-            "invite_operator_unsupported",
             "invite_not_a_place",
             "invite_request_failed",
             "invite_empty",

@@ -362,9 +362,6 @@
     "invite_not_a_place": {
       "message": "Pick a place device: a camera or an intercom is not an address the operator can invite someone to."
     },
-    "invite_operator_unsupported": {
-      "message": "Home invitations are not confirmed for this operator yet, so the request was not sent."
-    },
     "invite_request_failed": {
       "message": "The operator did not issue the invitation. Check the connection and try again."
     },

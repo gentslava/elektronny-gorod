@@ -356,6 +356,7 @@ class DoorbellCallController:
                 uplink_provider=self._pull_uplink,
                 on_ended=self._schedule_audio_cleanup,
                 on_cancelled=self._on_ring_cancelled,
+                push_app_id=self._push_app_id(),
             )
             try:
                 held = await manager.register_and_hold(
@@ -434,6 +435,7 @@ class DoorbellCallController:
                         uplink_provider=self._pull_uplink,
                         on_ended=self._schedule_audio_cleanup,
                         on_cancelled=self._on_ring_cancelled,
+                        push_app_id=self._push_app_id(),
                     )
                     ok = await manager.async_answer(
                         lambda: self._mint(call),
@@ -862,6 +864,14 @@ class DoorbellCallController:
 
     # ---- uplink-микрофон (Phase C, ADR-0013) ----
     @callback
+    def _push_app_id(self) -> str:
+        """`app-id` SIP-регистрации — того же бренда, что и FCM-токен (A-156).
+
+        Токен listener получает в Firebase-проекте бренда того же User-Agent,
+        и бренд задаётся до старта listener'а, так что пара сходится.
+        """
+        return self._api.http.user_agent.app.sip_push_app_id
+
     def _pull_uplink(self) -> bytes | None:
         """uplink_provider для SipManager: один G.711-кадр из sink, или None (тишина)."""
         if self._uplink_sink is None:
