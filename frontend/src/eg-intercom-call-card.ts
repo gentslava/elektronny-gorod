@@ -21,6 +21,18 @@ import {
   shouldAutoStartMic,
 } from "./components/mic-controller.js";
 import { DownlinkPlayer } from "./components/downlink-player.js";
+import {
+  CallDiagnostics,
+  DIAG_LOGGER,
+  installPeerConnectionTracker,
+  peerConnectionFor,
+  streamKinds,
+  summarizeRtcStats,
+  uaSummary,
+  videoDiag,
+  videoOwner,
+} from "./components/call-diagnostics.js";
+import { findVideos } from "./components/call-video.js";
 import { isCoarsePointer, type OpenAction, resolveOpenAction } from "./util/open-action.js";
 import { egTokens, statusColor } from "./theme/tokens.js";
 import { type Lang, langOf, t } from "./i18n.js";
@@ -59,7 +71,19 @@ interface CardConfig {
   idle_text?: string;
   /** "compact" — одна строка (мини-превью + имя/статус + быстрые кнопки). */
   layout?: "compact" | "full";
+  /** Снимки звонка в журнал HA (по умолчанию включено; `false` — выключить). */
+  diagnostics?: boolean;
 }
+
+interface HaConnEvents {
+  addEventListener?: (ev: string, cb: () => void) => void;
+  removeEventListener?: (ev: string, cb: () => void) => void;
+}
+
+/** Ждать getStats не дольше, мс: снимок не должен застревать. */
+const DIAG_STATS_TIMEOUT_MS = 500;
+/** События `<video>`, которые пишутся в диагностику звонка. */
+const DIAG_VIDEO_EVENTS = ["pause", "playing", "waiting", "stalled", "error", "emptied"];
 
 type OpenStatus = "idle" | "opening" | "opened" | "error";
 
@@ -112,6 +136,13 @@ export class EgIntercomCallCard extends LitElement {
       this.requestUpdate();
     },
   );
+  // Диагностика звонка (ADR-0018): снимки в журнал HA, пока идёт вызов.
+  private readonly _diag = new CallDiagnostics(
+    () => this._collectDiag(),
+    (message) => this.hass?.callService("system_log", "write", { message, level: "info", logger: DIAG_LOGGER }),
+  );
+  private readonly _diagVideos = new WeakSet<HTMLVideoElement>();
+  private _diagConn?: HaConnEvents;
   // Голос гостя по HA-WS (ADR-0018): не зависит от видеоплеера.
   private readonly _downlink = new DownlinkPlayer(
     () => this.hass?.connection as never,
@@ -131,6 +162,7 @@ export class EgIntercomCallCard extends LitElement {
     }
     this._config = config;
     this._doorbells = list;
+    if (config.diagnostics !== false && typeof window !== "undefined") installPeerConnectionTracker();
     this._openAction = resolveOpenAction(config.open_action, isCoarsePointer());
   }
 
@@ -144,6 +176,7 @@ export class EgIntercomCallCard extends LitElement {
 
   public override disconnectedCallback(): void {
     super.disconnectedCallback();
+    this._diagStop("card_removed");
     this._mic.stop();
     this._downlink.dispose();
     this._stopTick();
@@ -256,6 +289,9 @@ export class EgIntercomCallCard extends LitElement {
   }
 
   private _onPhase(phase: CallPhase, active: DoorbellCfg | undefined): void {
+    if (phase === "active") this._diagStart("phase_active");
+    else if (phase === "connecting") this._diagEvent("phase_connecting");
+    else if (phase !== "ringing") this._diagStop(`phase_${phase}`);
     if (phase === "active") {
       void this._enterActive();
     } else if (phase === "ringing") {
@@ -338,10 +374,12 @@ export class EgIntercomCallCard extends LitElement {
     // Жест «Ответить» — единственный надёжный момент разбудить звук (iOS/Android
     // WebView): голос гостя придёт позже, уже вне жеста.
     if (this._config.layout !== "compact") this._downlink.prime();
+    this._diagStart("answer_tap");
     void this.hass?.callService("elektronny_gorod", "answer");
   };
 
   private _hangup = (): void => {
+    this._diagEvent("hangup_tap");
     void this.hass?.callService("elektronny_gorod", "hangup");
   };
 
@@ -465,6 +503,8 @@ export class EgIntercomCallCard extends LitElement {
               .stageState=${stageState}
               .audioBlocked=${this._audioBlocked}
               @unmute=${this._unmute}
+              @video-live=${this._onDiagVideoLive}
+              @video-diag=${this._onDiagVideo}
             ></eg-call-stage>
           </div>
           <div class="controls">
@@ -567,6 +607,7 @@ export class EgIntercomCallCard extends LitElement {
                 .hass=${this.hass}
                 .entity=${cam}
                 @video-live=${this._onCompactVideoLive}
+                @video-diag=${this._onDiagVideo}
               ></eg-call-video>`
             : nothing}
           ${stageState === "live" && this._compactVideoLive
@@ -592,7 +633,95 @@ export class EgIntercomCallCard extends LitElement {
 
   private _onCompactVideoLive = (e: CustomEvent<{ live: boolean }>): void => {
     this._compactVideoLive = e.detail.live;
+    this._onDiagVideoLive(e);
   };
+
+  // ---- диагностика звонка (ADR-0018) ----
+  private get _diagEnabled(): boolean {
+    return this._config.diagnostics !== false;
+  }
+
+  private _diagStart(event: string): void {
+    if (!this._diagEnabled) return;
+    if (!this._diag.running) {
+      this._downlink.onEvent = (n) => this._diagEvent(n);
+      this._mic.onEvent = (n) => this._diagEvent(n);
+      const conn = this.hass?.connection as HaConnEvents | undefined;
+      conn?.addEventListener?.("ready", this._onDiagWsReady);
+      conn?.addEventListener?.("disconnected", this._onDiagWsDisconnected);
+      this._diagConn = conn;
+      document.addEventListener("visibilitychange", this._onDiagVisibility);
+      window.addEventListener("pagehide", this._onDiagPageHide);
+    }
+    this._diag.start(event);
+  }
+
+  private _diagEvent(event: string): void {
+    if (this._diagEnabled) this._diag.event(event);
+  }
+
+  private _diagStop(event: string): void {
+    if (!this._diag.running) return;
+    this._diag.stop(event);
+    this._downlink.onEvent = undefined;
+    this._mic.onEvent = undefined;
+    this._diagConn?.removeEventListener?.("ready", this._onDiagWsReady);
+    this._diagConn?.removeEventListener?.("disconnected", this._onDiagWsDisconnected);
+    this._diagConn = undefined;
+    document.removeEventListener("visibilitychange", this._onDiagVisibility);
+    window.removeEventListener("pagehide", this._onDiagPageHide);
+  }
+
+  private _onDiagWsReady = (): void => this._diagEvent("ws_ready");
+  private _onDiagWsDisconnected = (): void => this._diagEvent("ws_disconnected");
+  private _onDiagVisibility = (): void => this._diagEvent(`vis_${document.visibilityState}`);
+  private _onDiagPageHide = (): void => this._diagStop("pagehide");
+
+  private _onDiagVideoLive = (e: CustomEvent<{ live: boolean }>): void => {
+    this._diagEvent(e.detail.live ? "video_live" : "video_stall");
+  };
+
+  private _onDiagVideo = (e: CustomEvent<{ name: string }>): void => {
+    this._diagEvent(e.detail.name);
+  };
+
+  /** Снимок звонка: состояния и счётчики, без адресов и идентификаторов. */
+  private async _collectDiag(): Promise<Record<string, unknown>> {
+    const root = this.shadowRoot;
+    const videos = root ? findVideos(root) : [];
+    for (const v of videos) {
+      if (this._diagVideos.has(v)) continue;
+      this._diagVideos.add(v);
+      const by = videoOwner(v);
+      for (const type of DIAG_VIDEO_EVENTS) v.addEventListener(type, () => this._diagEvent(`v_${type}_${by}`));
+    }
+    let rtc: Record<string, unknown> | undefined;
+    for (const v of videos) {
+      const pc = peerConnectionFor(v);
+      if (!pc) continue;
+      rtc = { conn: pc.connectionState, ice: pc.iceConnectionState };
+      try {
+        const report = await Promise.race([
+          pc.getStats(),
+          new Promise<undefined>((r) => setTimeout(() => r(undefined), DIAG_STATS_TIMEOUT_MS)),
+        ]);
+        if (report) Object.assign(rtc, summarizeRtcStats(report.values() as Iterable<Record<string, unknown>>));
+      } catch {
+        rtc.stats_error = true;
+      }
+      break;
+    }
+    return {
+      ph: this._phase,
+      vis: document.visibilityState,
+      ua: uaSummary(navigator.userAgent ?? ""),
+      stream: root ? streamKinds(root) : [],
+      video: videos.map(videoDiag),
+      rtc,
+      dl: this._downlink.stats(),
+      ul: this._mic.stats(),
+    };
+  }
 
   private _quickAction(kind: ActionKind): TemplateResult | typeof nothing {
     const s = t(this._lang).action;

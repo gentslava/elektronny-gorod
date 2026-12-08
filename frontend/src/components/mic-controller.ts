@@ -95,6 +95,9 @@ function releaseCapture(c: Partial<AudioCtxRefs>): void {
 export class MicController {
   public active = false;
   public lastError = "";
+  /** События для диагностики звонка (запуск, подписка, переподписка, ошибки). */
+  public onEvent?: (name: string) => void;
+  private _sent = 0;
 
   private _ctx?: AudioCtxRefs;
   // Slot-leak guard (S-UP-02): один binary-handler на соединение, переиспользуем
@@ -160,6 +163,18 @@ export class MicController {
     return typeof window !== "undefined" && window.isSecureContext === true;
   }
 
+  /** Снимок для диагностики звонка: без содержимого звука. */
+  public stats(): Record<string, unknown> {
+    const conn = this._getConn();
+    return {
+      active: this.active,
+      engaged: this.engaged,
+      handler: this._sub !== undefined,
+      sub: conn !== undefined && this._sub !== undefined && this._sub.socket === conn.socket,
+      sent: this._sent,
+    };
+  }
+
   /** Захват идёт или запускается: для кнопки это «микрофон включён». */
   public get engaged(): boolean {
     return this.active || this._starting !== undefined;
@@ -170,6 +185,8 @@ export class MicController {
     if (this._starting) return this._starting;
     const run = {};
     this._run = run;
+    this._sent = 0;
+    this._emit("ul_start");
     const starting = this._start(run).finally(() => {
       if (this._starting === starting) this._starting = undefined;
     });
@@ -227,6 +244,7 @@ export class MicController {
       src.connect(capture);
 
       this._ctx = { ac, stream, node: capture, src };
+      this._emit("ul_on");
       this.active = true;
       this.lastError = "";
       this.markGranted(); // origin разрешён → следующие звонки авто-стартуют молча
@@ -239,6 +257,7 @@ export class MicController {
   }
 
   public stop(): void {
+    if (this.engaged) this._emit("ul_stop");
     this._run = undefined; // незавершённый запуск больше не владелец
     this._starting = undefined;
     const c = this._ctx;
@@ -278,6 +297,7 @@ export class MicController {
         // отдельным событием переподключения — не между ответом и продолжением).
         const sub = { handlerId: res.handler_id, sampleRate, socket: conn.socket! };
         this._sub = sub;
+        this._emit("ul_sub");
         return sub;
       } finally {
         this._subscribing = undefined;
@@ -299,6 +319,7 @@ export class MicController {
     const sub = this._validSub(conn, sampleRate);
     if (!sub) {
       if (!this._subscribing) {
+        this._emit("ul_resub");
         this._subscribe(conn, sampleRate).catch((err: unknown) => {
           if (this._ctx?.node === node) this._fail(err instanceof Error ? err.message : String(err));
         });
@@ -309,9 +330,19 @@ export class MicController {
     frame[0] = sub.handlerId;
     frame.set(new Uint8Array(i16.buffer), 1);
     socket.send(frame);
+    this._sent++;
+  }
+
+  private _emit(name: string): void {
+    try {
+      this.onEvent?.(name);
+    } catch {
+      /* диагностика не мешает микрофону */
+    }
   }
 
   private _fail(msg: string): void {
+    this._emit("ul_err");
     this.lastError = msg;
     this.stop();
   }

@@ -95,7 +95,15 @@ export class JitterScheduler {
   public reset(): void {
     this._next = 0;
   }
+
+  /** Сколько звука уже запланировано вперёд от `now`, с (для диагностики). */
+  public lead(now: number): number {
+    return Math.max(0, this._next - now);
+  }
 }
+
+/** Байт PCMU на кадр 20 мс при 8 кГц — единица счётчиков диагностики. */
+const FRAME_BYTES = 160;
 
 interface HaConn {
   // home-assistant-js-websocket: на каждом переподключении — НОВЫЙ WebSocket,
@@ -125,6 +133,12 @@ interface DownlinkSub {
 export class DownlinkPlayer {
   public active = false;
   public lastError = "";
+  /** События для диагностики звонка (подписка, переподписка, AudioContext). */
+  public onEvent?: (name: string) => void;
+  // Счётчики диагностики, кадры по 20 мс: принято / запланировано / выброшено.
+  private _rx = 0;
+  private _played = 0;
+  private _dropped = 0;
 
   private _muted = false;
   private _ac?: AudioContext;
@@ -161,6 +175,21 @@ export class DownlinkPlayer {
     return this._muted;
   }
 
+  /** Снимок для диагностики звонка: без содержимого звука. */
+  public stats(): Record<string, unknown> {
+    const ac = this._ac;
+    return {
+      sub: this._sub !== undefined,
+      active: this.active,
+      muted: this._muted,
+      ctx: ac?.state ?? "none",
+      buf_ms: ac ? Math.round(this._sched.lead(ac.currentTime) * 1000) : 0,
+      rx: this._rx,
+      played: this._played,
+      dropped: this._dropped,
+    };
+  }
+
   public setMuted(muted: boolean): void {
     this._muted = muted;
     if (this._gain) this._gain.gain.value = muted ? 0 : 1;
@@ -174,7 +203,10 @@ export class DownlinkPlayer {
   public prime(): void {
     const ac = this._ensureContext();
     if (ac && ac.state !== "running") {
-      ac.resume().then(this._onChange, this._onChange);
+      ac.resume().then(this._onChange, () => {
+        this._emit("ctx_resume_err");
+        this._onChange();
+      });
     }
   }
 
@@ -219,6 +251,9 @@ export class DownlinkPlayer {
   }
 
   private async _start(run: object): Promise<void> {
+    this._rx = 0;
+    this._played = 0;
+    this._dropped = 0;
     const conn = this._getConn();
     if (!conn) {
       this._fail(run, "нет связи с Home Assistant");
@@ -230,10 +265,12 @@ export class DownlinkPlayer {
     try {
       await this._subscribe(conn, run);
     } catch (err) {
+      this._emit(`dl_err_${errorCode(err)}`);
       this._fail(run, errorText(err));
       return;
     }
     if (this._run !== run) return;
+    this._emit("dl_sub");
     this.active = true;
     this.lastError = "";
     this._attachReady(conn);
@@ -258,6 +295,7 @@ export class DownlinkPlayer {
   private _onEvent(ev: DownlinkEvent, run: object): void {
     if (this._run !== run) return;
     if ("ended" in ev) {
+      this._emit("dl_ended");
       this.stop();
       return;
     }
@@ -268,10 +306,19 @@ export class DownlinkPlayer {
   private _play(samples: Float32Array, rate: number): void {
     const ac = this._ac;
     const gain = this._gain;
+    const frames = Math.round(samples.length / FRAME_BYTES);
+    this._rx += frames;
     // Звук заблокирован — не копим: после тапа CTA играем с живого места.
-    if (!ac || !gain || ac.state !== "running" || samples.length === 0) return;
+    if (!ac || !gain || ac.state !== "running" || samples.length === 0) {
+      this._dropped += frames;
+      return;
+    }
     const at = this._sched.schedule(ac.currentTime, samples.length / rate);
-    if (at === null) return;
+    if (at === null) {
+      this._dropped += frames;
+      return;
+    }
+    this._played += frames;
     const src = ac.createBufferSource();
     src.buffer = this._buffer(ac, samples, rate);
     src.connect(gain);
@@ -310,6 +357,7 @@ export class DownlinkPlayer {
     gain.gain.value = this._muted ? 0 : 1;
     gain.connect(ac.destination);
     ac.addEventListener("statechange", this._onChange);
+    ac.addEventListener("statechange", () => this._emit(`ctx_${ac.state}`));
     this._ac = ac;
     this._gain = gain;
     return ac;
@@ -323,8 +371,13 @@ export class DownlinkPlayer {
     if (this._resubscribing) return;
     this._sub = undefined; // мёртвая подписка старого сокета: снимать нечего
     this._sched.reset();
+    this._emit("dl_resub");
     const pending = this._subscribe(conn, run)
-      .catch((err: unknown) => this._fail(run, errorText(err)))
+      .then(() => this._emit("dl_sub"))
+      .catch((err: unknown) => {
+        this._emit(`dl_err_${errorCode(err)}`);
+        this._fail(run, errorText(err));
+      })
       .finally(() => {
         if (this._resubscribing === pending) this._resubscribing = undefined;
       });
@@ -364,11 +417,25 @@ export class DownlinkPlayer {
     this._sched.reset();
   }
 
+  private _emit(name: string): void {
+    try {
+      this.onEvent?.(name);
+    } catch {
+      /* диагностика не мешает звуку */
+    }
+  }
+
   private _fail(run: object, msg: string): void {
     if (this._run !== run) return;
     this.lastError = msg;
     this.stop();
   }
+}
+
+/** Код ошибки HA-WS (`no_active_call` и т. п.) — в диагностику, без текста. */
+export function errorCode(err: unknown): string {
+  const code = err && typeof err === "object" && "code" in err ? (err as { code: unknown }).code : undefined;
+  return typeof code === "string" && /^[a-z0-9_]{1,40}$/i.test(code) ? code : "error";
 }
 
 function errorText(err: unknown): string {

@@ -6,6 +6,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { findVideos } from "../src/components/call-video.js";
+import { DIAG_LOGGER, DIAG_PREFIX } from "../src/components/call-diagnostics.js";
 import { t } from "../src/i18n.js";
 
 const CALL_CAM = "camera.test_intercom_call";
@@ -109,6 +110,8 @@ type Card = HTMLElement & { setConfig(c: unknown): void; hass: unknown };
 
 let card: Card | undefined;
 let conn: FakeConn;
+/** Записи `system_log.write` от карточки. */
+let logs: Record<string, unknown>[];
 let tracks: { stopped: boolean; stop: () => void }[];
 
 function hass(phase: string, calls: string[] = []): unknown {
@@ -119,8 +122,9 @@ function hass(phase: string, calls: string[] = []): unknown {
     },
     connection: conn,
     locale: { language: "ru" },
-    callService: async (_d: string, svc: string) => {
-      calls.push(svc);
+    callService: async (domain: string, svc: string, data?: Record<string, unknown>) => {
+      if (domain === "elektronny_gorod") calls.push(svc);
+      if (domain === "system_log" && svc === "write" && data) logs.push(data);
     },
   };
 }
@@ -163,6 +167,7 @@ beforeEach(() => {
   FakeAudioContext.allowResume = true;
   Worklet.all = [];
   tracks = [];
+  logs = [];
   conn = new FakeConn();
   Object.defineProperty(window, "AudioContext", { configurable: true, value: FakeAudioContext });
   Object.defineProperty(window, "isSecureContext", { configurable: true, value: true });
@@ -317,5 +322,50 @@ describe("один владелец захвата микрофона через
     expect(Worklet.all).toHaveLength(0);
     expect(conn.socket.binary).toHaveLength(0);
     expect(button(s.action.micOn)).toBeDefined();
+  });
+});
+
+describe("диагностика звонка в журнал HA (ADR-0018)", () => {
+  const snapshots = (): Record<string, unknown>[] =>
+    logs.map((l) => JSON.parse(String(l.message).slice(DIAG_PREFIX.length)));
+
+  it("на активном звонке — запись info под логгером карточки, без адресов", async () => {
+    await mount("active");
+    expect(logs.length).toBeGreaterThan(0);
+    expect(logs[0]).toMatchObject({ level: "info", logger: DIAG_LOGGER });
+    const snap = snapshots()[0];
+    expect(snap).toMatchObject({ ph: "active", ev: ["phase_active"], dl: { sub: expect.any(Boolean) }, ul: { sent: 0 } });
+    expect(String(logs[0].message)).not.toMatch(/\b(?:\d{1,3}\.){3}\d{1,3}\b|camera\.|sensor\.|"port"|"address"/);
+  });
+
+  it(
+    "отбой — последняя запись с событием, дальше тишина",
+    async () => {
+      await mount("active");
+      card!.hass = hass("ended");
+      await flush();
+      const count = logs.length;
+      expect(snapshots()[count - 1].ev).toContain("phase_ended");
+      await new Promise((r) => setTimeout(r, 2300));
+      expect(logs).toHaveLength(count);
+    },
+    10000,
+  );
+
+  it("карточку убрали со страницы — запись card_removed и стоп", async () => {
+    await mount("active");
+    card!.remove();
+    await flush();
+    const count = logs.length;
+    expect(snapshots()[count - 1].ev).toContain("card_removed");
+    await new Promise((r) => setTimeout(r, 2300));
+    expect(logs).toHaveLength(count);
+  }, 10000);
+
+  it("diagnostics: false — ни одной записи", async () => {
+    await mount("active", { diagnostics: false });
+    button(s.action.hangup)!.click();
+    await flush();
+    expect(logs).toHaveLength(0);
   });
 });

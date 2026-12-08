@@ -48,6 +48,11 @@ const HAVE_CURRENT_DATA = 2;
 /** Период сторожа кадров, мс: LIVE появляется через 1–2 с идущего видео. */
 const WATCH_INTERVAL_MS = 1000;
 
+function errName(err: unknown): string {
+  const name = err && typeof err === "object" && "name" in err ? (err as { name: unknown }).name : undefined;
+  return typeof name === "string" && /^[A-Za-z]{1,40}$/.test(name) ? name : "Error";
+}
+
 /** Все `<video>` под корнем, включая открытые shadow root вложенных плееров. */
 export function findVideos(root: ParentNode): HTMLVideoElement[] {
   const out: HTMLVideoElement[] = [...root.querySelectorAll("video")];
@@ -65,16 +70,21 @@ export function findVideos(root: ParentNode): HTMLVideoElement[] {
 export class VideoWatch {
   private _last = new WeakMap<WatchedVideo, number>();
 
+  /** `onEvent` — для диагностики звонка: `play_nudge`, `play_err_<имя ошибки>`. */
+  constructor(private readonly _onEvent: (name: string) => void = () => {}) {}
+
   public tick(videos: WatchedVideo[]): boolean {
     let advancing = false;
     for (const v of videos) {
       if (v.paused && v.readyState >= HAVE_CURRENT_DATA) {
         v.muted = true; // muted-play браузер разрешает без жеста
+        this._onEvent("play_nudge");
+        const failed = (err: unknown): void => this._onEvent(`play_err_${errName(err)}`);
         try {
           const p = v.play();
-          if (p && typeof p.catch === "function") p.catch(() => undefined);
-        } catch {
-          /* ignore */
+          if (p && typeof p.catch === "function") p.catch(failed);
+        } catch (err) {
+          failed(err);
         }
       }
       const prev = this._last.get(v);
@@ -98,7 +108,9 @@ export class EgCallVideo extends LitElement {
 
   @state() private _provider: Provider = "pending";
   private _webrtcEl?: HTMLElement & { setConfig: (c: unknown) => void; hass?: unknown };
-  private readonly _watch = new VideoWatch();
+  private readonly _watch = new VideoWatch((name) =>
+    this.dispatchEvent(new CustomEvent("video-diag", { detail: { name }, bubbles: true, composed: true })),
+  );
   private _watchTimer?: number;
   private _live = false;
 
