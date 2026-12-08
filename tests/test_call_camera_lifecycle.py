@@ -719,6 +719,68 @@ async def test_call_end_during_go2rtc_registration_leaves_no_provider(
     await hass.async_block_till_done()
 
 
+@pytest.mark.parametrize(
+    "preload", [False, True], ids=["preload_off-list", "preload_on-enable"],
+)
+async def test_core_provider_refresh_after_failed_build_does_not_outlive_the_call(
+    hass: HomeAssistant, mock_api, call: _Call, worker: _Worker, preload: bool,
+) -> None:
+    """Первая сборка источника не удалась (go2rtc не принял стрим), и выбор
+    провайдера на начале звонка остался без провайдера. Публикация `STREAM`
+    заставляет ядро обновить провайдер ещё раз, своей задачей: та уже собирает
+    источник и ждёт регистрацию в go2rtc, а звонок за это время кончается.
+
+    Конец звонка не видел провайдера и снимать было нечего; поздняя регистрация
+    ядра не должна оставить ни провайдера, ни preload после звонка.
+    """
+    go2rtc = pytest.importorskip("homeassistant.components.go2rtc")
+    entry = await _setup(hass)
+    entity_id = _call_entity_id(hass, entry)
+    camera = _camera(hass, entity_id)
+    await _set_preload(hass, entity_id, preload)
+    identifier = go2rtc.get_camera_identifier(camera)
+    rest = _Go2RtcRest()
+    rest.hold = lambda op: op == (
+        "preload.enable" if preload else "preload.list"
+    ) and camera._media() is not None
+    provider = go2rtc.WebRTCProvider(hass, "http://127.0.0.1:11984", MagicMock(), rest)
+    await provider.initialize()
+    unregister = async_register_webrtc_provider(hass, provider)
+    await hass.async_block_till_done()
+    upserts = 0
+
+    async def upsert(*_args, **_kwargs) -> None:
+        nonlocal upserts
+        upserts += 1
+        if upserts == 1:  # первая сборка: go2rtc отказал, следующая проходит
+            raise OSError("go2rtc")
+
+    call.upsert.side_effect = upsert
+    hass.data[f"{DOMAIN}_fcm_listeners"][entry.entry_id].fcm_token = "FCMTOK"
+    controller = hass.data[SIP_DATA][entry.entry_id]
+    controller.handle_signal(_ring("c1"))
+    await hass.async_block_till_done()
+    await controller.async_answer()
+    await asyncio.wait_for(rest.entered.wait(), 2)  # регистрация ядра ждёт go2rtc
+    assert upserts == 2
+    assert camera.webrtc_provider is None
+
+    await controller.async_hangup()
+    for _ in range(20):  # конец звонка получает цикл до ответа go2rtc
+        await asyncio.sleep(0)
+    rest.release.set()
+    await hass.async_block_till_done()
+
+    assert camera.webrtc_provider is None, "провайдер пережил конец звонка"
+    assert identifier not in rest.preloads, "preload камеры вызова пережил конец звонка"
+    assert not _features(hass, entity_id) & CameraEntityFeature.STREAM
+    assert camera.camera_capabilities.frontend_stream_types == set()
+
+    unregister()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
 async def test_unload_during_call_stops_ha_stream(
     hass: HomeAssistant, mock_api, call: _Call, worker: _Worker,
 ) -> None:

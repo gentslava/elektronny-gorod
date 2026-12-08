@@ -91,12 +91,14 @@ class ElektronnyGorodCallCamera(Camera):
         # звонка не придёт. Без отметки карточка не отличит это от «media ещё
         # готовится» и ждала бы видео до отбоя.
         self._video_unavailable = False
-        # Начало и конец вызова идут задачами. Выбор провайдера на начале ждёт
-        # регистрацию в go2rtc (REST: preload), и провайдер присваивается камере
-        # только по её окончании. Без лока конец, пришедший в это окно, не видел
-        # бы провайдера и не снимал его, а поздняя регистрация оставляла бы
-        # провайдера и preload после звонка. Лок заставляет конец дождаться
-        # начатого начала и снять всё уже после него.
+        # Начало и конец вызова идут задачами. Выбор провайдера ждёт регистрацию
+        # в go2rtc (REST: preload), и провайдер присваивается камере только по её
+        # окончании. Без лока конец, пришедший в это окно, не видел бы провайдера
+        # и не снимал его, а поздняя регистрация оставляла бы провайдера и
+        # preload после звонка. Лок заставляет конец дождаться начатого выбора и
+        # снять всё уже после него. Под ним идёт любой выбор провайдера, не
+        # только наш: ядро запускает свой отдельной задачей на смену `STREAM` в
+        # записи состояния и на регистрацию провайдера (`async_refresh_providers`).
         self._call_lock = asyncio.Lock()
         self._attr_unique_id = f"{DOMAIN}_{entry_id}_intercom_call"
         self._attr_device_info = DeviceInfo(
@@ -141,7 +143,7 @@ class ElektronnyGorodCallCamera(Camera):
                 return
             self._attr_supported_features = CameraEntityFeature.STREAM
             try:
-                await self.async_refresh_providers(write_state=False)
+                await super().async_refresh_providers(write_state=False)
             except Exception:  # noqa: BLE001 — сбор стрима best-effort, как warm-up
                 LOGGER.debug("call-camera: выбор провайдера не удался", exc_info=True)
             self.async_write_ha_state()
@@ -150,20 +152,34 @@ class ElektronnyGorodCallCamera(Camera):
     async def _async_call_finished(self) -> None:
         """Конец вызова: снять `STREAM` и провайдер, погасить HA Stream и go2rtc-стрим.
 
-        Ждёт начатое начало (`_call_lock`): провайдер, чья регистрация ещё шла,
-        снимается вместе с preload уже после неё. Источник при этом закрыт
-        проверками `_is_current`: HLS-открытие идёт мимо лока."""
+        Ждёт начатый выбор провайдера (`_call_lock`) — начала звонка или ядра:
+        провайдер, чья регистрация ещё шла, снимается вместе с preload уже после
+        неё. Источник при этом закрыт проверками `_is_current`: HLS-открытие
+        идёт мимо лока."""
         async with self._call_lock:
             self._attr_supported_features = CameraEntityFeature(0)
             self._video_unavailable = False
             # Без `STREAM` провайдера нет: refresh снимает WebRTC-провайдер,
             # его preload и сессии до того, как исчезнет источник.
-            await self.async_refresh_providers(write_state=False)
+            await super().async_refresh_providers(write_state=False)
             self.async_write_ha_state()
             await self._async_stop_ha_stream()
             # A-88: снять go2rtc-стрим вызова — иначе HA Stream worker ретраит
             # мёртвый `eg_intercom_call` (404 каждые ~60–90 с после звонка).
             await self._teardown_call_stream()
+
+    async def async_refresh_providers(self, *, write_state: bool = True) -> None:
+        """Выбор провайдера ядром — под тем же локом, что начало и конец звонка.
+
+        Публикация `STREAM` в записи состояния запускает этот выбор ещё раз
+        отдельной задачей. Если первая сборка источника на начале не удалась, он
+        повторяет её, а затем ждёт регистрацию в go2rtc; без лока конец звонка
+        проходил бы в этом окне, и провайдер с preload доставались бы камере уже
+        вне звонка. Начало и конец, сами держащие лок, зовут базовый выбор
+        напрямую (`asyncio.Lock` не реентерабелен); запись состояния под локом
+        только ставит задачу и этот метод не ждёт."""
+        async with self._call_lock:
+            await super().async_refresh_providers(write_state=write_state)
 
     async def _async_stop_ha_stream(self) -> None:
         """Отсоединить HA Stream вызова и остановить его worker.
