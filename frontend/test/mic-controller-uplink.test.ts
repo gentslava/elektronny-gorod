@@ -180,3 +180,116 @@ describe("MicController: подписка uplink привязана к соке�
     expect(newSocket.sent).toHaveLength(0);
   });
 });
+
+// Один владелец запуска захвата (ревью A-161, R1/R2): stop() отменяет незавершённый
+// start(), поздно полученные ресурсы освобождаются; параллельные start() не создают
+// второй захват и второй handler. Проверяется только через публичные start()/stop().
+describe("MicController: один владелец запуска захвата", () => {
+  let conn: FakeConn;
+  let mic: MicController;
+  let tracks: { stopped: boolean; stop: () => void }[];
+  let nodes: FakeWorkletNode[];
+  let contexts: { closed: boolean }[];
+
+  beforeEach(() => {
+    tracks = [];
+    nodes = [];
+    contexts = [];
+    vi.stubGlobal("navigator", {
+      mediaDevices: {
+        getUserMedia: async () => {
+          const t = { stopped: false, stop(): void { this.stopped = true; } };
+          tracks.push(t);
+          return { getTracks: () => [t] };
+        },
+      },
+    });
+    class TrackedContext extends FakeAudioContext {
+      public closed = false;
+      constructor() {
+        super();
+        contexts.push(this);
+      }
+      public override close(): Promise<void> {
+        this.closed = true;
+        return Promise.resolve();
+      }
+    }
+    class TrackedNode extends FakeWorkletNode {
+      constructor() {
+        super();
+        nodes.push(this);
+      }
+    }
+    vi.stubGlobal("window", { AudioContext: TrackedContext, isSecureContext: true });
+    vi.stubGlobal("AudioWorkletNode", TrackedNode);
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:worklet");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    conn = new FakeConn();
+    mic = new MicController(() => conn as never);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  function emitAll(): void {
+    for (const node of nodes) node.port.onmessage?.({ data: new Int16Array([1, -1]) } as MessageEvent<Int16Array>);
+  }
+
+  it("R1: stop() во время ожидания подписки — захват не оживает, ресурсы освобождены", async () => {
+    const reply = deferred();
+    conn.replies = [() => reply.promise];
+    const started = mic.start();
+    await flush();
+    expect(conn.subscribes).toHaveLength(1);
+
+    mic.stop(); // карточку убрали со страницы, пока ответ подписки в полёте
+    reply.resolve({ handler_id: 1 });
+    await started;
+    emitAll();
+
+    expect(mic.active).toBe(false);
+    expect(tracks.every((t) => t.stopped)).toBe(true);
+    expect(contexts.every((c) => c.closed)).toBe(true);
+    expect(conn.socket!.sent).toHaveLength(0);
+  });
+
+  it("R1: после отменённого запуска следующий start() на том же сокете переиспользует handler", async () => {
+    const reply = deferred();
+    conn.replies = [() => reply.promise, 2];
+    const started = mic.start();
+    await flush();
+    mic.stop();
+    reply.resolve({ handler_id: 1 });
+    await started;
+
+    await mic.start();
+    emitAll();
+
+    expect(conn.subscribes).toHaveLength(1);
+    expect(mic.active).toBe(true);
+    expect(conn.socket!.sent.map((f) => f[0])).toEqual([1]);
+  });
+
+  it("R2: два start() до ответа подписки — один захват и одна подписка; stop() глушит всё", async () => {
+    const reply = deferred();
+    conn.replies = [() => reply.promise, 2];
+    const a = mic.start();
+    const b = mic.start();
+    await flush();
+    reply.resolve({ handler_id: 1 });
+    await Promise.all([a, b]);
+
+    expect(conn.subscribes).toHaveLength(1);
+    expect(tracks).toHaveLength(1);
+    expect(nodes).toHaveLength(1);
+    expect(mic.active).toBe(true);
+
+    mic.stop();
+    emitAll();
+    expect(tracks.every((t) => t.stopped)).toBe(true);
+    expect(conn.socket!.sent).toHaveLength(0);
+  });
+});

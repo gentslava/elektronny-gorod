@@ -20,6 +20,7 @@ import {
   micBannerReason,
   shouldAutoStartMic,
 } from "./components/mic-controller.js";
+import { DownlinkPlayer } from "./components/downlink-player.js";
 import { isCoarsePointer, type OpenAction, resolveOpenAction } from "./util/open-action.js";
 import { egTokens, statusColor } from "./theme/tokens.js";
 import { type Lang, langOf, t } from "./i18n.js";
@@ -77,9 +78,12 @@ export class EgIntercomCallCard extends LitElement {
   @property({ attribute: false }) public hass?: HassLike;
 
   @state() private _config: CardConfig = {};
+  /** Голос гостя выключен пользователем (кнопка «Звук»); видео всегда без звука. */
   @state() private _muted = false;
-  /** Автоплей со звуком заблокирован (auto-разворот без жеста) → CTA/тап снимают. */
+  /** Браузер не дал запустить голос гостя без жеста (ответ не отсюда) → CTA/тап будят. */
   @state() private _audioBlocked = false;
+  /** Компактный превью: видео реально идёт (сторож eg-call-video). */
+  @state() private _compactVideoLive = false;
   @state() private _micActive = false;
   @state() private _micPerm: MicPermission = "unknown";
   @state() private _openStatus: OpenStatus = "idle";
@@ -104,7 +108,15 @@ export class EgIntercomCallCard extends LitElement {
   private readonly _mic = new MicController(
     () => this.hass?.connection as never,
     () => {
-      this._micActive = this._mic.active;
+      this._micActive = this._mic.engaged;
+      this.requestUpdate();
+    },
+  );
+  // Голос гостя по HA-WS (ADR-0018): не зависит от видеоплеера.
+  private readonly _downlink = new DownlinkPlayer(
+    () => this.hass?.connection as never,
+    () => {
+      this._audioBlocked = this._downlink.blocked;
       this.requestUpdate();
     },
   );
@@ -133,6 +145,7 @@ export class EgIntercomCallCard extends LitElement {
   public override disconnectedCallback(): void {
     super.disconnectedCallback();
     this._mic.stop();
+    this._downlink.dispose();
     this._stopTick();
     if (this._errHide) clearTimeout(this._errHide);
     if (this._openReset) clearTimeout(this._openReset);
@@ -260,10 +273,13 @@ export class EgIntercomCallCard extends LitElement {
   }
 
   private async _enterActive(): Promise<void> {
-    this._muted = false; // пытаемся со звуком; снять блок автоплея — тап по видео/CTA (жест)
-    // Автоплей со звуком разрешён только после user-жеста. Приняли тапом → звук ок;
-    // auto-разворот (kiosk-панель, без тапа) → браузер блокирует → показываем CTA.
-    this._audioBlocked = this._detectAudioBlocked();
+    this._muted = false;
+    // Голос гостя — отдельной подпиской, а не из видео. Компактный превью молчит,
+    // как и раньше: рядом обычно полная карточка, двойной звук не нужен.
+    if (this._config.layout !== "compact") {
+      this._downlink.setMuted(false);
+      void this._downlink.start();
+    }
     this._startTick();
     if (this._config.mic === false) return; // микрофон отключён конфигом — не захватываем (privacy)
     this._micPerm = await this._mic.queryPermission();
@@ -280,22 +296,18 @@ export class EgIntercomCallCard extends LitElement {
     }
   }
 
-  /** Эвристика блокировки автоплея-со-звуком: не было ли user-активации на странице. */
-  private _detectAudioBlocked(): boolean {
-    const ua = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation;
-    return ua ? !ua.hasBeenActive : false;
-  }
-
   private _exitActive(): void {
     this._mic.stop();
+    this._downlink.stop();
     this._stopTick();
     this._audioBlocked = false;
   }
 
-  /** Снять mute (тап по видео / CTA / кнопка «Звук выкл.»). */
+  /** Включить голос гостя (тап по видео / CTA / кнопка «Звук выкл.») — это жест. */
   private _unmute = (): void => {
+    this._downlink.prime();
     this._muted = false;
-    this._audioBlocked = false;
+    this._downlink.setMuted(false);
   };
 
   private _startTick(): void {
@@ -323,6 +335,9 @@ export class EgIntercomCallCard extends LitElement {
 
   // ---- действия (answer/hangup — глобальные сервисы; контроллер резолвит активный вызов) ----
   private _answer = (): void => {
+    // Жест «Ответить» — единственный надёжный момент разбудить звук (iOS/Android
+    // WebView): голос гостя придёт позже, уже вне жеста.
+    if (this._config.layout !== "compact") this._downlink.prime();
     void this.hass?.callService("elektronny_gorod", "answer");
   };
 
@@ -331,11 +346,14 @@ export class EgIntercomCallCard extends LitElement {
   };
 
   private _toggleMute = (): void => {
+    this._downlink.prime();
     this._muted = !this._muted;
+    this._downlink.setMuted(this._muted);
   };
 
   private _toggleMic = async (): Promise<void> => {
-    if (this._mic.active) {
+    // Запуск в полёте — тоже «включён»: второй тап выключает, а не запускает второй захват.
+    if (this._mic.engaged) {
       this._mic.stop();
     } else {
       await this._mic.start();
@@ -367,7 +385,7 @@ export class EgIntercomCallCard extends LitElement {
 
   /** Повторить (error/connection_lost) — уточняется в Slice 4. */
   private _retry = (): void => {
-    void this.hass?.callService("elektronny_gorod", "answer");
+    this._answer();
   };
 
   private _timerText(): string {
@@ -442,7 +460,6 @@ export class EgIntercomCallCard extends LitElement {
               .hass=${this.hass}
               .uiLang=${this._lang}
               .entity=${cam}
-              .muted=${this._muted || this._audioBlocked}
               .live=${stageState === "live"}
               .soundOff=${phase === "active" && this._muted && !this._audioBlocked}
               .stageState=${stageState}
@@ -546,9 +563,15 @@ export class EgIntercomCallCard extends LitElement {
       <ha-card class="compact phase-${phase}">
         <div class="cx-thumb">
           ${mountsPlayer(stageState)
-            ? html`<eg-call-video .hass=${this.hass} .entity=${cam} .muted=${true}></eg-call-video>`
+            ? html`<eg-call-video
+                .hass=${this.hass}
+                .entity=${cam}
+                @video-live=${this._onCompactVideoLive}
+              ></eg-call-video>`
             : nothing}
-          ${stageState === "live" ? html`<span class="cx-live">LIVE</span>` : nothing}
+          ${stageState === "live" && this._compactVideoLive
+            ? html`<span class="cx-live">LIVE</span>`
+            : nothing}
         </div>
         <div class="cx-info">
           <span class="cx-name" title=${this._intercomName}>${this._intercomName}</span>
@@ -566,6 +589,10 @@ export class EgIntercomCallCard extends LitElement {
       </ha-card>
     `;
   }
+
+  private _onCompactVideoLive = (e: CustomEvent<{ live: boolean }>): void => {
+    this._compactVideoLive = e.detail.live;
+  };
 
   private _quickAction(kind: ActionKind): TemplateResult | typeof nothing {
     const s = t(this._lang).action;

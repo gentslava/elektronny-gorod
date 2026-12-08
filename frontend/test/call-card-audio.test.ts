@@ -1,0 +1,321 @@
+// @vitest-environment happy-dom
+// Настоящий рендер карточки: видео всегда без звука, голос гостя — WS-плеером
+// (ADR-0018), LIVE — только по идущим кадрам (A-162), жест «Ответить» будит звук,
+// CTA при блокировке, и один владелец захвата микрофона через настоящую кнопку
+// (ревью A-161, R1/R2).
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { findVideos } from "../src/components/call-video.js";
+import { t } from "../src/i18n.js";
+
+const CALL_CAM = "camera.test_intercom_call";
+const SENSOR = "sensor.test_call_state";
+const s = t("ru");
+
+/** Плеер HA в части, важной здесь: свойство muted и `<video>` в shadow root. */
+class FakeCameraStream extends HTMLElement {
+  public muted?: boolean;
+  public stateObj?: unknown;
+  public hass?: unknown;
+  public readonly video: HTMLVideoElement;
+  constructor() {
+    super();
+    const root = this.attachShadow({ mode: "open" });
+    this.video = document.createElement("video");
+    root.append(this.video);
+  }
+}
+
+class FakeAudioContext {
+  public static all: FakeAudioContext[] = [];
+  public static allowResume = true;
+  public state: AudioContextState = "suspended";
+  public currentTime = 0;
+  public sampleRate = 48000;
+  public destination = {};
+  public readonly gain = { gain: { value: 1 }, connect: (): void => {} };
+  private _listeners: (() => void)[] = [];
+  constructor() {
+    FakeAudioContext.all.push(this);
+  }
+  public createGain(): typeof this.gain {
+    return this.gain;
+  }
+  public createBuffer(_c: number, length: number): { getChannelData: () => Float32Array } {
+    const d = new Float32Array(length);
+    return { getChannelData: () => d };
+  }
+  public createBufferSource(): unknown {
+    return { connect() {}, disconnect() {}, start() {}, stop() {}, onended: null };
+  }
+  public createMediaStreamSource(): { connect: () => void; disconnect: () => void } {
+    return { connect: () => {}, disconnect: () => {} };
+  }
+  public audioWorklet = { addModule: async (): Promise<void> => {} };
+  public addEventListener(_t: string, cb: () => void): void {
+    this._listeners.push(cb);
+  }
+  public removeEventListener(): void {}
+  private _set(state: AudioContextState): void {
+    this.state = state;
+    for (const cb of this._listeners) cb();
+  }
+  public resume(): Promise<void> {
+    if (FakeAudioContext.allowResume) this._set("running");
+    return Promise.resolve();
+  }
+  public suspend(): Promise<void> {
+    this._set("suspended");
+    return Promise.resolve();
+  }
+  public close(): Promise<void> {
+    this._set("closed");
+    return Promise.resolve();
+  }
+}
+
+class Worklet {
+  public static all: Worklet[] = [];
+  public port: { onmessage: ((e: { data: Int16Array }) => void) | null } = { onmessage: null };
+  constructor() {
+    Worklet.all.push(this);
+  }
+  public disconnect(): void {}
+}
+
+class FakeSocket {
+  public readyState = 1;
+  public readonly binary: Uint8Array[] = [];
+  public send(data: Uint8Array): void {
+    this.binary.push(data);
+  }
+}
+
+class FakeConn {
+  public socket = new FakeSocket();
+  public readonly downlink: { msg: unknown }[] = [];
+  public readonly uplink: { resolve: (v: { handler_id: number }) => void }[] = [];
+  public subscribeMessage = async (_cb: unknown, msg: unknown): Promise<() => Promise<void>> => {
+    this.downlink.push({ msg });
+    return async () => undefined;
+  };
+  public sendMessagePromise = (): Promise<unknown> =>
+    new Promise((resolve) => this.uplink.push({ resolve }));
+  public addEventListener(): void {}
+  public removeEventListener(): void {}
+}
+
+type Card = HTMLElement & { setConfig(c: unknown): void; hass: unknown };
+
+let card: Card | undefined;
+let conn: FakeConn;
+let tracks: { stopped: boolean; stop: () => void }[];
+
+function hass(phase: string, calls: string[] = []): unknown {
+  return {
+    states: {
+      [CALL_CAM]: { entity_id: CALL_CAM, state: "idle", attributes: { supported_features: 2 } },
+      [SENSOR]: { entity_id: SENSOR, state: phase, attributes: { intercom_name: "Test", call_id: "c1" } },
+    },
+    connection: conn,
+    locale: { language: "ru" },
+    callService: async (_d: string, svc: string) => {
+      calls.push(svc);
+    },
+  };
+}
+
+function find(root: ParentNode, selector: string): Element | undefined {
+  const direct = root.querySelector(selector);
+  if (direct) return direct;
+  for (const el of root.querySelectorAll("*")) {
+    if (el.shadowRoot) {
+      const nested = find(el.shadowRoot, selector);
+      if (nested) return nested;
+    }
+  }
+  return undefined;
+}
+
+const button = (label: string): HTMLButtonElement | undefined =>
+  find(card!.shadowRoot!, `button[aria-label="${label}"]`) as HTMLButtonElement | undefined;
+
+async function flush(): Promise<void> {
+  for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0));
+}
+
+async function mount(phase: string, extra: Record<string, unknown> = {}, calls: string[] = []): Promise<Card> {
+  card = document.createElement("eg-intercom-call-card") as Card;
+  card.setConfig({ camera: CALL_CAM, call_state: SENSOR, mic_autostart: false, ...extra });
+  card.hass = hass(phase, calls);
+  document.body.append(card);
+  await flush();
+  return card;
+}
+
+beforeAll(async () => {
+  customElements.define("ha-camera-stream", FakeCameraStream);
+  await import("../src/eg-intercom-call-card.js");
+});
+
+beforeEach(() => {
+  FakeAudioContext.all = [];
+  FakeAudioContext.allowResume = true;
+  Worklet.all = [];
+  tracks = [];
+  conn = new FakeConn();
+  Object.defineProperty(window, "AudioContext", { configurable: true, value: FakeAudioContext });
+  Object.defineProperty(window, "isSecureContext", { configurable: true, value: true });
+  vi.stubGlobal("AudioWorkletNode", Worklet);
+  vi.stubGlobal("navigator", {
+    mediaDevices: {
+      getUserMedia: async () => {
+        const tr = { stopped: false, stop(): void { this.stopped = true; } };
+        tracks.push(tr);
+        return { getTracks: () => [tr] };
+      },
+    },
+  });
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:worklet");
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+});
+
+afterEach(() => {
+  card?.remove();
+  card = undefined;
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("голос гостя отдельно от видео (ADR-0018)", () => {
+  it("видео всегда без звука, «Звук» глушит голос гостя, а не видео", async () => {
+    await mount("active");
+    const player = find(card!.shadowRoot!, "ha-camera-stream") as FakeCameraStream;
+    expect(player.muted).toBe(true);
+    expect(conn.downlink).toEqual([{ msg: { type: "elektronny_gorod/intercom_downlink" } }]);
+
+    button(s.action.sound)!.click();
+    await flush();
+    expect(player.muted).toBe(true);
+    expect(FakeAudioContext.all[0].gain.gain.value).toBe(0);
+
+    button(s.action.sound)!.click();
+    await flush();
+    expect(FakeAudioContext.all[0].gain.gain.value).toBe(1);
+  });
+
+  it("«Принять» будит звук синхронно в жесте, до ответа сервера", async () => {
+    const calls: string[] = [];
+    await mount("ringing", {}, calls);
+    expect(FakeAudioContext.all).toHaveLength(0);
+
+    button(s.action.accept)!.click();
+    expect(FakeAudioContext.all).toHaveLength(1);
+    expect(FakeAudioContext.all[0].state).toBe("running");
+    expect(calls).toEqual(["answer"]);
+
+    FakeAudioContext.allowResume = false; // дальше жестов нет
+    card!.hass = hass("active");
+    await flush();
+    expect(find(card!.shadowRoot!, ".cta")).toBeUndefined();
+  });
+
+  it("ответ не отсюда: звук заблокирован → CTA, тап по видео будит голос гостя", async () => {
+    FakeAudioContext.allowResume = false;
+    await mount("active");
+    expect(find(card!.shadowRoot!, ".cta")).toBeDefined();
+
+    FakeAudioContext.allowResume = true;
+    (find(card!.shadowRoot!, "button.tap") as HTMLButtonElement).click();
+    await flush();
+    expect(find(card!.shadowRoot!, ".cta")).toBeUndefined();
+    expect(FakeAudioContext.all[0].state).toBe("running");
+  });
+
+  it("компактный превью голос гостя не играет", async () => {
+    await mount("active", { layout: "compact" });
+    expect(conn.downlink).toHaveLength(0);
+  });
+
+  it("после отбоя подписка снята, звук усыплён", async () => {
+    await mount("active");
+    card!.hass = hass("ended");
+    await flush();
+    expect(FakeAudioContext.all[0].state).toBe("suspended");
+  });
+});
+
+describe("LIVE только по идущим кадрам (A-162)", () => {
+  it("findVideos находит <video> во вложенных shadow root плеера", async () => {
+    await mount("active");
+    const player = find(card!.shadowRoot!, "ha-camera-stream") as FakeCameraStream;
+    const host = find(card!.shadowRoot!, "eg-call-video")!;
+    expect(findVideos(host.shadowRoot!)).toEqual([player.video]);
+  });
+
+  it(
+    "видео стоит — «Загрузка видео…»; currentTime растёт — LIVE",
+    async () => {
+      await mount("active");
+      const stage = find(card!.shadowRoot!, "eg-call-stage")!;
+      const video = (find(card!.shadowRoot!, "ha-camera-stream") as FakeCameraStream).video;
+      let time = 0.04;
+      Object.defineProperty(video, "paused", { configurable: true, get: () => false });
+      Object.defineProperty(video, "readyState", { configurable: true, get: () => 4 });
+      Object.defineProperty(video, "currentTime", { configurable: true, get: () => time });
+
+      await new Promise((r) => setTimeout(r, 2200)); // два тика сторожа, кадр стоит
+      expect(stage.shadowRoot!.querySelector(".live")).toBeNull();
+      expect(stage.shadowRoot!.querySelector(".chip.pending")?.textContent).toContain(s.video.loading);
+
+      time = 1;
+      await new Promise((r) => setTimeout(r, 1100));
+      expect(stage.shadowRoot!.querySelector(".live")).not.toBeNull();
+      expect(stage.shadowRoot!.querySelector(".chip.pending")).toBeNull();
+    },
+    10000,
+  );
+});
+
+describe("один владелец захвата микрофона через настоящую кнопку (ревью A-161)", () => {
+  it("R1: карточку убрали, пока подписка в полёте — захват не оживает", async () => {
+    await mount("active");
+    button(s.action.micOn)!.click();
+    await flush();
+    expect(conn.uplink).toHaveLength(1);
+
+    card!.remove();
+    conn.uplink[0].resolve({ handler_id: 1 });
+    await flush();
+    for (const w of Worklet.all) w.port.onmessage?.({ data: new Int16Array([1]) });
+
+    expect(tracks.every((tr) => tr.stopped)).toBe(true);
+    expect(conn.socket.binary).toHaveLength(0);
+  });
+
+  it("запуск в полёте: кнопка сразу «выключить микрофон»", async () => {
+    await mount("active");
+    button(s.action.micOn)!.click();
+    await flush();
+    expect(button(s.action.micOff)).toBeDefined();
+  });
+
+  it("R2: два быстрых тапа — один захват, одна подписка, после тапов ничего не шлётся", async () => {
+    await mount("active");
+    const mic = button(s.action.micOn)!;
+    mic.click();
+    mic.click(); // двойной тап по той же кнопке до ответа подписки
+    await flush();
+    for (const r of conn.uplink) r.resolve({ handler_id: 1 });
+    await flush();
+    for (const w of Worklet.all) w.port.onmessage?.({ data: new Int16Array([1]) });
+
+    // Второй тап отменил запуск — до getUserMedia или после подписки, но не больше одной.
+    expect(conn.uplink.length).toBeLessThanOrEqual(1);
+    expect(tracks.length).toBeLessThanOrEqual(1);
+    expect(tracks.every((tr) => tr.stopped)).toBe(true);
+    expect(Worklet.all).toHaveLength(0);
+    expect(conn.socket.binary).toHaveLength(0);
+    expect(button(s.action.micOn)).toBeDefined();
+  });
+});

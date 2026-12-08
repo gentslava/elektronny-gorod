@@ -1,7 +1,13 @@
-// Видео вызова: HA-native плеер `ha-camera-stream` (видео+звук, WebRTC/HLS — как HA),
-// без жёсткой зависимости от сторонних карточек. Fallback на `webrtc-camera`, если она
-// уже установлена у пользователя. Звук — по `muted`-проп (autoplay-политика: старт
-// возможно muted, снятие — жестом по кнопке звука в карточке). call-screen-display-design.md.
+// Видео вызова: HA-native плеер `ha-camera-stream` (WebRTC/HLS — как HA), без жёсткой
+// зависимости от сторонних карточек. Fallback на `webrtc-camera`, если она уже
+// установлена у пользователя. Видео всегда без звука (ADR-0018): голос гостя идёт
+// отдельной WS-подпиской, а muted-автоплей браузеры разрешают без жеста — видео
+// стартует само и не дублирует звук. call-screen-display-design.md.
+//
+// Сторож кадров: раз в секунду смотрим на `<video>` внутри плеера. Пауза после
+// `loadeddata` — будим `play()` (muted-play разрешён); идёт ли картинка — по росту
+// currentTime, это и есть «LIVE» (событие `video-live`). Плеер HA убирает HLS, как
+// только WebRTC отдал `loadeddata`, а это ещё не воспроизведение (A-162).
 import { LitElement, css, html, nothing, type PropertyValues, type TemplateResult } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 
@@ -28,20 +34,96 @@ export function pickCameraEntity(video: VideoSource, cfg: CamConfig): string | u
 
 type Provider = "pending" | "ha" | "webrtc" | "none";
 
+/** То, что сторож читает и трогает у `<video>` (HTMLVideoElement подходит). */
+export interface WatchedVideo {
+  paused: boolean;
+  readyState: number;
+  currentTime: number;
+  muted: boolean;
+  play: () => Promise<void> | void;
+}
+
+/** `HTMLMediaElement.HAVE_CURRENT_DATA`: кадр есть (после `loadeddata`). */
+const HAVE_CURRENT_DATA = 2;
+/** Период сторожа кадров, мс: LIVE появляется через 1–2 с идущего видео. */
+const WATCH_INTERVAL_MS = 1000;
+
+/** Все `<video>` под корнем, включая открытые shadow root вложенных плееров. */
+export function findVideos(root: ParentNode): HTMLVideoElement[] {
+  const out: HTMLVideoElement[] = [...root.querySelectorAll("video")];
+  for (const el of root.querySelectorAll("*")) {
+    if (el.shadowRoot) out.push(...findVideos(el.shadowRoot));
+  }
+  return out;
+}
+
+/**
+ * Сторож кадров (чистая логика — юнит-тест). `tick` будит паузу после
+ * `loadeddata` и отвечает, идёт ли видео: хоть одно не на паузе и его
+ * currentTime вырос с прошлого тика.
+ */
+export class VideoWatch {
+  private _last = new WeakMap<WatchedVideo, number>();
+
+  public tick(videos: WatchedVideo[]): boolean {
+    let advancing = false;
+    for (const v of videos) {
+      if (v.paused && v.readyState >= HAVE_CURRENT_DATA) {
+        v.muted = true; // muted-play браузер разрешает без жеста
+        try {
+          const p = v.play();
+          if (p && typeof p.catch === "function") p.catch(() => undefined);
+        } catch {
+          /* ignore */
+        }
+      }
+      const prev = this._last.get(v);
+      this._last.set(v, v.currentTime);
+      if (!v.paused && prev !== undefined && v.currentTime > prev) advancing = true;
+    }
+    return advancing;
+  }
+
+  public reset(): void {
+    this._last = new WeakMap();
+  }
+}
+
 @customElement("eg-call-video")
 export class EgCallVideo extends LitElement {
   @property({ attribute: false }) public hass?: HassLike;
   @property() public entity?: string;
-  @property({ type: Boolean }) public muted = false;
   /** Язык (ru/en) — прокидывается стейджем. */
   @property() public uiLang: Lang = "ru";
 
   @state() private _provider: Provider = "pending";
   private _webrtcEl?: HTMLElement & { setConfig: (c: unknown) => void; hass?: unknown };
+  private readonly _watch = new VideoWatch();
+  private _watchTimer?: number;
+  private _live = false;
 
   public override connectedCallback(): void {
     super.connectedCallback();
     void this._resolveProvider();
+    this._watchTimer = window.setInterval(() => this._checkVideo(), WATCH_INTERVAL_MS);
+  }
+
+  public override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    if (this._watchTimer) clearInterval(this._watchTimer);
+    this._watchTimer = undefined;
+    this._setLive(false);
+  }
+
+  private _checkVideo(): void {
+    const playing = this._provider === "ha" || this._provider === "webrtc";
+    this._setLive(playing && this._watch.tick(findVideos(this.renderRoot)));
+  }
+
+  private _setLive(live: boolean): void {
+    if (live === this._live) return;
+    this._live = live;
+    this.dispatchEvent(new CustomEvent("video-live", { detail: { live }, bubbles: true, composed: true }));
   }
 
   private async _resolveProvider(): Promise<void> {
@@ -65,19 +147,24 @@ export class EgCallVideo extends LitElement {
   }
 
   protected override updated(changed: PropertyValues): void {
+    if (changed.has("entity")) {
+      // Другая камера — другое видео: LIVE заново по её кадрам.
+      this._watch.reset();
+      this._setLive(false);
+    }
     if (this._provider === "webrtc") this._syncWebrtc(changed);
   }
 
   private _syncWebrtc(changed: PropertyValues): void {
     const host = this.renderRoot.querySelector("#webrtc-host");
     if (!host || !this.entity || !this.hass) return;
-    if (changed.has("entity") || changed.has("_provider") || changed.has("muted") || !this._webrtcEl) {
+    if (changed.has("entity") || changed.has("_provider") || !this._webrtcEl) {
       host.replaceChildren();
       const el = document.createElement("webrtc-camera") as HTMLElement & {
         setConfig: (c: unknown) => void;
         hass?: unknown;
       };
-      el.setConfig({ entity: this.entity, muted: this.muted });
+      el.setConfig({ entity: this.entity, muted: true });
       el.hass = this.hass;
       host.appendChild(el);
       this._webrtcEl = el;
@@ -106,7 +193,7 @@ export class EgCallVideo extends LitElement {
           <ha-camera-stream
             .hass=${this.hass}
             .stateObj=${stateObj}
-            .muted=${this.muted}
+            .muted=${true}
           ></ha-camera-stream>
         `;
       case "webrtc":

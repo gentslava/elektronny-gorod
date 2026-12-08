@@ -3,8 +3,8 @@
 // (камера недоступна / связь прервана) + tap-to-unmute. Облик — по макетам
 // pencil/design.pen (компонент CallVideo + узлы camera_unavailable/connection_lost).
 // Единственные хардкод-цвета — scrim и красный LIVE (разрешённые исключения).
-import { LitElement, css, html, nothing, type TemplateResult } from "lit";
-import { customElement, property } from "lit/decorators.js";
+import { LitElement, css, html, nothing, type PropertyValues, type TemplateResult } from "lit";
+import { customElement, property, state } from "lit/decorators.js";
 
 import { egTokens } from "../theme/tokens.js";
 import { type Lang, t } from "../i18n.js";
@@ -100,21 +100,34 @@ export function mountsPlayer(state: StageState): boolean {
 export class EgCallStage extends LitElement {
   @property({ attribute: false }) public hass?: HassLike;
   @property() public entity?: string;
-  @property({ type: Boolean }) public muted = false;
-  /** Показать красный бейдж LIVE. */
+  /** Плеер смонтирован с живым потоком; LIVE — только когда кадры реально идут. */
   @property({ type: Boolean }) public live = false;
   /** Показать чип «Звук выкл.» (звук выключен пользователем) — подсказка, почему тихо. */
   @property({ type: Boolean }) public soundOff = false;
   /** Таймстамп потока (bottom-left), пусто = скрыт. */
   @property() public stageState: StageState = "live";
-  /** Автоплей со звуком заблокирован — CTA + тап по всему видео снимают mute. */
+  /** Звук гостя заблокирован браузером (нет жеста) — CTA + тап по всему видео будят его. */
   @property({ type: Boolean }) public audioBlocked = false;
   /** Язык (ru/en) — прокидывается картой. */
   @property() public uiLang: Lang = "ru";
 
+  /** Сторож eg-call-video: видео действительно идёт (currentTime растёт). */
+  @state() private _videoLive = false;
+
   private _unmute = (): void => {
     this.dispatchEvent(new CustomEvent("unmute", { bubbles: true, composed: true }));
   };
+
+  private _onVideoLive = (e: CustomEvent<{ live: boolean }>): void => {
+    this._videoLive = e.detail.live;
+  };
+
+  protected override willUpdate(changed: PropertyValues): void {
+    // Плеер снят или камера другая — прежних кадров больше нет.
+    if (changed.has("entity") || pickStageContent(this.stageState) !== "video") {
+      this._videoLive = false;
+    }
+  }
 
   protected override render(): TemplateResult {
     const s = t(this.uiLang);
@@ -130,12 +143,19 @@ export class EgCallStage extends LitElement {
     }
     return html`
       ${content === "video"
-        ? html`<eg-call-video .hass=${this.hass} .uiLang=${this.uiLang} .entity=${this.entity} .muted=${this.muted}></eg-call-video>`
+        ? html`<eg-call-video
+            .hass=${this.hass}
+            .uiLang=${this.uiLang}
+            .entity=${this.entity}
+            @video-live=${this._onVideoLive}
+          ></eg-call-video>`
         : html`<div class="dim" aria-hidden="true"></div>`}
       <div class="top">
-        ${this.live
+        ${this.live && this._videoLive
           ? html`<span class="live"><span class="live-dot" aria-hidden="true"></span>LIVE</span>`
-          : nothing}
+          : this.live
+            ? html`<span class="chip pending"><eg-icon class="spin" name="loader-circle"></eg-icon>${s.video.loading}</span>`
+            : nothing}
         ${this.soundOff
           ? html`<span class="chip"><eg-icon name="volume-x"></eg-icon>${s.stage.soundOffChip}</span>`
           : nothing}
@@ -219,6 +239,19 @@ export class EgCallStage extends LitElement {
       }
       .chip eg-icon {
         --eg-icon-size: calc(14px * var(--eg-scale, 1));
+      }
+      .chip .spin {
+        animation: eg-stage-spin 1s linear infinite;
+      }
+      @keyframes eg-stage-spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .chip .spin {
+          animation: none;
+        }
       }
       /* CTA «включить звук» + прозрачный tap-слой поверх всего видео */
       .tap {

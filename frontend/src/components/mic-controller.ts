@@ -68,6 +68,29 @@ interface AudioCtxRefs {
   src: MediaStreamAudioSourceNode;
 }
 
+/** Освободить захват (в т.ч. частично собранный незавершённым запуском). */
+function releaseCapture(c: Partial<AudioCtxRefs>): void {
+  try {
+    if (c.node) {
+      c.node.port.onmessage = null;
+      c.node.disconnect();
+    }
+    c.src?.disconnect();
+  } catch {
+    /* ignore */
+  }
+  try {
+    c.stream?.getTracks().forEach((t) => t.stop());
+  } catch {
+    /* ignore */
+  }
+  try {
+    void c.ac?.close();
+  } catch {
+    /* ignore */
+  }
+}
+
 /** Управляет захватом микрофона и его отправкой в HA. Без Lit — реюзабельно/тестируемо. */
 export class MicController {
   public active = false;
@@ -83,6 +106,12 @@ export class MicController {
   private _sub?: UplinkSub;
   private _subscribing?: Promise<UplinkSub>;
   private _wUrl?: string;
+  // Единственный владелец запуска (ревью A-161, R1/R2): метка текущего запуска и
+  // его промис. stop() снимает метку — продолжение отменённого запуска видит, что
+  // оно уже не владелец, и освобождает поздно полученные ресурсы. Повторный
+  // start() во время запуска возвращает тот же промис: второго захвата нет.
+  private _run?: object;
+  private _starting?: Promise<void>;
 
   // Persisted-флаг «на этом origin микрофон уже успешно разрешали» — снимает
   // необходимость ручного тапа на каждый звонок, когда Permissions API упорно
@@ -131,8 +160,25 @@ export class MicController {
     return typeof window !== "undefined" && window.isSecureContext === true;
   }
 
-  public async start(): Promise<void> {
-    if (this.active) return;
+  /** Захват идёт или запускается: для кнопки это «микрофон включён». */
+  public get engaged(): boolean {
+    return this.active || this._starting !== undefined;
+  }
+
+  public start(): Promise<void> {
+    if (this.active) return Promise.resolve();
+    if (this._starting) return this._starting;
+    const run = {};
+    this._run = run;
+    const starting = this._start(run).finally(() => {
+      if (this._starting === starting) this._starting = undefined;
+    });
+    this._starting = starting;
+    this._onChange(); // кнопка сразу «включён»: второй тап выключает
+    return starting;
+  }
+
+  private async _start(run: object): Promise<void> {
     const conn = this._getConn();
     if (!conn) {
       this._fail("нет связи с Home Assistant");
@@ -142,58 +188,61 @@ export class MicController {
       this._fail("микрофон недоступен (нужен HTTPS-origin)");
       return;
     }
+    // Ресурсы этого запуска: при отмене (stop() во время await) их освобождает
+    // сам запуск — stop() о них ещё не знает.
+    let stream: MediaStream | undefined;
+    let ac: AudioContext | undefined;
+    let node: AudioWorkletNode | undefined;
+    let src: MediaStreamAudioSourceNode | undefined;
+    const cancelled = (): boolean => {
+      if (this._run === run) return false;
+      releaseCapture({ ac, stream, node, src });
+      return true;
+    };
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
+      stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
+      if (cancelled()) return;
       const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      const ac = new Ctor();
+      ac = new Ctor();
       const sampleRate = ac.sampleRate;
 
       // Переподписка посреди разговора могла начаться до stop() — дождёмся её,
-      // чтобы не зарегистрировать на том же сокете второй handler.
+      // чтобы не зарегистрировать на том же сокете второй handler. Подписка,
+      // полученная уже после stop(), остаётся для следующего запуска на этом сокете.
       await this._subscribing?.catch(() => undefined);
+      if (cancelled()) return;
       if (!this._validSub(conn, sampleRate)) await this._subscribe(conn, sampleRate);
+      if (cancelled()) return;
 
       await ac.audioWorklet.addModule(this._workletUrl());
-      const node = new AudioWorkletNode(ac, "eg-pcm-int16", { numberOfOutputs: 0 });
-      node.port.onmessage = (e: MessageEvent<Int16Array>) => {
-        this._sendFrame(e.data, sampleRate, node);
+      if (cancelled()) return;
+      const capture = new AudioWorkletNode(ac, "eg-pcm-int16", { numberOfOutputs: 0 });
+      node = capture;
+      capture.port.onmessage = (e: MessageEvent<Int16Array>) => {
+        this._sendFrame(e.data, sampleRate, capture);
       };
-      const src = ac.createMediaStreamSource(stream);
-      src.connect(node);
+      src = ac.createMediaStreamSource(stream);
+      src.connect(capture);
 
-      this._ctx = { ac, stream, node, src };
+      this._ctx = { ac, stream, node: capture, src };
       this.active = true;
       this.lastError = "";
       this.markGranted(); // origin разрешён → следующие звонки авто-стартуют молча
       this._onChange();
     } catch (err) {
+      if (cancelled()) return;
+      releaseCapture({ ac, stream, node, src });
       this._fail(err instanceof Error ? err.message : String(err));
     }
   }
 
   public stop(): void {
+    this._run = undefined; // незавершённый запуск больше не владелец
+    this._starting = undefined;
     const c = this._ctx;
-    if (c) {
-      try {
-        c.node.port.onmessage = null;
-        c.node.disconnect();
-        c.src.disconnect();
-      } catch {
-        /* ignore */
-      }
-      try {
-        c.stream.getTracks().forEach((t) => t.stop());
-      } catch {
-        /* ignore */
-      }
-      try {
-        void c.ac.close();
-      } catch {
-        /* ignore */
-      }
-    }
+    if (c) releaseCapture(c);
     this._ctx = undefined;
     this.active = false;
     if (this._wUrl) {
