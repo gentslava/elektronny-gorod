@@ -332,7 +332,11 @@ async def test_answer_with_go2rtc_sets_up_bridge():
         await c.async_answer()
 
     bridge.start.assert_awaited_once()
-    assert mgr.async_answer.await_args.kwargs["on_downlink"] is bridge.feed_downlink
+    # Кадры гостя расходятся по приёмникам разговора; первый — мост (ADR-0018).
+    on_downlink = mgr.async_answer.await_args.kwargs["on_downlink"]
+    assert on_downlink == c._dispatch_downlink
+    on_downlink(b"\xff" * 160)
+    bridge.feed_downlink.assert_called_once_with(b"\xff" * 160)
     # upsert на accept не происходит — gw проверяется отсутствием патча put_call_stream; реальная проверка в test_call_camera.py
 
 
@@ -368,7 +372,8 @@ async def test_answer_degrades_when_bridge_fails_and_logs_the_cause(caplog):
 
     bridge.stop.assert_awaited_once()
     assert c._bridge is None
-    assert mgr.async_answer.await_args.kwargs["on_downlink"] == c._on_downlink
+    mgr.async_answer.await_args.kwargs["on_downlink"](b"\xff" * 160)
+    assert c.downlink_packets == 1  # degrade: первый приёмник — счётчик
     warnings = [
         r.getMessage() for r in caplog.records if "Аудио-мост не поднялся" in r.getMessage()
     ]
@@ -385,7 +390,8 @@ async def test_answer_without_go2rtc_uses_counter_sink(controller):
         mgr.async_answer = AsyncMock(return_value=True)
         await controller.async_answer()
     BridgeCls.assert_not_called()
-    assert mgr.async_answer.await_args.kwargs["on_downlink"] == controller._count_downlink
+    mgr.async_answer.await_args.kwargs["on_downlink"](b"\xff" * 160)
+    assert controller.downlink_packets == 1
 
 
 # ---- P1-1: bridge teardown при неуспешном/упавшем accept (нет утечки ffmpeg) ----
