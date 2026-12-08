@@ -499,9 +499,11 @@ async def put_call_stream(
     """Создать go2rtc стрим вызова одним PUT со всеми `srcs`.
 
     `srcs` — источники, которые go2rtc склеивает в один стрим: видео
-    `rtsp://<rtsp_host>:8554/eg_<camera>#video=copy` из уже поднятого стрима
-    камеры (не оператора → токен не трогаем) и мост голоса
+    `rtsp://<rtsp_host>:8554/eg_<camera>#media=video` из go2rtc-стрима камеры
+    (только видео, без транскода) и мост голоса
     `ffmpeg:http://<bridge>#audio=aac#audio=opus` (AAC→MSE, opus→WebRTC).
+    go2rtc записывает `srcs` в свой YAML-конфиг: URL оператора с токеном сюда
+    не передают — состав собирает `call_camera._build_call_stream`.
 
     Только PUT, без PATCH (A-157): PATCH go2rtc берёт один `src`, а rtsp-`src`,
     указывающий на существующий стрим, делает alias — `eg_intercom_call`

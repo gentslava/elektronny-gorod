@@ -22,6 +22,7 @@ from homeassistant.components.camera import Camera, CameraEntityFeature
 from homeassistant.core import Event, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import DeviceInfo
+from yarl import URL
 
 from .const import (
     CALL_STATE_ACTIVE,
@@ -257,6 +258,16 @@ class ElektronnyGorodCallCamera(Camera):
         media = self._media()
         return media is not None and media[1] is bridge
 
+    def _is_go2rtc_camera_stream(self, video: str, camera_id: str) -> bool:
+        """`video` — RTSP go2rtc-стрима `eg_<camera_id>`, а не URL оператора."""
+        url = URL(video)
+        return (
+            url.scheme == "rtsp"
+            and url.host == self._rtsp_host
+            and url.port == GO2RTC_RTSP_PORT
+            and url.path == f"/eg_{camera_id}"
+        )
+
     def _active_doorbell(self) -> Camera | None:
         """Камера домофона активного вызова (для снапшота), либо None."""
         media = self._media()
@@ -329,7 +340,7 @@ class ElektronnyGorodCallCamera(Camera):
             self._inflight_stream_future = None
 
     async def _build_call_stream(self, camera_id: str, bridge: Any) -> str | None:
-        """Собрать `eg_intercom_call` (видео домофона copy + аудио-мост) → RTSP URL.
+        """Собрать `eg_intercom_call` (видео домофона + аудио-мост) → RTSP URL.
 
         Под защитой in-flight future из `stream_source` — не звать напрямую."""
         doorbell = self._doorbell_lookup(camera_id)
@@ -342,28 +353,41 @@ class ElektronnyGorodCallCamera(Camera):
             video_rtsp = await doorbell.async_go2rtc_video_rtsp()
         else:
             video_rtsp = await doorbell.stream_source()
-        if not video_rtsp or not self._is_current(bridge):
+        if not self._is_current(bridge):
             # Звонок кончился, пока ждали видео: teardown прошёл, собирать нечего.
             return None
-        srcs = [f"{video_rtsp}#video=copy", bridge.go2rtc_src]
+        srcs = [bridge.go2rtc_src]
+        if video_rtsp and self._is_go2rtc_camera_stream(video_rtsp, camera_id):
+            # `#media=video`: от rtsp-источника берём только видео, кодек как есть.
+            # Без фильтра go2rtc отдаёт звук камеры из первого источника и до
+            # моста с голосом гостя по SIP не доходит (A-157).
+            srcs.insert(0, f"{video_rtsp}#media=video")
+        # Иначе видео камеры не проксировано через go2rtc: это прямой URL
+        # оператора с токеном (fallback камеры), а PUT пишет источники в YAML
+        # go2rtc. Звонок собирается из одного моста — голос важнее видео.
+        failed = False
         try:
             await put_call_stream(
                 self._base_url, CALL_STREAM_NAME, srcs,
                 async_get_clientsession(self.hass), self._headers,
             )
         except Exception as exc:  # noqa: BLE001
-            # Стрим не создан в go2rtc (напр. раздутый конфиг, A-84) — НЕ отдаём
-            # мёртвый RTSP-URL, иначе HA Stream worker ловит 404 и спамит. Лучше
-            # None → сущность без видео (карточка покажет плейсхолдер).
+            # go2rtc отказал (напр. раздутый конфиг, A-84) — НЕ отдаём RTSP-URL,
+            # иначе HA Stream worker ловит 404 и спамит. Лучше None → сущность без
+            # потока (карточка покажет плейсхолдер).
             LOGGER.warning(
-                "Стрим вызова не создан в go2rtc (%s) — видео вызова недоступно",
+                "Стрим вызова не собран в go2rtc (%s) — поток вызова недоступен",
                 type(exc).__name__,
             )
-            return None
+            failed = True
         if not self._is_current(bridge):
             # Звонок кончился, пока go2rtc принимал стрим: teardown уже снял его,
-            # а этот upsert воскресил. Снять снова и не отдавать URL ядру.
+            # а этот PUT воскресил. И при ошибке тоже: go2rtc создаёт стрим до
+            # записи конфига и отвечает 400, если запись не удалась. Снять снова
+            # и не отдавать URL ядру.
             await self._teardown_call_stream()
+            return None
+        if failed:
             return None
         url = f"rtsp://{self._rtsp_host}:{GO2RTC_RTSP_PORT}/{CALL_STREAM_NAME}"
         self._call_stream_cache = (bridge, url)  # anti-churn: собрано на звонок

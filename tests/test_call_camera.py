@@ -59,10 +59,12 @@ async def test_stream_source_builds_fresh_combined_and_returns_rtsp():
         cam.hass = MagicMock()
         url = await cam.stream_source()
     doorbell.stream_source.assert_awaited_once()  # bootstrap видео-источника (mock doorbell)
-    # eg_intercom_call собран: свежее видео (copy) + аудио моста
+    # eg_intercom_call собран: только видео камеры + аудио моста. `#media=video`
+    # оставляет от rtsp-источника одно видео: иначе go2rtc берёт звук камеры из
+    # первого источника и до моста не доходит (A-157).
     srcs = upsert.await_args.args[2]
     assert srcs == [
-        "rtsp://127.0.0.1:8554/eg_1013#video=copy",
+        "rtsp://127.0.0.1:8554/eg_1013#media=video",
         "ffmpeg:http://1.2.3.4:40020#audio=aac#audio=opus",
     ]
     assert url == "rtsp://127.0.0.1:8554/eg_intercom_call"
@@ -83,12 +85,22 @@ async def test_stream_source_none_when_no_doorbell_for_camera_id():
     assert await cam.stream_source() is None
 
 
-async def test_stream_source_none_when_doorbell_stream_source_empty():
-    """doorbell.stream_source() вернул None → None из call camera."""
+@pytest.mark.parametrize(
+    "video",
+    [None, "https://operator.invalid:18081/rtsp/ACC/SYNTHETIC_TOKEN/d=1"],
+    ids=["no_video", "operator_fallback"],
+)
+async def test_call_stream_without_local_video_carries_only_the_bridge(video):
+    """Видео не из go2rtc-стрима этой камеры в стрим вызова не идёт: только мост.
+
+    PUT записывает источники в YAML-конфиг go2rtc. Прямой URL оператора — это
+    fallback камеры, когда go2rtc отказал, — несёт токен, и на диске ему не
+    место. Голос гостя по SIP важнее видео, поэтому звонок остаётся со звуком.
+    """
     bridge = MagicMock(); bridge.go2rtc_src = "ffmpeg:http://1.2.3.4:40020#audio=aac"
     c = MagicMock(); c.active_call_media.return_value = ("1013", bridge)
     doorbell = MagicMock()
-    doorbell.stream_source = AsyncMock(return_value=None)
+    doorbell.stream_source = AsyncMock(return_value=video)
     upsert = AsyncMock()
     cam = _cam(c, lambda cid: doorbell)
     with patch(f"{_CC}.put_call_stream", new=upsert), patch(
@@ -96,8 +108,8 @@ async def test_stream_source_none_when_doorbell_stream_source_empty():
     ):
         cam.hass = MagicMock()
         result = await cam.stream_source()
-    assert result is None
-    upsert.assert_not_awaited()
+    assert upsert.await_args.args[2] == ["ffmpeg:http://1.2.3.4:40020#audio=aac"]
+    assert result == "rtsp://127.0.0.1:8554/eg_intercom_call"
 
 
 async def test_stream_source_none_when_upsert_fails():
@@ -431,7 +443,7 @@ async def test_stream_source_uses_shared_go2rtc_rtsp_not_operator_pull():
     doorbell.async_go2rtc_video_rtsp.assert_awaited_once()
     doorbell.stream_source.assert_not_awaited()
     srcs = upsert.await_args.args[2]
-    assert srcs[0] == "rtsp://127.0.0.1:8554/eg_1013#video=copy"
+    assert srcs[0] == "rtsp://127.0.0.1:8554/eg_1013#media=video"
     assert url == "rtsp://127.0.0.1:8554/eg_intercom_call"
 
 
