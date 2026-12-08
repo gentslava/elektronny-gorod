@@ -3,7 +3,7 @@
 Slice 1 (downlink): мост поднимает ffmpeg-субпроцесс — читает G.711-кадры гостя из
 stdin, выдаёт mpegts/aac в **stdout**, а наш персистентный asyncio-HTTP-сервер на
 `:port` раздаёт этот поток клиентам. go2rtc тянет `ffmpeg:http://<host>` (REST-
-источник, см. go2rtc.upsert_audio_stream), транскодит в Opus → WebRTC → карту.
+источник, см. go2rtc.put_call_stream), транскодит в Opus → WebRTC → карту.
 
 🔴 Почему свой сервер, а не `ffmpeg -listen 1`: live-доказано (2026-06-23), что
 `ffmpeg -listen 1 -multiple_requests 1` **выходит на первом же отключении**

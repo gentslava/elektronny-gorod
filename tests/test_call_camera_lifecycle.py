@@ -174,7 +174,7 @@ def call() -> Generator[_Call]:
         patch(f"{_CTRL}.detect_lan_ip", return_value="192.0.2.10"),
         patch(f"{_CTRL}.remove_audio_stream", new=net.remove),
         patch(f"{_CC}.remove_audio_stream", new=net.remove),
-        patch(f"{_CC}.upsert_audio_stream", new=net.upsert),
+        patch(f"{_CC}.put_call_stream", new=net.upsert),
         patch(f"{_CC}.async_get_clientsession", return_value=MagicMock()),
         patch.object(
             ElektronnyGorodCamera, "async_go2rtc_video_rtsp", new=_doorbell_rtsp,

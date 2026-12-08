@@ -32,7 +32,7 @@ from .const import (
     GO2RTC_RTSP_PORT,
     LOGGER,
 )
-from .go2rtc import remove_audio_stream, upsert_audio_stream
+from .go2rtc import put_call_stream, remove_audio_stream
 from .sip.call_controller import CALL_STREAM_NAME, DoorbellCallController
 
 
@@ -347,7 +347,7 @@ class ElektronnyGorodCallCamera(Camera):
             return None
         srcs = [f"{video_rtsp}#video=copy", bridge.go2rtc_src]
         try:
-            await upsert_audio_stream(
+            await put_call_stream(
                 self._base_url, CALL_STREAM_NAME, srcs,
                 async_get_clientsession(self.hass), self._headers,
             )

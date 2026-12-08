@@ -53,7 +53,7 @@ async def test_stream_source_builds_fresh_combined_and_returns_rtsp():
     doorbell.stream_source = AsyncMock(return_value="rtsp://127.0.0.1:8554/eg_1013")
     upsert = AsyncMock()
     cam = _cam(c, lambda cid: doorbell if cid == "1013" else None)
-    with patch(f"{_CC}.upsert_audio_stream", new=upsert), patch(
+    with patch(f"{_CC}.put_call_stream", new=upsert), patch(
         f"{_CC}.async_get_clientsession", return_value=MagicMock()
     ):
         cam.hass = MagicMock()
@@ -91,7 +91,7 @@ async def test_stream_source_none_when_doorbell_stream_source_empty():
     doorbell.stream_source = AsyncMock(return_value=None)
     upsert = AsyncMock()
     cam = _cam(c, lambda cid: doorbell)
-    with patch(f"{_CC}.upsert_audio_stream", new=upsert), patch(
+    with patch(f"{_CC}.put_call_stream", new=upsert), patch(
         f"{_CC}.async_get_clientsession", return_value=MagicMock()
     ):
         cam.hass = MagicMock()
@@ -108,7 +108,7 @@ async def test_stream_source_none_when_upsert_fails():
     doorbell.stream_source = AsyncMock(return_value="rtsp://127.0.0.1:8554/eg_1013")
     upsert = AsyncMock(side_effect=RuntimeError("go2rtc audio PUT failed: HTTP 400"))
     cam = _cam(c, lambda cid: doorbell)
-    with patch(f"{_CC}.upsert_audio_stream", new=upsert), patch(
+    with patch(f"{_CC}.put_call_stream", new=upsert), patch(
         f"{_CC}.async_get_clientsession", return_value=MagicMock()
     ):
         cam.hass = MagicMock()
@@ -264,7 +264,7 @@ async def test_stream_source_dedup_same_call_no_rebuild():
     doorbell.stream_source = AsyncMock(return_value="rtsp://127.0.0.1:8554/eg_1013")
     upsert = AsyncMock()
     cam = _cam(c, lambda cid: doorbell)
-    with patch(f"{_CC}.upsert_audio_stream", new=upsert), patch(
+    with patch(f"{_CC}.put_call_stream", new=upsert), patch(
         f"{_CC}.async_get_clientsession", return_value=MagicMock()
     ):
         cam.hass = MagicMock()
@@ -290,7 +290,7 @@ async def test_stream_source_concurrent_opens_deduped():
     doorbell.stream_source = AsyncMock(side_effect=slow_stream_source)
     upsert = AsyncMock()
     cam = _cam(c, lambda cid: doorbell)
-    with patch(f"{_CC}.upsert_audio_stream", new=upsert), patch(
+    with patch(f"{_CC}.put_call_stream", new=upsert), patch(
         f"{_CC}.async_get_clientsession", return_value=MagicMock()
     ):
         cam.hass = MagicMock()
@@ -313,7 +313,7 @@ async def test_stream_source_rebuilds_on_new_call():
     doorbell.stream_source = AsyncMock(return_value="rtsp://127.0.0.1:8554/eg_1013")
     upsert = AsyncMock()
     cam = _cam(c, lambda cid: doorbell)
-    with patch(f"{_CC}.upsert_audio_stream", new=upsert), patch(
+    with patch(f"{_CC}.put_call_stream", new=upsert), patch(
         f"{_CC}.async_get_clientsession", return_value=MagicMock()
     ):
         cam.hass = MagicMock()
@@ -335,7 +335,7 @@ async def test_teardown_on_ended_removes_stream_and_clears_cache():
     remove = AsyncMock()
     cam = _cam(c, lambda cid: doorbell)
     session = MagicMock()
-    with patch(f"{_CC}.upsert_audio_stream", new=AsyncMock()), patch(
+    with patch(f"{_CC}.put_call_stream", new=AsyncMock()), patch(
         f"{_CC}.remove_audio_stream", new=remove
     ), patch(f"{_CC}.async_get_clientsession", return_value=session):
         cam.hass = MagicMock()
@@ -423,7 +423,7 @@ async def test_stream_source_uses_shared_go2rtc_rtsp_not_operator_pull():
     doorbell.stream_source = AsyncMock()
     upsert = AsyncMock()
     cam = _cam(c, lambda cid: doorbell if cid == "1013" else None)
-    with patch(f"{_CC}.upsert_audio_stream", new=upsert), patch(
+    with patch(f"{_CC}.put_call_stream", new=upsert), patch(
         f"{_CC}.async_get_clientsession", return_value=MagicMock()
     ):
         cam.hass = MagicMock()
