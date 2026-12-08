@@ -362,6 +362,7 @@ Quality gates:
 - **Как исправлено:** видео идёт в стрим вызова, только если URL камеры — RTSP go2rtc-стрима `eg_<camera>` на `rtsp_host:8554`; иначе стрим вызова собирается из одного моста. Сам источник собирается заново, без userinfo: `rtsp://127.0.0.1:8554/eg_<camera>#media=video`. RTSP-сервер go2rtc 1.9.15 и 1.10.0 не спрашивает авторизацию у loopback-подключений (`internal/rtsp/rtsp.go`: «skip check auth for localhost»); на этом же построен штатный `ffmpeg:<имя стрима>` go2rtc.
 - **Evidence:** проба на настоящих go2rtc 1.9.15 и 1.10.0 с RTSP-авторизацией через `${ENV}` и RTSP на всех интерфейсах: пароля нет ни в `src` PUT, ни в YAML, ни в `/api/config`; с LAN-адреса без учётных данных — 401, то есть авторизация действует; видео H264 приходит, звук — из моста. Регрессия — `test_call_stream_never_carries_the_operator_url` (настоящие камера и менеджер, синтетические токен и пароль) и `test_call_stream_video_comes_over_loopback_without_go2rtc_credentials`.
 - **Граница:** RTSP go2rtc должен слушать loopback на 8554 — так по умолчанию (`:8554`), и тот же порт интеграция уже требует от `rtsp_host`.
+- **URL для HA:** `stream_source()` камеры вызова отдаёт HA `rtsp://<логин>:<пароль>@<rtsp_host>:8554/eg_intercom_call`, если учётные данные go2rtc заданы, — тем же `Go2RtcClient.rtsp_url(..., include_credentials=True)`, что обычные камеры. Этот URL живёт только в памяти (кэш звонка A-88) и в журнал не пишется; в YAML go2rtc не попадает.
 
 ## CI / Secrets
 
