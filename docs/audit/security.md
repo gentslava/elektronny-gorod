@@ -51,7 +51,7 @@ Quality gates:
 | S-30 | ✅ RESOLVED | `CONF_GO2RTC_BASE_URL` внесён в `TO_REDACT` для `diagnostics` (`c146870`, PR #109) |
 | S-16 | 🟡 MITIGATED P3 | отдельные поля логина и пароля go2rtc маскируются; секреты в URL см. S-30 |
 | S-17/S-18 | 🟡 OPEN P3 | сырое логирование body/err в go2rtc.py (не активная утечка) |
-| S-19 | 🟢 ACCEPTED-by-design | uplink AuthZ (любой auth HA-юзер) + AudioBridge `0.0.0.0:40020` LAN-exposure (ADR-0013/A-85) |
+| S-19 | 🟢 ACCEPTED-by-design | uplink AuthZ (любой auth HA-юзер) + AudioBridge `0.0.0.0:<порт от ОС>` LAN-exposure (ADR-0013/A-85) |
 | S-20 | ✅ RESOLVED | production credential-like literal удалён из audit evidence; текущие production credentials не совпадают |
 | S-21 | 🟡 DESIGN GATE | access-key code and private-camera writes; archive URL и guest link — контроли реализованы |
 | S-23 | 🟢 ACCEPTED P3 | persistent FCM Repairs дублирует config-entry title для идентификации проблемного аккаунта |
@@ -301,7 +301,7 @@ Quality gates:
 - **Окно атаки эфемерно:** uplink работает только при активном вызове (~120с), вне вызова команда возвращает error (нет активного контроллера/sink).
 - **Mitigation:** ничего не добавляем (by-design). Документировано как known-limitation в A-85. Если в будущем появится multi-tenant сценарий — тогда пересмотр через новый ADR.
 
-**AudioBridge LAN-exposure (downlink-аудио).** `AudioBridge` (`sip/bridge.py`) поднимает HTTP-сервер на `0.0.0.0:40020` (mpegts/aac-аудио гостя) для доступа go2rtc по LAN.
+**AudioBridge LAN-exposure (downlink-аудио).** `AudioBridge` (`sip/bridge.py`) поднимает HTTP-сервер на `0.0.0.0` на порту, который выбирает ОС (mpegts/aac-аудио гостя; фиксированный порт убран в A-160) для доступа go2rtc по LAN.
 
 - **Severity:** low — bind на все интерфейсы, но: (1) **эфемерно** на время вызова (teardown на hangup/BYE); (2) контент = аудио гостя у двери, не секрет/токен; (3) bind `0.0.0.0` нужен, чтобы go2rtc (отдельный процесс/контейнер) дотянулся по LAN-адресу хоста (`detect_lan_ip()`).
 - **Status:** accepted-by-design. Возможное hardening (bind на конкретный LAN-IP вместо `0.0.0.0`) — polish-backlog, не блокер.
