@@ -22,6 +22,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from homeassistant.const import STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -40,14 +41,14 @@ PLACE_ID = "1000000"
 def _finance_response(
     balance: float = 1234.56,
     blocked: bool = False,
-    days_to_block: int = 14,
-    days_to_warning: int = 7,
+    days_to_block: int | None = 14,
+    days_to_warning: int | None = 7,
     payment_link: str = "https://pay.example/abc",
 ) -> dict[str, Any]:
     """Полный shape ответа /finance."""
     return {
         "balance": balance,
-        "blockType": "warning" if blocked else "normal",
+        "blockType": "warning" if blocked else "NOT_BLOCKED",
         "blocked": blocked,
         "amountSum": 500.0,
         "targetDate": "2026-06-01T00:00:00+07:00",
@@ -168,6 +169,31 @@ async def test_days_to_block_sensor_native_value(
     eid = registry.async_get_entity_id("sensor", DOMAIN, uid)
     assert eid is not None
     assert hass.states.get(eid).state == "14"
+
+
+async def test_days_to_block_is_unknown_while_no_block_is_scheduled(
+    hass: HomeAssistant, mock_api
+):
+    """Без запланированной блокировки сенсор доступен со значением `unknown`.
+
+    Пока счёт не под блокировкой, `/finance` отдаёт `blockType: "NOT_BLOCKED"`
+    и `daysToBlock: null` — так во всех ответах в HAR. Это нормальное
+    состояние счёта, а недоступную сущность диалог «Работоспособность»
+    HA 2026.12 считает проблемой интеграции.
+    """
+    _, set_finance = mock_api
+    set_finance(days_to_block=None, days_to_warning=None)
+
+    entry = _make_config_entry()
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    registry = er.async_get(hass)
+    uid = f"{DOMAIN}_{PLACE_ID}_days_to_block"
+    eid = registry.async_get_entity_id("sensor", DOMAIN, uid)
+    assert eid is not None
+    assert hass.states.get(eid).state == STATE_UNKNOWN
 
 
 async def test_days_to_block_has_duration_device_class(
