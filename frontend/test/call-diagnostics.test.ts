@@ -181,6 +181,18 @@ describe("CallDiagnostics: частота, склейка, остановка", 
     expect(diag.running).toBe(false);
   });
 
+  it("cancel после stop гасит ещё собиравшийся последний снимок", async () => {
+    diag.start("start");
+    await advance(0);
+    let release!: () => void;
+    collect.mockImplementationOnce(() => new Promise((r) => (release = () => r({ ph: "ended" }))));
+    diag.stop("phase_ended");
+    diag.cancel();
+    release();
+    await advance(0);
+    expect(sent).toHaveLength(1); // только стартовый
+  });
+
   it("ошибка сбора и отправки не ломает репортёр", async () => {
     collect.mockImplementationOnce(() => {
       throw new Error("boom");

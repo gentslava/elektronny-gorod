@@ -456,3 +456,58 @@ describe("lifecycle карточки во время разговора (рев�
     10000,
   );
 });
+
+describe("скрытая карточка получает hass (ревью PR #138, раунд 2, HA-R2-01)", () => {
+  it("ответ, пока карточка скрыта: ресурсов нет; показали — подняты один раз", async () => {
+    await mount("ringing");
+    const el = card!;
+    el.remove(); // hui-card скрыл карточку во время звонка
+    await flush();
+    el.hass = hass("active"); // hui-card продолжает присваивать hass скрытому элементу
+    await flush();
+    el.hass = hass("active");
+    await flush();
+
+    expect(conn.downlink).toHaveLength(0);
+    expect(FakeAudioContext.all).toHaveLength(0);
+    expect(logs).toHaveLength(0);
+
+    document.body.append(el);
+    await flush();
+    expect(conn.downlink).toHaveLength(1);
+    expect(FakeAudioContext.all).toHaveLength(1);
+    expect(FakeAudioContext.all[0].state).not.toBe("closed");
+    expect(logs.length).toBeGreaterThan(0);
+
+    el.hass = hass("active"); // следующее обновление того же разговора — без второй подписки
+    await flush();
+    expect(conn.downlink).toHaveLength(1);
+  });
+
+  it("R2-B: diagnostics: false сразу после ухода карточки гасит собиравшийся последний снимок", async () => {
+    await mount("active");
+    const before = logs.length;
+    card!.remove(); // stop() — последний снимок собирается асинхронно
+    card!.setConfig({ camera: CALL_CAM, call_state: SENSOR, mic_autostart: false, diagnostics: false });
+    await flush();
+    expect(logs).toHaveLength(before);
+  });
+
+  it("звонок кончился, пока карточка скрыта: при показе — ни звука, ни диагностики", async () => {
+    await mount("active");
+    const el = card!;
+    el.remove();
+    await flush();
+    const logsAfterRemove = logs.length;
+    el.hass = hass("ended");
+    await flush();
+    el.hass = hass("idle");
+    await flush();
+    expect(logs).toHaveLength(logsAfterRemove);
+
+    document.body.append(el);
+    await flush();
+    expect(conn.downlink).toHaveLength(1); // только подписка до скрытия
+    expect(logs).toHaveLength(logsAfterRemove);
+  });
+});

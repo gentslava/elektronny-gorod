@@ -271,8 +271,8 @@ export class EgIntercomCallCard extends LitElement {
       if (this._errDismissed.has(d.call_state) && ph !== "error") {
         this._errDismissed.delete(d.call_state);
       }
-      // живой звонок → ended: подержать экран «Вызов завершён»
-      if (ph === "ended" && prev !== undefined && LIVE_PHASES.has(prev) && prev !== "error") {
+      // живой звонок → ended: подержать экран «Вызов завершён» (скрытой карточке — незачем)
+      if (ph === "ended" && prev !== undefined && LIVE_PHASES.has(prev) && prev !== "error" && !this._detached) {
         this._enterEnded(d);
       }
       // удерживаемый ended снова ожил → снять удержание
@@ -280,7 +280,10 @@ export class EgIntercomCallCard extends LitElement {
         this._clearEnded();
       }
     }
-    this._syncPhase(false);
+    // Скрытой карточке HA (`hui-card`) продолжает присваивать hass. Переходы фаз
+    // ресурсов у неё не поднимают: звук, микрофон, таймеры и диагностику согласует
+    // connectedCallback по фазе на момент показа.
+    if (!this._detached) this._syncPhase(false);
   }
 
   /** Фаза сменилась (или карточку вернули, `resume`) — согласовать звук и таймеры. */
@@ -698,9 +701,11 @@ export class EgIntercomCallCard extends LitElement {
 
   /** Конец диагностики: `final` — с последним снимком, иначе (опцию выключили) — сразу тишина. */
   private _diagStop(event: string, final = true): void {
-    if (!this._diag.running) return;
-    if (final) this._diag.stop(event);
-    else this._diag.cancel();
+    // Выключение опции гасит и снимок, который ещё собирается после stop():
+    // cancel() меняет эпоху записи независимо от того, идёт ли репортёр.
+    if (!final) this._diag.cancel();
+    else if (this._diag.running) this._diag.stop(event);
+    else return;
     this._downlink.onEvent = undefined;
     this._mic.onEvent = undefined;
     this._diagConn?.removeEventListener?.("ready", this._onDiagWsReady);
