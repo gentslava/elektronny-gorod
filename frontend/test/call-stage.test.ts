@@ -51,21 +51,33 @@ const callReady = { state: "idle", attributes: { supported_features: 2 } };
 const doorbell = { state: "idle", attributes: { supported_features: 2 } };
 
 /** То же сведение, что делает карточка: фаза → видео → сущность → стейдж. */
-function stageFor(phase: CallPhase, states: States): { cam?: string; stage: StageState } {
+function stageFor(
+  phase: CallPhase,
+  states: States,
+  doorbellCamera: string | null = DOORBELL,
+): { cam?: string; stage: StageState } {
   const view = deriveView(phase);
-  const cam = pickCameraEntity(view.video, { camera: CALL, doorbell_camera: DOORBELL });
+  const cam = pickCameraEntity(view.video, {
+    camera: CALL,
+    doorbell_camera: doorbellCamera ?? undefined,
+  });
   const stage = resolveStageState({
     ended: phase === "ended",
     isError: view.isError,
-    callVideo: view.video === "call",
+    callCamera: cam !== undefined && cam === CALL,
+    answered: phase === "active",
     cam: cam ? states[cam] : undefined,
   });
   return { cam, stage };
 }
 
 /** Плеер какой камеры смонтирован: full и compact решают через mountsPlayer. */
-function mounted(phase: CallPhase, states: States): string | undefined {
-  const { cam, stage } = stageFor(phase, states);
+function mounted(
+  phase: CallPhase,
+  states: States,
+  doorbellCamera: string | null = DOORBELL,
+): string | undefined {
+  const { cam, stage } = stageFor(phase, states, doorbellCamera);
   return mountsPlayer(stage) ? cam : undefined;
 }
 
@@ -93,6 +105,24 @@ describe("плеер камеры вызова (full и compact)", () => {
   it("active со STREAM — плеер камеры вызова", () => {
     expect(stageFor("active", { [CALL]: callReady }).stage).toBe("live");
     expect(mounted("active", { [CALL]: callReady })).toBe(CALL);
+  });
+
+  it("без doorbell_camera превью — камера вызова: до ответа плеера нет, «Видео недоступно»", () => {
+    for (const phase of ["ringing", "connecting"] as const) {
+      expect(stageFor(phase, { [CALL]: callIdle }, null)).toEqual({
+        cam: CALL,
+        stage: "camera_off",
+      });
+      expect(mounted(phase, { [CALL]: callIdle }, null)).toBeUndefined();
+    }
+    expect(mounted("active", { [CALL]: callIdle }, null)).toBeUndefined();
+    expect(mounted("active", { [CALL]: callReady }, null)).toBe(CALL);
+  });
+
+  it("active, видео не придёт (мост не поднялся) — «Видео недоступно», а не ожидание", () => {
+    const noVideo = { state: "idle", attributes: { supported_features: 0, video_unavailable: true } };
+    expect(stageFor("active", { [CALL]: noVideo }).stage).toBe("camera_off");
+    expect(mounted("active", { [CALL]: noVideo })).toBeUndefined();
   });
 
   it("ended и error снимают плеер, даже если STREAM ещё опубликован", () => {

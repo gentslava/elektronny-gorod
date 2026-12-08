@@ -35,13 +35,20 @@ export function streamPublished(cam: CamStateLike | undefined): boolean {
   return typeof features === "number" && (features & STREAM_FEATURE) !== 0;
 }
 
+/** Камера вызова отметила, что видео этого звонка не придёт (мост не поднялся, A-155). */
+export function videoUnavailable(cam: CamStateLike | undefined): boolean {
+  return cam?.attributes?.["video_unavailable"] === true;
+}
+
 export interface StageInput {
   /** Фаза завершена — показываем «Вызов завершён». */
   ended: boolean;
   /** Терминальная ошибка вызова. */
   isError: boolean;
-  /** Показывается камера вызова (а не превью домофона). */
-  callVideo: boolean;
+  /** Выбрана камера вызова — и в разговоре, и как превью без `doorbell_camera`. */
+  callCamera: boolean;
+  /** Разговор идёт (фаза `active`). */
+  answered: boolean;
   /** Состояние выбранной камеры из hass.states. */
   cam: CamStateLike | undefined;
 }
@@ -50,16 +57,20 @@ export interface StageInput {
  * Состояние видео-области (чистая — юнит-тест).
  *
  * Камера вызова вне разговора доступна и в `idle` (A-155), поэтому её плеер
- * монтируется не по доступности, а по опубликованному `STREAM`: каждый вызов
- * получает новый `ha-camera-stream` со свежими capabilities. «Видео недоступно»
- * — только для отсутствующей или `unavailable` камеры. Превью домофона на
- * ringing по `STREAM` не проверяется.
+ * монтируется не по доступности, а по опубликованному `STREAM` — для любой фазы,
+ * где выбрана камера вызова, включая превью без `doorbell_camera`. Плеер камеры
+ * вызова появляется только с готовым media и читает capabilities уже с ним; бит
+ * снимается лишь на конце звонка, когда плеера нет. Без `STREAM`: в разговоре —
+ * «Загрузка видео…», пока камера не отметила, что видео не будет; до ответа и
+ * при отметке — «Видео недоступно».
  */
 export function resolveStageState(input: StageInput): StageState {
   if (input.ended) return "ended";
   if (input.isError) return "connection_lost";
   if (!input.cam || input.cam.state === "unavailable") return "camera_off";
-  if (input.callVideo && !streamPublished(input.cam)) return "video_pending";
+  if (input.callCamera && !streamPublished(input.cam)) {
+    return input.answered && !videoUnavailable(input.cam) ? "video_pending" : "camera_off";
+  }
   return "live";
 }
 

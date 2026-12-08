@@ -398,7 +398,10 @@ export class EgIntercomCallCard extends LitElement {
     return resolveStageState({
       ended: phase === "ended",
       isError: view.isError,
-      callVideo: view.video === "call",
+      // По выбранной сущности, а не по фазе: без `doorbell_camera` превью звонка
+      // — тоже камера вызова, и её плеер так же ждёт `STREAM`.
+      callCamera: cam !== undefined && cam === this._config.camera,
+      answered: phase === "active",
       cam: cam ? this.hass?.states[cam] : undefined,
     });
   }
