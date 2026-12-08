@@ -11,7 +11,8 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
-from collections.abc import Generator
+from collections.abc import Callable, Generator
+from types import SimpleNamespace
 from http import HTTPStatus
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -614,6 +615,107 @@ async def test_call_end_during_provider_choice_leaves_no_stream(
 
     unregister()
     assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+class _Go2RtcRest:
+    """REST-клиент go2rtc для настоящего `WebRTCProvider` ядра: preload и стримы
+    в памяти; запрос, выбранный `hold`, ждёт `release`, как медленная сеть."""
+
+    def __init__(self) -> None:
+        self.preloads: set[str] = set()
+        self._streams: dict[str, SimpleNamespace] = {}
+        self.entered, self.release = asyncio.Event(), asyncio.Event()
+        self.hold: Callable[[str], bool] = lambda _op: False
+        self.schemes = SimpleNamespace(list=AsyncMock(return_value={"rtsp"}))
+        self.preload = SimpleNamespace(
+            list=AsyncMock(side_effect=self._list),
+            enable=AsyncMock(side_effect=self._enable),
+            disable=AsyncMock(side_effect=self.preloads.discard),
+        )
+        self.streams = SimpleNamespace(
+            list=AsyncMock(side_effect=lambda: self._streams),
+            add=AsyncMock(side_effect=self._add),
+        )
+
+    async def _held(self, op: str) -> None:
+        if self.hold(op) and not self.release.is_set():
+            self.entered.set()
+            await self.release.wait()
+
+    async def _list(self) -> set[str]:
+        await self._held("preload.list")
+        return set(self.preloads)
+
+    async def _enable(self, name: str) -> None:
+        await self._held("preload.enable")
+        self.preloads.add(name)
+
+    async def _add(self, name: str, sources) -> None:
+        self._streams[name] = SimpleNamespace(
+            producers=[SimpleNamespace(url=src) for src in sources]
+        )
+
+
+@pytest.mark.parametrize("ending", ["hangup", "remote_bye", "unload"])
+@pytest.mark.parametrize(
+    "preload", [False, True], ids=["preload_off-list", "preload_on-enable"],
+)
+async def test_call_end_during_go2rtc_registration_leaves_no_provider(
+    hass: HomeAssistant, mock_api, call: _Call, worker: _Worker,
+    preload: bool, ending: str,
+) -> None:
+    """Источник собран при живом звонке, а регистрация провайдера go2rtc ещё ждёт
+    REST (`preload.list`, при preload — `preload.enable`). Звонок кончается.
+
+    Пока регистрация не закончилась, у камеры провайдера нет, и конец звонка
+    снимать нечего; поздняя регистрация не должна оставить ни провайдера, ни
+    preload `eg_intercom_call` в go2rtc после конца — ни при отбое, ни при BYE,
+    ни при выгрузке записи.
+    """
+    # Настоящий провайдер go2rtc ядра; его клиент `go2rtc-client` ставится
+    # вместе с интеграцией go2rtc (пин — в её manifest), без него — skip.
+    go2rtc = pytest.importorskip("homeassistant.components.go2rtc")
+    entry = await _setup(hass)
+    entity_id = _call_entity_id(hass, entry)
+    camera = _camera(hass, entity_id)
+    await _set_preload(hass, entity_id, preload)
+    identifier = go2rtc.get_camera_identifier(camera)
+    rest = _Go2RtcRest()
+    held_op = "preload.enable" if preload else "preload.list"
+    # Держим только регистрацию на время звонка: источник уже собран.
+    rest.hold = lambda op: op == held_op and camera._media() is not None
+    provider = go2rtc.WebRTCProvider(hass, "http://127.0.0.1:11984", MagicMock(), rest)
+    await provider.initialize()
+    unregister = async_register_webrtc_provider(hass, provider)
+    await hass.async_block_till_done()
+
+    hass.data[f"{DOMAIN}_fcm_listeners"][entry.entry_id].fcm_token = "FCMTOK"
+    controller = hass.data[SIP_DATA][entry.entry_id]
+    controller.handle_signal(_ring("c1"))
+    await hass.async_block_till_done()
+    await controller.async_answer()
+    await asyncio.wait_for(rest.entered.wait(), 2)
+    assert camera.webrtc_provider is None  # регистрация ещё идёт
+
+    if ending == "hangup":
+        await controller.async_hangup()
+    elif ending == "remote_bye":
+        call.on_ended()
+    else:
+        assert await hass.config_entries.async_unload(entry.entry_id)
+    for _ in range(20):  # конец звонка получает цикл до ответа go2rtc
+        await asyncio.sleep(0)
+    rest.release.set()
+    await hass.async_block_till_done()
+
+    assert camera.webrtc_provider is None, "провайдер пережил конец звонка"
+    assert identifier not in rest.preloads, "preload камеры вызова пережил конец звонка"
+    assert not camera.supported_features & CameraEntityFeature.STREAM
+
+    unregister()
+    if ending != "unload":
+        assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
 
 
