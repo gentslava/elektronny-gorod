@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 from homeassistant.components.camera import Camera, CameraEntityFeature
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_track_time_interval
@@ -45,8 +46,9 @@ from .coordinator import (
     async_add_cameras_as_discovered,
     snapshot_dimensions,
 )
-from .go2rtc import go2rtc_auth_headers, read_go2rtc_call_settings
+from .go2rtc import Go2RtcClient, go2rtc_auth_headers, read_go2rtc_call_settings
 from .helpers import capped_exponential_backoff
+from .sip.call_controller import CALL_STREAM_NAME
 from .stream_manager import CameraStreamManager
 
 if TYPE_CHECKING:
@@ -198,6 +200,13 @@ async def async_setup_entry(
     # через _controller_getter, чтобы не зависеть от timing setup. Регистрируется
     # всегда при наличии go2rtc-конфига, без проверки controller is not None.
     if go2rtc_cfg.use_go2rtc and go2rtc_cfg.base_url and go2rtc_cfg.rtsp_host:
+        call_go2rtc = Go2RtcClient(
+            base_url=go2rtc_cfg.base_url,
+            rtsp_host=go2rtc_cfg.rtsp_host,
+            session=async_get_clientsession(hass),
+            username=go2rtc_cfg.username,
+            password=go2rtc_cfg.password,
+        )
         async_add_entities([
             ElektronnyGorodCallCamera(
                 controller_getter=partial(_find_sip_controller, hass, entry.entry_id),
@@ -206,6 +215,7 @@ async def async_setup_entry(
                     go2rtc_cfg.username, go2rtc_cfg.password
                 ),
                 rtsp_host=go2rtc_cfg.rtsp_host,
+                rtsp_url=call_go2rtc.rtsp_url(CALL_STREAM_NAME, include_credentials=True),
                 doorbell_lookup=partial(_find_camera_entity, hass),
                 entry_id=entry.entry_id,
             )

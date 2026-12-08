@@ -67,6 +67,7 @@ class ElektronnyGorodCallCamera(Camera):
         go2rtc_base_url: str,
         go2rtc_headers: dict,
         rtsp_host: str,
+        rtsp_url: str,
         doorbell_lookup: Callable[[str], Camera | None],
         entry_id: str,
     ) -> None:
@@ -75,6 +76,10 @@ class ElektronnyGorodCallCamera(Camera):
         self._base_url = go2rtc_base_url
         self._headers = go2rtc_headers
         self._rtsp_host = rtsp_host
+        # RTSP `eg_intercom_call` для HA — с логином go2rtc, если он задан, как
+        # у обычных камер (`Go2RtcClient.rtsp_url`): с LAN go2rtc без него
+        # отвечает 401. Только для HA: в источники PUT учётные данные не идут.
+        self._rtsp_url = rtsp_url
         # camera_id → entity домофона (для рефреша её source); из camera-платформы.
         self._doorbell_lookup = doorbell_lookup
         # A-88 anti-churn: (bridge, rtsp_url) собранного стрима текущего звонка.
@@ -394,7 +399,7 @@ class ElektronnyGorodCallCamera(Camera):
             return None
         if failed:
             return None
-        url = f"rtsp://{self._rtsp_host}:{GO2RTC_RTSP_PORT}/{CALL_STREAM_NAME}"
+        url = self._rtsp_url
         self._call_stream_cache = (bridge, url)  # anti-churn: собрано на звонок
         LOGGER.debug("Стрим вызова собран (HA-native): %s", CALL_STREAM_NAME)
         return url

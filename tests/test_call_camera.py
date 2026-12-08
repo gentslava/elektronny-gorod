@@ -23,6 +23,7 @@ def _cam(controller, doorbell_lookup, entry_id="e1"):
         controller_getter=lambda: controller,
         go2rtc_base_url="http://g:1984",
         go2rtc_headers={}, rtsp_host="127.0.0.1",
+        rtsp_url="rtsp://127.0.0.1:8554/eg_intercom_call",
         doorbell_lookup=doorbell_lookup,
         entry_id=entry_id,
     )
@@ -40,6 +41,7 @@ async def test_stream_source_none_when_controller_not_ready():
         controller_getter=lambda: None,
         go2rtc_base_url="http://g:1984",
         go2rtc_headers={}, rtsp_host="127.0.0.1",
+        rtsp_url="rtsp://127.0.0.1:8554/eg_intercom_call",
         doorbell_lookup=lambda cid: None,
         entry_id="e1",
     )
@@ -147,6 +149,7 @@ async def test_available_when_controller_not_ready():
         controller_getter=lambda: None,
         go2rtc_base_url="http://g:1984",
         go2rtc_headers={}, rtsp_host="127.0.0.1",
+        rtsp_url="rtsp://127.0.0.1:8554/eg_intercom_call",
         doorbell_lookup=lambda cid: None,
         entry_id="e1",
     )
@@ -441,6 +444,7 @@ async def test_call_stream_video_comes_over_loopback_without_go2rtc_credentials(
         controller_getter=lambda: c,
         go2rtc_base_url="http://192.0.2.20:1984",
         go2rtc_headers={}, rtsp_host="192.0.2.20",
+        rtsp_url="rtsp://go2rtc_user:SYNTHETIC_PASSWORD@192.0.2.20:8554/eg_intercom_call",
         doorbell_lookup=lambda cid: doorbell,
         entry_id="e1",
     )
@@ -453,8 +457,9 @@ async def test_call_stream_video_comes_over_loopback_without_go2rtc_credentials(
         "rtsp://127.0.0.1:8554/eg_1013#media=video",
         "ffmpeg:http://192.0.2.10:40020#audio=aac",
     ]
-    # HA по-прежнему открывает стрим вызова по настроенному адресу go2rtc.
-    assert url == "rtsp://192.0.2.20:8554/eg_intercom_call"
+    # HA открывает стрим вызова по настроенному адресу go2rtc со своим логином:
+    # с LAN go2rtc без него отвечает 401.
+    assert url == "rtsp://go2rtc_user:SYNTHETIC_PASSWORD@192.0.2.20:8554/eg_intercom_call"
 
 
 async def test_stream_source_uses_shared_go2rtc_rtsp_not_operator_pull():
@@ -563,6 +568,7 @@ async def test_teardown_without_go2rtc_is_a_noop(hass) -> None:
         controller_getter=lambda: None,
         go2rtc_base_url="",
         go2rtc_headers={}, rtsp_host="127.0.0.1",
+        rtsp_url="rtsp://127.0.0.1:8554/eg_intercom_call",
         doorbell_lookup=lambda cid: None,
         entry_id="e1",
     )

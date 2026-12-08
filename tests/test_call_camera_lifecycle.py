@@ -594,6 +594,37 @@ async def test_call_stream_never_carries_the_operator_url(
     await hass.async_block_till_done()
 
 
+@pytest.mark.parametrize("credentials", [True, False], ids=["go2rtc_auth", "no_auth"])
+async def test_call_stream_url_for_ha_carries_go2rtc_credentials(
+    hass: HomeAssistant, mock_api, call: _Call, credentials: bool,
+) -> None:
+    """HA открывает стрим вызова с RTSP-логином go2rtc, как обычные камеры.
+
+    С `rtsp.username/password` go2rtc отвечает 401 на подключение не с
+    loopback: без учётных данных в URL HA (и go2rtc ядра в отдельном
+    контейнере) не получает ни видео, ни голоса. В источники PUT они не идут —
+    они записываются в YAML go2rtc (S-36).
+    """
+    password = "SYNTHETIC_GO2RTC_PASSWORD"
+    data = {"go2rtc_username": "go2rtc_user", "go2rtc_password": password} if credentials else {}
+    entry = await _setup(hass, **data)
+    entity_id = _call_entity_id(hass, entry)
+    controller = await _answer(hass, entry)
+
+    url = await _camera(hass, entity_id).stream_source()
+    if credentials:
+        assert url == f"rtsp://go2rtc_user:{password}@127.0.0.1:8554/eg_intercom_call"
+    else:
+        assert url == _CALL_RTSP
+    call.upsert.assert_awaited_once()
+    assert not any(password in src for src in call.upsert.await_args.args[2])
+
+    await controller.async_hangup()
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
 async def test_call_end_between_build_and_waiting_open_gives_no_stream(
     hass: HomeAssistant, mock_api, call: _Call, worker: _Worker,
 ) -> None:
