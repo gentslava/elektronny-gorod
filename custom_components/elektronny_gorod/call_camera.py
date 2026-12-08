@@ -87,9 +87,10 @@ class ElektronnyGorodCallCamera(Camera):
         # окно `cache is None` и пере-собирают стрим (double upsert + double
         # operator-pull). Зеркалит A-68 future-паттерн из `camera.stream_source`.
         self._inflight_stream_future: asyncio.Future[str | None] | None = None
-        # Начало и конец вызова идут задачами: без лока конец, пришедший во время
-        # выбора провайдера, обгонял бы начало и оставлял `STREAM` после звонка.
-        self._call_lock = asyncio.Lock()
+        # Наш разговор идёт, а media нет (аудио-мост не поднялся): видео этого
+        # звонка не придёт. Без отметки карточка не отличит это от «media ещё
+        # готовится» и ждала бы видео до отбоя.
+        self._video_unavailable = False
         self._attr_unique_id = f"{DOMAIN}_{entry_id}_intercom_call"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, f"{entry_id}_intercom_call")}, name="Вызов домофона"
@@ -121,31 +122,39 @@ class ElektronnyGorodCallCamera(Camera):
         Провайдер (WebRTC через go2rtc ядра) выбирается до публикации `STREAM`:
         карточка монтирует плеер по опубликованному биту, а frontend читает
         capabilities один раз на плеер. Опубликуй бит раньше — плеер получил бы
-        их без WebRTC и так бы и остался."""
-        async with self._call_lock:
-            if self._media() is None:
-                # Не наш вызов (другая запись) или мост не поднялся: видео нет.
-                return
-            self._attr_supported_features = CameraEntityFeature.STREAM
-            try:
-                await self.async_refresh_providers(write_state=False)
-            except Exception:  # noqa: BLE001 — сбор стрима best-effort, как warm-up
-                LOGGER.debug("call-camera: выбор провайдера не удался", exc_info=True)
-            self.async_write_ha_state()
+        их без WebRTC и так бы и остался.
+
+        Конец звонка может прийти, пока выбор провайдера ждёт сборку источника.
+        Тогда сборка не отдаёт URL (`_is_current`), провайдера нет, а `STREAM`
+        после ожидания заново не ставится: последней остаётся запись конца."""
+        if self._media() is None:
+            controller = self._controller_getter()
+            if controller is not None and controller.in_conversation:
+                # Наш вызов, но мост не поднялся: видео не будет до конца звонка.
+                self._video_unavailable = True
+                self.async_write_ha_state()
+            # Иначе `active` чужой записи — эта камера ни при чём.
+            return
+        self._attr_supported_features = CameraEntityFeature.STREAM
+        try:
+            await self.async_refresh_providers(write_state=False)
+        except Exception:  # noqa: BLE001 — сбор стрима best-effort, как warm-up
+            LOGGER.debug("call-camera: выбор провайдера не удался", exc_info=True)
+        self.async_write_ha_state()
         await self._warm_up()
 
     async def _async_call_finished(self) -> None:
         """Конец вызова: снять `STREAM` и провайдер, погасить HA Stream и go2rtc-стрим."""
-        async with self._call_lock:
-            self._attr_supported_features = CameraEntityFeature(0)
-            # Без `STREAM` провайдера нет: refresh снимает WebRTC-провайдер и
-            # закрывает его сессии до того, как исчезнет источник.
-            await self.async_refresh_providers(write_state=False)
-            self.async_write_ha_state()
-            await self._async_stop_ha_stream()
-            # A-88: снять go2rtc-стрим вызова — иначе HA Stream worker ретраит
-            # мёртвый `eg_intercom_call` (404 каждые ~60–90 с после звонка).
-            await self._teardown_call_stream()
+        self._attr_supported_features = CameraEntityFeature(0)
+        self._video_unavailable = False
+        # Без `STREAM` провайдера нет: refresh снимает WebRTC-провайдер и
+        # закрывает его сессии до того, как исчезнет источник.
+        await self.async_refresh_providers(write_state=False)
+        self.async_write_ha_state()
+        await self._async_stop_ha_stream()
+        # A-88: снять go2rtc-стрим вызова — иначе HA Stream worker ретраит
+        # мёртвый `eg_intercom_call` (404 каждые ~60–90 с после звонка).
+        await self._teardown_call_stream()
 
     async def _async_stop_ha_stream(self) -> None:
         """Отсоединить HA Stream вызова и остановить его worker.
@@ -199,12 +208,29 @@ class ElektronnyGorodCallCamera(Camera):
         except Exception:  # noqa: BLE001 — прогрев best-effort, не влияет на вызов
             LOGGER.debug("call-camera warm-up не удался", exc_info=True)
 
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """`video_unavailable`: идёт наш звонок, а видео не придёт (A-155).
+
+        Отличает для карточки «видео готовится» (нет `STREAM`, отметки нет) от
+        «видео не будет» (нет `STREAM`, отметка есть)."""
+        return {"video_unavailable": self._video_unavailable}
+
     def _media(self) -> tuple[str, Any] | None:
         """(camera_id, bridge) активного вызова этой записи, либо None."""
         controller = self._controller_getter()
         if controller is None:
             return None
         return controller.active_call_media()
+
+    def _is_current(self, bridge: Any) -> bool:
+        """Мост `bridge` всё ещё принадлежит идущему вызову.
+
+        Сборка стрима ждёт сеть, звонок за это время может кончиться. Поздний
+        результат не должен пережить teardown: ни стримом в go2rtc, ни URL,
+        по которому ядро создаст и запустит Stream."""
+        media = self._media()
+        return media is not None and media[1] is bridge
 
     def _active_doorbell(self) -> Camera | None:
         """Камера домофона активного вызова (для снапшота), либо None."""
@@ -256,7 +282,9 @@ class ElektronnyGorodCallCamera(Camera):
             return cached[1]
         # dedup конкурентных сборок в пределах одного звонка (A-68-паттерн).
         if self._inflight_stream_future is not None:
-            return await self._inflight_stream_future
+            result = await self._inflight_stream_future
+            # Пока ждали чужую сборку, звонок мог кончиться: URL ядру уже не нужен.
+            return result if self._is_current(bridge) else None
         loop = asyncio.get_running_loop()
         fut: asyncio.Future[str | None] = loop.create_future()
         self._inflight_stream_future = fut
@@ -289,7 +317,8 @@ class ElektronnyGorodCallCamera(Camera):
             video_rtsp = await doorbell.async_go2rtc_video_rtsp()
         else:
             video_rtsp = await doorbell.stream_source()
-        if not video_rtsp:
+        if not video_rtsp or not self._is_current(bridge):
+            # Звонок кончился, пока ждали видео: teardown прошёл, собирать нечего.
             return None
         srcs = [f"{video_rtsp}#video=copy", bridge.go2rtc_src]
         try:
@@ -305,6 +334,11 @@ class ElektronnyGorodCallCamera(Camera):
                 "Стрим вызова не создан в go2rtc (%s) — видео вызова недоступно",
                 type(exc).__name__,
             )
+            return None
+        if not self._is_current(bridge):
+            # Звонок кончился, пока go2rtc принимал стрим: teardown уже снял его,
+            # а этот upsert воскресил. Снять снова и не отдавать URL ядру.
+            await self._teardown_call_stream()
             return None
         url = f"rtsp://{self._rtsp_host}:{GO2RTC_RTSP_PORT}/{CALL_STREAM_NAME}"
         self._call_stream_cache = (bridge, url)  # anti-churn: собрано на звонок

@@ -21,9 +21,11 @@ from homeassistant.components.camera import (
     CameraWebRTCProvider,
     StreamType,
     async_register_webrtc_provider,
+    async_request_stream,
 )
 from homeassistant.components.camera.const import DATA_CAMERA_PREFS
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -413,6 +415,202 @@ async def test_webrtc_provider_is_ready_when_stream_is_published(
     assert camera.webrtc_provider is None
     assert entity_id in provider.unregistered
     assert camera.camera_capabilities.frontend_stream_types == set()
+
+    unregister()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def _spin_until(predicate, attempts: int = 100) -> None:
+    """Прокрутить цикл, пока не выполнится условие; `block_till_done` здесь
+    повис бы на задаче, которая ждёт задержанную сеть."""
+    for _ in range(attempts):
+        if predicate():
+            return
+        await asyncio.sleep(0)
+    raise AssertionError("условие не наступило")
+
+
+async def test_failed_audio_bridge_marks_call_video_unavailable(
+    hass: HomeAssistant, mock_api, call: _Call, worker: _Worker,
+) -> None:
+    """Мост не поднялся (нет ffmpeg, порт занят): разговор идёт, видео не придёт.
+
+    Камера остаётся без `STREAM` и несёт `video_unavailable` — по нему карточка
+    отличает «видео готовится» от «видео не будет». После звонка отметки нет."""
+    entry = await _setup(hass)
+    entity_id = _call_entity_id(hass, entry)
+    with patch(f"{_CTRL}.AudioBridge") as bridge_cls:
+        bridge_cls.return_value.start = AsyncMock(side_effect=OSError("bind"))
+        bridge_cls.return_value.stop = AsyncMock()
+        controller = await _answer(hass, entry)
+
+    state = hass.states.get(entity_id)
+    assert controller.in_conversation
+    assert not _features(hass, entity_id) & CameraEntityFeature.STREAM
+    assert state.attributes["video_unavailable"] is True
+    call.upsert.assert_not_awaited()
+
+    await controller.async_hangup()
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).attributes["video_unavailable"] is False
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize("preload", [False, True], ids=["preload_off", "preload_on"])
+@pytest.mark.parametrize("late", ["video_rtsp", "upsert"])
+async def test_late_call_stream_build_does_not_outlive_the_call(
+    hass: HomeAssistant, mock_api, call: _Call, worker: _Worker,
+    preload: bool, late: str,
+) -> None:
+    """HLS-открытие ждёт первую сборку стрима вызова, а звонок за это время кончился.
+
+    Поздно вернувшаяся сеть не должна ничего опубликовать: ни `eg_intercom_call`
+    в go2rtc после его снятия, ни URL ядру — иначе `async_create_stream` создаёт и
+    запускает Stream уже после teardown, и worker ретраит снятый источник.
+    """
+    entry = await _setup(hass)
+    entity_id = _call_entity_id(hass, entry)
+    camera = _camera(hass, entity_id)
+    await _set_preload(hass, entity_id, preload)
+    entered, release = asyncio.Event(), asyncio.Event()
+    operations: list[str] = []
+    in_go2rtc: set[str] = set()  # что go2rtc держит по итогу запросов
+
+    async def _delayed() -> None:
+        entered.set()
+        await release.wait()
+
+    async def video_rtsp(_self) -> str:
+        if late == "video_rtsp":
+            await _delayed()
+        return "rtsp://127.0.0.1:8554/eg_100"
+
+    async def upsert(*_args, **_kwargs) -> None:
+        operations.append("upsert")  # запрос ушёл в go2rtc
+        if late == "upsert":
+            await _delayed()
+        in_go2rtc.add("eg_intercom_call")  # и применился, когда сеть ответила
+
+    def remove(*_args, **_kwargs) -> None:
+        operations.append("remove")
+        in_go2rtc.discard("eg_intercom_call")
+
+    call.upsert.side_effect = upsert
+    call.remove.side_effect = remove
+
+    hass.data[f"{DOMAIN}_fcm_listeners"][entry.entry_id].fcm_token = "FCMTOK"
+    controller = hass.data[SIP_DATA][entry.entry_id]
+    controller.handle_signal(_ring("c1"))
+    await hass.async_block_till_done()
+    with patch.object(ElektronnyGorodCamera, "async_go2rtc_video_rtsp", new=video_rtsp):
+        await controller.async_answer()
+        await asyncio.wait_for(entered.wait(), 2)  # прогрев начал сборку
+        # Тот же публичный путь, что у WS `camera/stream` при HLS-открытии.
+        opening = asyncio.create_task(async_request_stream(hass, entity_id, "hls"))
+        await asyncio.sleep(0)
+        await controller.async_hangup()
+        await _spin_until(
+            lambda: not _features(hass, entity_id) & CameraEntityFeature.STREAM
+            and "remove" in operations
+        )
+        release.set()
+        with pytest.raises(HomeAssistantError):
+            await asyncio.wait_for(opening, 2)
+        await hass.async_block_till_done()
+
+    assert camera.stream is None, "Stream создан после конца звонка"
+    assert worker.started == 0, "worker HA Stream запущен после конца звонка"
+    # После снятия (teardown) — ни одного нового upsert; запрос, ушедший до конца
+    # звонка и применившийся после снятия, снят повторно.
+    teardown = operations.index("remove")
+    assert "upsert" not in operations[teardown:], f"upsert после конца звонка: {operations}"
+    assert not in_go2rtc, f"go2rtc-стрим пережил звонок: {operations}"
+    assert await _camera(hass, entity_id).stream_source() is None
+    assert hass.states.get(entity_id).state == "idle"
+    assert not _features(hass, entity_id) & CameraEntityFeature.STREAM
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_call_end_between_build_and_waiting_open_gives_no_stream(
+    hass: HomeAssistant, mock_api, call: _Call, worker: _Worker,
+) -> None:
+    """Сборка (прогрев) успела при живом звонке, а BYE пришёл до того, как
+    ждавшее её HLS-открытие проснулось. Открытие не получает URL снятого стрима."""
+    entry = await _setup(hass)
+    entity_id = _call_entity_id(hass, entry)
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def upsert(*_args, **_kwargs) -> None:
+        entered.set()
+        await release.wait()
+        # BYE с панели встаёт в очередь цикла раньше пробуждения ждущего открытия.
+        hass.loop.call_soon(call.on_ended)
+
+    call.upsert.side_effect = upsert
+    hass.data[f"{DOMAIN}_fcm_listeners"][entry.entry_id].fcm_token = "FCMTOK"
+    controller = hass.data[SIP_DATA][entry.entry_id]
+    controller.handle_signal(_ring("c1"))
+    await hass.async_block_till_done()
+    await controller.async_answer()
+    await asyncio.wait_for(entered.wait(), 2)
+    opening = asyncio.create_task(async_request_stream(hass, entity_id, "hls"))
+    await asyncio.sleep(0)
+    release.set()
+    with pytest.raises(HomeAssistantError):
+        await asyncio.wait_for(opening, 2)
+    await hass.async_block_till_done()
+
+    assert _camera(hass, entity_id).stream is None, "Stream создан после конца звонка"
+    assert worker.started == 0, "worker HA Stream запущен после конца звонка"
+    assert not _features(hass, entity_id) & CameraEntityFeature.STREAM
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_call_end_during_provider_choice_leaves_no_stream(
+    hass: HomeAssistant, mock_api, call: _Call, worker: _Worker,
+) -> None:
+    """Конец звонка приходит, пока начало выбирает провайдер (ждёт сборку источника).
+
+    Начало и конец идут отдельными задачами; без сериализации конец проходил бы
+    первым, а начало потом публиковало `STREAM` и провайдер уже после звонка.
+    """
+    entry = await _setup(hass)
+    entity_id = _call_entity_id(hass, entry)
+    provider = _RtspProvider()
+    unregister = async_register_webrtc_provider(hass, provider)
+    await hass.async_block_till_done()
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def video_rtsp(_self) -> str:
+        entered.set()
+        await release.wait()
+        return "rtsp://127.0.0.1:8554/eg_100"
+
+    hass.data[f"{DOMAIN}_fcm_listeners"][entry.entry_id].fcm_token = "FCMTOK"
+    controller = hass.data[SIP_DATA][entry.entry_id]
+    controller.handle_signal(_ring("c1"))
+    await hass.async_block_till_done()
+    with patch.object(ElektronnyGorodCamera, "async_go2rtc_video_rtsp", new=video_rtsp):
+        await controller.async_answer()
+        # Выбор провайдера спрашивает `stream_source()` — сборка висит на сети.
+        await asyncio.wait_for(entered.wait(), 2)
+        await controller.async_hangup()
+        for _ in range(10):  # конец звонка получает цикл до ответа сети
+            await asyncio.sleep(0)
+        release.set()
+        await hass.async_block_till_done()
+
+    camera = _camera(hass, entity_id)
+    assert not _features(hass, entity_id) & CameraEntityFeature.STREAM
+    assert camera.webrtc_provider is None
+    assert await camera.stream_source() is None
 
     unregister()
     assert await hass.config_entries.async_unload(entry.entry_id)

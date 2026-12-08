@@ -210,10 +210,11 @@ def test_on_call_state_ignores_non_terminal_phases():
     cam.async_write_ha_state.assert_not_called()
 
 
-async def test_active_without_media_does_not_publish_stream(hass):
-    """`active` без media (мост не поднялся / чужая запись) — `STREAM` не появляется."""
+async def test_active_of_another_entry_changes_nothing(hass):
+    """`active` чужой записи (у нашего контроллера разговора нет) — камера молчит."""
     c = MagicMock()
     c.active_call_media.return_value = None
+    c.in_conversation = False
     cam = _cam(c, lambda cid: None)
     cam.hass = hass
     cam.async_write_ha_state = MagicMock()
@@ -222,8 +223,37 @@ async def test_active_without_media_does_not_publish_stream(hass):
     await cam._async_call_started()
 
     assert not cam.supported_features & CameraEntityFeature.STREAM
+    assert cam.extra_state_attributes == {"video_unavailable": False}
     cam.async_write_ha_state.assert_not_called()
     cam._warm_up.assert_not_awaited()
+
+
+async def test_own_call_without_media_marks_video_unavailable(hass):
+    """Наш разговор идёт, а media нет (мост не поднялся): видео не придёт.
+
+    Камера без `STREAM`, но с отметкой — карточка показывает «Видео недоступно»,
+    а не «Загрузка видео…» до отбоя. Конец звонка отметку снимает."""
+    c = MagicMock()
+    c.active_call_media.return_value = None
+    c.in_conversation = True
+    cam = _cam(c, lambda cid: None)
+    cam.hass = hass
+    cam.async_write_ha_state = MagicMock()
+    cam.async_refresh_providers = AsyncMock()
+    cam._warm_up = AsyncMock()
+
+    await cam._async_call_started()
+
+    assert not cam.supported_features & CameraEntityFeature.STREAM
+    assert cam.extra_state_attributes == {"video_unavailable": True}
+    cam.async_write_ha_state.assert_called_once()
+    cam._warm_up.assert_not_awaited()
+
+    with patch(f"{_CC}.remove_audio_stream", new=AsyncMock()), patch(
+        f"{_CC}.async_get_clientsession", return_value=MagicMock()
+    ):
+        await cam._async_call_finished()
+    assert cam.extra_state_attributes == {"video_unavailable": False}
 
 
 async def test_stream_source_dedup_same_call_no_rebuild():
