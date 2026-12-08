@@ -78,7 +78,7 @@ tests/
 ├── conftest.py                    # PHC fixtures + optional HA-module mocks
 ├── test_init.py / test_config_flow.py / test_options_flow_clear_creds.py / test_reauth_reload.py
 ├── test_http.py / test_api_push.py / test_api_camera.py / test_api_history.py / test_api_sip.py / test_diagnostics.py
-├── test_camera_*.py / test_call_camera.py / test_go2rtc_*.py
+├── test_camera_*.py / test_call_camera*.py / test_go2rtc_*.py
 ├── test_stream_manager*.py / test_sensor_rtsp_urls.py / test_config_flow_keep_warm.py
 ├── test_event.py / test_history.py / test_history_ws.py / test_media_source.py / test_archive_hls.py / test_api_media.py / test_clip_proxy.py / test_history_translations.py / test_fcm.py / test_sensor_call_state.py
 ├── test_sip_*.py / test_uplink_ws.py
@@ -220,7 +220,7 @@ Mocked tests prove policy and orchestration, not end-to-end playback. Before mer
 - `test_capped_exponential_backoff_avoids_overflow`.
 - `test_normalize_login` — таблица границ.
 
-### 9. Realtime intercom (`test_fcm.py`, `test_sip_*.py`, `test_call_camera.py`)
+### 9. Realtime intercom (`test_fcm.py`, `test_sip_*.py`, `test_call_camera*.py`)
 
 - FCM parsing и dispatcher lifecycle; bounded watchdog state machine `HEALTHY → SUSPECT → VERIFYING → OPEN → VERIFYING → HEALTHY`.
 - Разбор Web Push заголовков `crypto-key`/`encryption`: реальная http_ece-криптография без мока, на форме, снятой с прода (`dh=<87>; p256ecdsa=<87>`). Проверяются обе исторические ошибки — `binascii.Error` без padding и `Invalid EC key.` с ним — и то, что нормализация их снимает. Плюс выбор сегмента по метке независимо от порядка, восстановление метки у значения без неё, правка `app_data` на настоящем protobuf и изоляция патча: соседний клиент того же класса остаётся нетронутым. Тесты с реальной зависимостью берут её в обход `conftest`-мока и скипаются, если её нет.
@@ -236,6 +236,7 @@ Mocked tests prove policy and orchestration, not end-to-end playback. Before mer
 - При проверке сигнала открытия замка `test_lock.py` дожидается обработчиков HA после вызова сервиса. Проверка учитывает и отправленный сигнал, и его отсутствие при отказе оператора.
 - RTP G.711, AudioBridge downlink, UplinkSink/WebSocket uplink.
 - One-build-per-call, concurrent first-open dedup, shared producer и teardown.
+- Камера вызова на настоящих `Camera` и `Stream` ядра (`test_call_camera_lifecycle.py`, A-155): после настоящего setup без звонка она `idle` без `STREAM`, HA Stream не создаётся, HTTP-снимок отдаёт JPEG-заглушку без обращений к оператору и go2rtc. Звонок идёт публичным путём контроллера (FCM `ring` → `async_answer`); `STREAM` публикуется при готовом media, и в момент публикации WebRTC-провайдер уже выбран. Отбой и BYE с панели, с preload и без, останавливают и отсоединяют HA Stream, не меняя настройку пользователя; следующий звонок получает новый Stream; выгрузка во время звонка тоже не оставляет worker. Сам worker подменён заглушкой, которая держит «соединение» до просьбы ядра выйти.
 
 ## Тестовые зависимости и команды
 
