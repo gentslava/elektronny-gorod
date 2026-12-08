@@ -401,7 +401,7 @@ HA service call lock.unlock
         → sip/rtp.py: uplink G.711 + STUN-keepalive (активируют RTP-latching)
         → downlink: on_downlink(frame) → sip/bridge.py AudioBridge.feed_downlink()
           → ffmpeg: G.711 → mpegts/aac → HTTP-сервер (:40020)
-          → go2rtc: put_call_stream(eg_intercom_call, [video_rtsp, http://bridge])  # только PUT, A-157
+          → go2rtc: put_call_stream(eg_intercom_call, [rtsp://127.0.0.1:8554/eg_<camera>#media=video, http://<lan>:40020])  # только PUT; mpegts моста go2rtc читает сам, Opus для WebRTC — ffmpeg:<камера>#audio=opus go2rtc ядра (A-157)
       → ElektronnyGorodCallCamera.stream_source() → eg_intercom_call → RTSP → HA-native WebRTC → браузер
 
   Uplink (говорить гостю, ADR-0013):

@@ -85,6 +85,8 @@ go2rtc и карта уже есть — новое только тонкий **
 
 **Доказано:** тон → ffmpeg-HTTP(host:9101) → go2rtc REST `ffmpeg:http://192.168.1.100:9101` → `Audio: opus, 48000 Hz` сквозь go2rtc (ffprobe). Цепочка работает на go2rtc интеграции.
 
+**Revised 2026-12-08 ([A-157](../../audit/project-audit.md)):** источник моста в стриме вызова — нативный `http://<host-lan-ip>:40020`, без `ffmpeg:` и `#audio=…`. ffmpeg-источник go2rtc анализирует mpegts моста ~6 с до первого вывода, а go2rtc держит RTSP DESCRIBE до готовности источника: HA stream worker падал по своему таймауту 5 с (`Invalid data found`), камера звонка на 10 с становилась `unavailable`. mpegts go2rtc разбирает сам (`pkg/magic` → `pkg/mpegts`), AAC 8 кГц уходит в HLS и MSE как есть, а Opus для WebRTC делает второй источник стрима камеры в go2rtc ядра — `ffmpeg:<камера>#audio=opus`. Демуксер mpegts go2rtc не ищет синхронизацию, поэтому мост рассылает только целые TS-пакеты по 188 байт. Сервер моста — собственный asyncio-HTTP, не `ffmpeg -listen 1` (см. `sip/bridge.py`).
+
 **Качество/заметки:** двойной транскод G.711→AAC→Opus — для 8кГц-телефонии перцептивно прозрачен, выбран ради робастности (mpegts не несёт G.711). Опция оптимизации (одинарный транскод: ffmpeg→Opus/ogg passthrough) — если понадобится. Адрес `host-lan-ip` (go2rtc→HA) — авто-детект primary LAN IP моста (как `_outbound_ip` к публичному IP), не хардкод.
 
 ## 7. Жизненный цикл и обработка ошибок
