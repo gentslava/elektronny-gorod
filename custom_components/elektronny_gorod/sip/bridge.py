@@ -2,8 +2,10 @@
 
 Slice 1 (downlink): мост поднимает ffmpeg-субпроцесс — читает G.711-кадры гостя из
 stdin, выдаёт mpegts/aac в **stdout**, а наш персистентный asyncio-HTTP-сервер на
-`:port` раздаёт этот поток клиентам. go2rtc тянет `ffmpeg:http://<host>` (REST-
-источник, см. go2rtc.upsert_audio_stream), транскодит в Opus → WebRTC → карту.
+`:port` раздаёт этот поток клиентам. go2rtc тянет `http://<host>:<port>` (REST-
+источник, см. go2rtc.put_call_stream) и разбирает mpegts сам, без ffmpeg; AAC идёт
+в HLS и MSE как есть, Opus для WebRTC делает источник `ffmpeg:<камера>#audio=opus`,
+который go2rtc ядра добавляет к стриму камеры вызова (A-157).
 
 🔴 Почему свой сервер, а не `ffmpeg -listen 1`: live-доказано (2026-06-23), что
 `ffmpeg -listen 1 -multiple_requests 1` **выходит на первом же отключении**
@@ -16,6 +18,11 @@ negotiation подключается-отключается-переподклю
 клиент не получает PAT/PMT для декодирования. Мост шлёт тишину с старта и в паузах
 downlink. mpegts-аудио self-keyframing: клиент, подключившийся в середине, ловит
 PAT/PMT (~раз в 0.1с) и декодирует AAC сразу.
+
+🔴 Только целые TS-пакеты: демуксер mpegts go2rtc не ищет синхронизацию, и первый
+байт не 0x47 роняет источник (`mpegts: wrong sync byte`). Рассылка идёт кратно
+188 байтам от начала вывода ffmpeg, остаток ждёт следующего чтения; клиент,
+подключившийся посреди потока, начинает со следующей рассылки.
 
 Муксинг отдан ffmpeg (не хендроллим протокол). Чистое (ffmpeg-args, go2rtc-src) —
 юнит-тестируемо; сервер/субпроцесс/feed — сетевой слой, живой звонок.
@@ -30,6 +37,7 @@ from ..const import LOGGER
 _FRAME_BYTES = 160  # G.711 8кГц, 20мс
 _KEEPALIVE_GAP_SEC = 0.04  # нет реального кадра дольше → подкладываем тишину
 _CHUNK = 4096  # размер чтения mpegts из stdout ffmpeg
+_TS_PACKET = 188  # пакет mpegts; клиентам уходят только целые пакеты
 _DRAIN_TIMEOUT = 2.0  # медленный/мёртвый клиент дольше → выкидываем
 
 
@@ -65,14 +73,15 @@ class AudioBridge:
 
     @property
     def go2rtc_src(self) -> str:
-        """go2rtc REST-источник: тянет наш HTTP-мост.
+        """go2rtc REST-источник: наш HTTP-мост, mpegts go2rtc разбирает сам.
 
-        🔴 Два аудио-кодека (как у камер, camera.py:77): AAC — чтобы MSE-плеер играл
-        СРАЗУ (наш мост и так отдаёт AAC → copy, мгновенно); opus — для WebRTC. С
-        одним `#audio=opus` MSE не матчил кодек (`codecs not matched: audio:OPUS`) →
-        ~6с впустую → fallback в WebRTC (live: звук грузился 8-10с). go2rtc лениво
-        поднимает только нужный консьюмеру кодек."""
-        return f"ffmpeg:http://{self._host_ip}:{self._port}#audio=aac#audio=opus"
+        🔴 Не `ffmpeg:http://…` (A-157): ffmpeg-источник анализирует вход ~6 с до
+        первого вывода, а go2rtc держит RTSP DESCRIBE до готовности источника, и
+        HA stream worker падает по своему таймауту 5 с (`Invalid data found`).
+        Нативный mpegts готов за доли секунды. Дорожка одна — AAC 8 кГц: её берут
+        HLS и MSE; Opus для WebRTC даёт второй источник стрима камеры в go2rtc
+        ядра, `ffmpeg:<камера>#audio=opus`."""
+        return f"http://{self._host_ip}:{self._port}"
 
     def _ffmpeg_args(self) -> list[str]:
         """ffmpeg: G.711 (mulaw/alaw) из stdin → mpegts/aac в stdout (pipe:1)."""
@@ -138,15 +147,24 @@ class AudioBridge:
             self._safe_close(writer)
 
     async def _broadcast_loop(self) -> None:
-        """Читать mpegts из stdout ffmpeg → веером во всех клиентов; мёртвых выкинуть."""
+        """Читать mpegts из stdout ffmpeg → веером во всех клиентов; мёртвых выкинуть.
+
+        Рассылаются только целые TS-пакеты: вывод ffmpeg начинается с границы
+        пакета, а чтение по `_CHUNK` её режет — остаток ждёт следующего чтения."""
         proc = self._proc
         if proc is None or proc.stdout is None:
             return
+        pending = b""
         try:
             while proc.returncode is None:
-                chunk = await proc.stdout.read(_CHUNK)
-                if not chunk:
+                read = await proc.stdout.read(_CHUNK)
+                if not read:
                     break
+                pending += read
+                whole = len(pending) - len(pending) % _TS_PACKET
+                if not whole:
+                    continue
+                chunk, pending = pending[:whole], pending[whole:]
                 for w in list(self._clients):
                     try:
                         w.write(chunk)

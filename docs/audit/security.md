@@ -1,4 +1,4 @@
-Status: Active Owner: Security & Privacy Agent Last reviewed: 2026-12-07 (release 5.0.0: S-14 remainder resolved via PR #122, S-31 profile-type wording; 2026-11-30: pre-release review 4.1.0..2d065a9: S-31..S-35, S-14 text corrected, archive link boundary and absolute session lifetime in S-21, S-25 method revised; CodeRabbit on PR #115: S-32 shape-1 request id)
+Status: Active Owner: Security & Privacy Agent Last reviewed: 2026-12-08 (S-36: call stream sources in go2rtc YAML, remediation-in-review on `fix/call-stream-put`; S-37: go2rtc credentials in camera stream_source via HA core provider, accepted; 2026-12-07: release 5.0.0: S-14 remainder resolved via PR #122, S-31 profile-type wording; 2026-11-30: pre-release review 4.1.0..2d065a9: S-31..S-35, S-14 text corrected, archive link boundary and absolute session lifetime in S-21, S-25 method revised; CodeRabbit on PR #115: S-32 shape-1 request id)
 
 Source files:
 - `custom_components/elektronny_gorod/config_flow.py`
@@ -63,6 +63,8 @@ Quality gates:
 | S-33 | ✅ RESOLVED (PR #115) | настоящий идентификатор запроса WAF из публичного issue в тестах → синтетический (`84246b5`) |
 | S-34 | 🔴 OPEN P3 | sentinel ссылки временного доступа не проходит через настоящий `http.py` |
 | S-35 | ✅ RESOLVED (PR #115) | настоящие accountId/subscriberId абонента из HAR в тестах и комментарии production-кода, forpost-идентификаторы и время события в `api-reference.md` → синтетические (`0dae1b0` и коммит переаттестации) |
+| S-36 | 🟡 REMEDIATION-IN-REVIEW | источники стрима вызова в YAML go2rtc без токена оператора и пароля go2rtc (`fix/call-stream-put`, A-157) |
+| S-37 | 🟢 ACCEPTED P2 | пароль go2rtc в `stream_source()` камер → go2rtc-провайдер ядра пишет его в свой YAML, ошибка регистрации — в журнал; вне контроля интеграции |
 
 ## P0 — критичные утечки (все RESOLVED)
 
@@ -352,6 +354,25 @@ Quality gates:
 - **Как исправлено (`0dae1b0`):** значения заменены синтетическими той же формы (7 цифр); тесты по-прежнему сверяют строковое и числовое представление, маскирование auth-путей и заголовок записи «Имя (accountId)». Сверка со значениями из фиксированного списка ключей идентификаторов других совпадений не дала, но этот метод оказался неполным (см. ниже). В истории git они остаются — историю `master` не переписываем.
 - **Revised 2026-11-30 (переаттестация кандидата):** повторная сверка по значениям под **любым** ключом нашла ещё одно место того же класса: пример ответа forpost-событий в `docs/architecture/api-reference.md` содержал настоящие идентификатор события, внутренний forpost-id камеры и посекундное время события из локального снимка. Forpost отдаёт ключи в PascalCase (`ID`, `CameraID`, `Time`), поэтому сверка по списку camelCase-ключей их не видела. Значения заменены синтетическими той же формы, время в строке `Message` приведено к синтетическому `Time`. После этого сверка по любому ключу даёт совпадения только с публичными номерами сборок приложения и публичной константой FCM из APK. Сами значения в документах не приводятся.
 - **Revised 2026-11-30 (третья переаттестация, Minor):** сверка дробных чисел и ISO-дат нашла в примере ответа finance того же документа настоящие баланс и дату следующего списания из снимка (`amountSum` — из того же ответа). Значения заменены синтетическими той же формы. Отдельно опознать абонента по ним нельзя — номер счёта из дерева убран выше, — но это финансовые данные абонента из того же источника.
+
+### S-36. Источники стрима вызова в YAML go2rtc: токен оператора и учётные данные go2rtc
+
+- **Status:** 🟡 **REMEDIATION-IN-REVIEW** — исправлено в ветке `fix/call-stream-put` ([A-157](project-audit.md#a-157-patch-превращает-eg_intercom_call-в-alias-видеопотока)); найдено `code-reviewer`, `ha-expert`, `qa-engineer` (раунд 1) и `security-auditor` (раунд 2, S-A157-01) при ревью кандидата.
+- **Severity:** P2.
+- **Файлы:** `call_camera.py` (`_build_call_stream`, `_is_go2rtc_camera_stream`), `go2rtc.py` (`put_call_stream`).
+- **Что было:** A-157 перевёл стрим вызова с PATCH на PUT, а PUT go2rtc записывает все `src` в свой YAML-конфиг (`app.PatchConfig`), откуда их отдаёт и `GET /api/config`. Первым `src` шёл URL видео камеры как есть: (1) при отказе go2rtc в PATCH — прямой URL оператора с токеном (fallback менеджера); (2) в штатном пути — RTSP-URL go2rtc с логином и паролем go2rtc (`include_credentials=True`). Если в конфиге go2rtc `rtsp.username/password` заданы ссылками `${ENV}` или через credentials directory, после PUT пароль лежал в YAML открытым текстом — до teardown и во всех копиях файла, снятых за время звонка.
+- **Как исправлено:** видео идёт в стрим вызова, только если URL камеры — RTSP go2rtc-стрима `eg_<camera>` на `rtsp_host:8554`; иначе стрим вызова собирается из одного моста. Сам источник собирается заново, без userinfo: `rtsp://127.0.0.1:8554/eg_<camera>#media=video`. RTSP-сервер go2rtc 1.9.15 и 1.10.0 не спрашивает авторизацию у loopback-подключений (`internal/rtsp/rtsp.go`: «skip check auth for localhost»); на этом же построен штатный `ffmpeg:<имя стрима>` go2rtc.
+- **Evidence:** проба на настоящих go2rtc 1.9.15 и 1.10.0 с RTSP-авторизацией через `${ENV}` и RTSP на всех интерфейсах: пароля нет ни в `src` PUT, ни в YAML, ни в `/api/config`; с LAN-адреса без учётных данных — 401, то есть авторизация действует; видео H264 приходит, звук — из моста. Регрессия — `test_call_stream_never_carries_the_operator_url` (настоящие камера и менеджер, синтетические токен и пароль) и `test_call_stream_video_comes_over_loopback_without_go2rtc_credentials`.
+- **Граница:** RTSP go2rtc должен слушать loopback на 8554 — так по умолчанию (`:8554`), и тот же порт интеграция уже требует от `rtsp_host`.
+- **URL для HA:** `stream_source()` камеры вызова отдаёт HA `rtsp://<логин>:<пароль>@<rtsp_host>:8554/eg_intercom_call`, если учётные данные go2rtc заданы, — тем же `Go2RtcClient.rtsp_url(..., include_credentials=True)`, что обычные камеры. Сама интеграция держит этот URL только в памяти (кэш звонка A-88), в журнал и в источники своего PUT его не пишет. Дальше им распоряжается ядро так же, как источником любой камеры с RTSP-паролем, — см. [S-37](#s-37-учётные-данные-go2rtc-в-stream_source-камер-уходят-в-go2rtc-и-журнал-ядра).
+
+### S-37. Учётные данные go2rtc в `stream_source()` камер уходят в go2rtc и журнал ядра
+
+- **Status:** 🟢 **ACCEPTED** — контракт ядра, вне контроля интеграции (решение координатора 2026-12-08 по раунду 4 ревью A-157).
+- **Что происходит:** если в настройках интеграции заданы логин и пароль go2rtc, камеры домофона (`stream_manager.py`, `include_credentials=True`) и, после A-157, камера вызова отдают ядру `rtsp://<логин>:<пароль>@<rtsp_host>:8554/eg_…`. WebRTC-провайдер go2rtc ядра передаёт этот URL своему go2rtc через `streams.add` (PUT), и тот записывает его в свой YAML и отдаёт в `GET /api/config` под идентификатором камеры HA; запись остаётся и после конца звонка. Если регистрация провайдера с preload падает (например, YAML go2rtc недоступен на запись), `camera.webrtc.async_call_webrtc_provider` пишет ERROR traceback, и текст ошибки `go2rtc-client` содержит этот URL.
+- **Почему не чинится кодом:** у ядра нет другого канала передать RTSP-пароль, кроме URL из `stream_source()`; без него подключение не с loopback получает 401 и камера не показывает ни видео, ни звук (A-157, F-QA-R3-1). Так ядро обращается с источником любой камеры с RTSP-паролем. Запись провайдера и логирование принадлежат ядру и `go2rtc-client`.
+- **Граница:** встроенный go2rtc HA слушает loopback, и при `rtsp_host` на loopback пароль не нужен вовсе; сток возникает только при RTSP-авторизации go2rtc, заданной в интеграции. Источники стрима вызова, которые пишет сама интеграция, учётных данных не содержат (S-36).
+- **Найдено:** `ha-expert`, `qa-engineer`, `security-auditor` в раунде 4 ревью A-157; воспроизведено настоящим `WebRTCProvider` ядра на go2rtc 1.9.15 и 1.10.0 с синтетическими учётными данными. Для камер домофона сток существовал и раньше.
 
 ## CI / Secrets
 

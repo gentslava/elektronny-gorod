@@ -16,6 +16,8 @@ from custom_components.elektronny_gorod.sip import bridge as bridge_module
 from custom_components.elektronny_gorod.sip.bridge import AudioBridge, detect_lan_ip
 
 _MODULE = "custom_components.elektronny_gorod.sip.bridge"
+# Пакет mpegts: мост рассылает только целые пакеты по 188 байт.
+_TS = b"\x47" + b"\x00" * 187
 
 
 def _proc(*, running: bool = True) -> MagicMock:
@@ -185,12 +187,12 @@ async def test_stream_reaches_every_client() -> None:
     try:
         first, second = _writer(), _writer()
         bridge._clients.update({first, second})
-        proc.stdout.read = AsyncMock(side_effect=[b"mpegts-chunk", b""])
+        proc.stdout.read = AsyncMock(side_effect=[_TS, b""])
 
         await bridge._broadcast_loop()
 
-        first.write.assert_called_once_with(b"mpegts-chunk")
-        second.write.assert_called_once_with(b"mpegts-chunk")
+        first.write.assert_called_once_with(_TS)
+        second.write.assert_called_once_with(_TS)
     finally:
         await bridge.stop()
 
@@ -206,7 +208,7 @@ async def test_stalled_client_is_dropped_not_waited_for() -> None:
         healthy, stalled = _writer(), _writer()
         stalled.drain = AsyncMock(side_effect=TimeoutError)
         bridge._clients.update({healthy, stalled})
-        proc.stdout.read = AsyncMock(side_effect=[b"chunk", b""])
+        proc.stdout.read = AsyncMock(side_effect=[_TS, b""])
 
         await bridge._broadcast_loop()
 

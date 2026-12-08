@@ -1,19 +1,24 @@
-"""Unit-тесты upsert/remove аудио-стрима вызова (go2rtc.py).
+"""Unit-тесты создания и снятия стрима вызова в go2rtc (go2rtc.py).
 
-Аудио-мост two-way (audio-bridge-design.md): per-call go2rtc-стрим
-`ffmpeg:http://<bridge>` через REST. PATCH-first / PUT-fallback (как камеры).
-NB: консолидация go2rtc-клиента (R1-R6) отложена — это свежие методы.
+Стрим вызова `eg_intercom_call` = видео домофона + аудио-мост two-way
+(audio-bridge-design.md). Создаётся только PUT-ом со всеми `src`: PATCH
+go2rtc берёт один `src` и делает alias на существующий rtsp-стрим (A-157).
 """
 from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock, patch
+from urllib.parse import parse_qsl, urlsplit
 
 import pytest
 
 from custom_components.elektronny_gorod.go2rtc import (
     go2rtc_auth_headers,
-    upsert_audio_stream,
+    put_call_stream,
 )
+
+# Состав как в call_camera: видео уже поднятого стрима камеры + мост голоса.
+_VIDEO_SRC = "rtsp://127.0.0.1:8554/eg_5#media=video"
+_BRIDGE_SRC = "http://192.0.2.10:40020"
 
 
 class _Ctx:
@@ -34,40 +39,67 @@ def _resp(status: int):
     return r
 
 
-def _session(patch_status: int):
+def _session(put_status: int = 200):
     s = MagicMock()
-    s.patch = MagicMock(return_value=_Ctx(_resp(patch_status)))
-    s.put = MagicMock(return_value=_Ctx(_resp(200)))
+    s.patch = MagicMock(return_value=_Ctx(_resp(200)))
+    s.put = MagicMock(return_value=_Ctx(_resp(put_status)))
     return s
 
 
-async def test_upsert_audio_stream_patch_first():
-    s = _session(200)
-    await upsert_audio_stream(
-        "http://go2rtc:1984", "eg_intercom_call", ["ffmpeg:http://h:1/x#audio=opus"], s, {}
+async def test_call_stream_is_put_with_every_source() -> None:
+    """Стрим вызова ставится одним PUT, и в нём все источники, мост голоса тоже.
+
+    PATCH здесь нельзя: go2rtc берёт из него только первый `src`, а тот
+    указывает на стрим камеры, и `eg_intercom_call` становится его alias.
+    Голос гостя по SIP тогда не попадает в звонок (A-157, прод 2026-12-08).
+    """
+    s = _session()
+
+    await put_call_stream(
+        "http://go2rtc:1984", "eg_intercom_call", [_VIDEO_SRC, _BRIDGE_SRC], s, {}
     )
-    s.patch.assert_called_once()
-    s.put.assert_not_called()
-    url = s.patch.call_args.args[0]
-    assert "name=eg_intercom_call" in url and "/api/streams" in url
 
-
-async def test_upsert_audio_stream_put_fallback_on_patch_4xx():
-    s = _session(404)
-    await upsert_audio_stream("http://go2rtc:1984", "eg_intercom_call", ["ffmpeg:x"], s, {})
+    s.patch.assert_not_called()
     s.put.assert_called_once()
+    url = urlsplit(s.put.call_args.args[0])
+    assert url.path == "/api/streams"
+    assert parse_qsl(url.query) == [
+        ("name", "eg_intercom_call"),
+        ("src", _VIDEO_SRC),
+        ("src", _BRIDGE_SRC),
+    ]
 
 
-async def test_upsert_audio_stream_multi_src_video_plus_audio():
-    # B: видео камеры (RTSP) + аудио моста → два src= в query (go2rtc склеивает).
-    s = _session(200)
-    await upsert_audio_stream(
-        "http://go2rtc:1984", "eg_intercom_call",
-        ["rtsp://127.0.0.1:8554/eg_5#video=copy", "ffmpeg:http://b:40020#audio=opus"], s, {},
-    )
-    url = s.patch.call_args.args[0]
-    assert url.count("src=") == 2
-    assert "rtsp" in url and "ffmpeg" in url
+@pytest.mark.parametrize(
+    "put_outcome", [_resp(400), _resp(500), None], ids=["http_400", "http_500", "network"]
+)
+async def test_call_stream_failure_is_reported_without_sources(put_outcome) -> None:
+    """Отказ go2rtc доходит до вызывающего, но без адресов источников.
+
+    Молчаливый отказ означал бы разговор без звука без следа в журнале. Текст
+    ошибки уходит в лог, поэтому в нём только метод и статус: ни адреса
+    go2rtc, ни `src` с адресом моста.
+    """
+    from aiohttp import ClientError
+
+    s = _session()
+    if put_outcome is None:
+        s.put = MagicMock(side_effect=ClientError(f"сеть {_BRIDGE_SRC}"))
+    else:
+        s.put = MagicMock(return_value=_Ctx(put_outcome))
+
+    with pytest.raises(RuntimeError) as err:
+        await put_call_stream(
+            "http://go2rtc:1984", "eg_intercom_call", [_VIDEO_SRC, _BRIDGE_SRC], s
+        )
+
+    s.patch.assert_not_called()
+    message = str(err.value)
+    assert "PUT" in message
+    for leak in ("go2rtc:1984", "127.0.0.1", "192.0.2.10", "40020", "src=", "eg_5"):
+        assert leak not in message
+    assert err.value.__cause__ is None
+    assert err.value.__suppress_context__
 
 
 def test_go2rtc_auth_headers():
@@ -177,42 +209,3 @@ async def test_remove_audio_stream_delegates_to_cleanup() -> None:
     await remove_audio_stream("http://go2rtc:1984", "eg_call", session)
 
     assert session.delete.called
-
-
-# ─── Создание стрима вызова: запасной путь ──────────────────────────────────
-
-
-async def test_audio_stream_falls_back_to_put_on_network_error() -> None:
-    """Сбой сети на PATCH не отменяет попытку создать стрим заново."""
-    from aiohttp import ClientError
-
-    session = MagicMock()
-    session.patch = MagicMock(side_effect=ClientError("сеть"))
-    session.put = MagicMock(return_value=_Ctx(_resp(200)))
-
-    await upsert_audio_stream("http://go2rtc:1984", "eg_call", ["src"], session)
-
-    assert session.put.called
-
-
-@pytest.mark.parametrize(
-    "put_outcome",
-    [_resp(500), None],
-)
-async def test_audio_stream_reports_a_real_failure(put_outcome) -> None:
-    """Если и запасной путь не сработал, вызывающий должен об этом узнать.
-
-    Молчаливый отказ означал бы разговор без звука без единого следа в
-    журнале.
-    """
-    from aiohttp import ClientError
-
-    session = MagicMock()
-    session.patch = MagicMock(return_value=_Ctx(_resp(500)))
-    if put_outcome is None:
-        session.put = MagicMock(side_effect=ClientError("сеть"))
-    else:
-        session.put = MagicMock(return_value=_Ctx(put_outcome))
-
-    with pytest.raises(RuntimeError):
-        await upsert_audio_stream("http://go2rtc:1984", "eg_call", ["src"], session)

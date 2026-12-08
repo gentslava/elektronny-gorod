@@ -323,7 +323,7 @@ async def test_answer_with_go2rtc_sets_up_bridge():
     ):
         bridge = BridgeCls.return_value
         bridge.start = AsyncMock()
-        bridge.go2rtc_src = "ffmpeg:http://1.2.3.4:40020#audio=opus"
+        bridge.go2rtc_src = "http://1.2.3.4:40020"
         mgr = MgrCls.return_value
         mgr.in_call = False
         mgr.async_answer = AsyncMock(return_value=True)
@@ -331,7 +331,7 @@ async def test_answer_with_go2rtc_sets_up_bridge():
 
     bridge.start.assert_awaited_once()
     assert mgr.async_answer.await_args.kwargs["on_downlink"] is bridge.feed_downlink
-    # upsert на accept не происходит — gw проверяется отсутствием патча upsert_audio_stream; реальная проверка в test_call_camera.py
+    # upsert на accept не происходит — gw проверяется отсутствием патча put_call_stream; реальная проверка в test_call_camera.py
 
 
 async def test_answer_without_go2rtc_uses_counter_sink(controller):

@@ -492,34 +492,39 @@ def go2rtc_auth_headers(username: str | None, password: str | None) -> dict:
     return {"Authorization": f"Basic {b64}"}
 
 
-async def upsert_audio_stream(
+async def put_call_stream(
     base_url: str, name: str, srcs: list[str], session: ClientSession,
     headers: dict | None = None,
 ) -> None:
-    """Создать/обновить go2rtc стрим вызова (PATCH-first, PUT-fallback).
+    """Создать go2rtc стрим вызова одним PUT со всеми `srcs`.
 
-    `srcs` — список источников go2rtc, которые go2rtc склеивает в один стрим:
-    - аудио-only: `[ffmpeg:http://<bridge>#audio=aac#audio=opus]` (мост; AAC→MSE, opus→WebRTC);
-    - видео+аудио (B): `[rtsp://<rtsp_host>:8554/eg_<camera>#video=copy, <мост>]` — видео
-      из RTSP уже существующего go2rtc-стрима камеры (не оператора → токен не трогаем).
-    PATCH идемпотентен (не убивает producer); PUT — fallback на 4xx/5xx/ClientError.
+    `srcs` — источники, которые go2rtc склеивает в один стрим: видео
+    `rtsp://127.0.0.1:8554/eg_<camera>#media=video` из go2rtc-стрима камеры
+    по loopback (только видео, без транскода) и мост голоса
+    `http://<bridge>:40020` (mpegts/AAC, go2rtc разбирает его сам; Opus для
+    WebRTC — источник `ffmpeg:<камера>#audio=opus` go2rtc ядра).
+    go2rtc записывает `srcs` в свой YAML-конфиг: ни URL оператора с токеном,
+    ни логин и пароль go2rtc сюда не передают — состав собирает
+    `call_camera._build_call_stream`.
+
+    Только PUT, без PATCH (A-157): PATCH go2rtc берёт один `src`, а rtsp-`src`,
+    указывающий на существующий стрим, делает alias — `eg_intercom_call`
+    становится тем же объектом, что `eg_<camera>`, и мост в него не попадает.
+    PUT заменяет стрим с этим именем целиком, `eg_<camera>` не трогает.
+    Ошибка — `RuntimeError` без адреса и `src`: только метод и статус.
     """
     base_url = normalize_base_url(base_url)
     qs = urlencode([("name", name), *[("src", s) for s in srcs]])
-    url = f"{base_url}/api/streams?{qs}"
-    h = headers or {}
     try:
-        async with session.patch(url, headers=h, timeout=_AUDIO_STREAM_TIMEOUT) as resp:
-            if resp.status in (200, 201, 204):
-                return
-    except ClientError:
-        pass
-    try:
-        async with session.put(url, headers=h, timeout=_AUDIO_STREAM_TIMEOUT) as resp:
+        async with session.put(
+            f"{base_url}/api/streams?{qs}",
+            headers=headers or {},
+            timeout=_AUDIO_STREAM_TIMEOUT,
+        ) as resp:
             if resp.status not in (200, 201, 204):
-                raise RuntimeError(f"go2rtc audio PUT failed: HTTP {resp.status}") from None
+                raise RuntimeError(f"go2rtc call stream PUT failed: HTTP {resp.status}") from None
     except ClientError as exc:
-        raise RuntimeError(f"go2rtc audio PUT failed: {type(exc).__name__}") from None
+        raise RuntimeError(f"go2rtc call stream PUT failed: {type(exc).__name__}") from None
 
 
 async def remove_audio_stream(

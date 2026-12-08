@@ -215,7 +215,7 @@ elektronny-gorod/
 | [`sip/digest.py`](../../custom_components/elektronny_gorod/sip/digest.py) | Digest MD5 non-qop (RFC 2617) |
 | [`sip/stun.py`](../../custom_components/elektronny_gorod/sip/stun.py) | STUN parse / keepalive (20B бинарь) |
 | [`sip/audio.py`](../../custom_components/elektronny_gorod/sip/audio.py) | G.711 PCMU/PCMA ↔ PCM |
-| [`sip/bridge.py`](../../custom_components/elektronny_gorod/sip/bridge.py) | `AudioBridge` — downlink G.711-кадры → ffmpeg → mpegts/aac → персистентный HTTP-сервер → go2rtc; keepalive-тишина; `detect_lan_ip()` |
+| [`sip/bridge.py`](../../custom_components/elektronny_gorod/sip/bridge.py) | `AudioBridge` — downlink G.711-кадры → ffmpeg → mpegts/aac → персистентный HTTP-сервер, рассылка только целыми TS-пакетами → go2rtc читает `http://` нативно (A-157); keepalive-тишина; `detect_lan_ip()` |
 | [`call_camera.py`](../../custom_components/elektronny_gorod/call_camera.py) | `ElektronnyGorodCallCamera` — camera-сущность `camera.intercom_call`; one-build-per-call + in-flight dedup, reuse живого `eg_<id>` producer, teardown `eg_intercom_call` на terminal-state; вне вызова → `None` |
 | [`uplink_ws.py`](../../custom_components/elektronny_gorod/uplink_ws.py) | WS-команда `elektronny_gorod/intercom_uplink` (`async_register_binary_handler`): микрофон из Lovelace-карты → `DoorbellCallController.feed_uplink`; static-регистрация JS-карты (`async_register_uplink_ws_command` / `async_register_uplink_card`, зовутся из `__init__.py`) (ADR-0013) |
 | [`www/eg-intercom-mic-card.js`](../../custom_components/elektronny_gorod/www/eg-intercom-mic-card.js) | Lovelace-карта микрофона домофона: `getUserMedia` + AudioWorklet → Int16 PCM по авторизованному HA-WebSocket (ADR-0013) |
@@ -282,7 +282,7 @@ elektronny-gorod/
 | [`tests/test_sip_register.py`](../../tests/test_sip_register.py) | Stock REGISTER profile: FCM `Call-Id`, `Accept: application/sdp`, Contact push-params без `transport`, digest/re-register (A-81/A-91) |
 | [`tests/test_sip_protocol.py`](../../tests/test_sip_protocol.py) | Held-INVITE получает `100 Trying` до пользовательского `200 OK`; точный provisional SIP-контракт (A-91) |
 | [`tests/test_sip_rtp.py`](../../tests/test_sip_rtp.py) | RTP G.711 latching (A-81) |
-| [`tests/test_sip_bridge.py`](../../tests/test_sip_bridge.py) | `AudioBridge`: RTP-packetize, go2rtc src-формат, keepalive-логика (A-81) |
+| [`tests/test_sip_bridge.py`](../../tests/test_sip_bridge.py) | `AudioBridge`: RTP-packetize, go2rtc src-формат (нативный `http://`), рассылка целыми TS-пакетами, keepalive-логика (A-81, A-157) |
 | [`tests/test_api_sip.py`](../../tests/test_api_sip.py) | `api.mint_sip_device` — тело-зеркало (`installationId`) → `{login, password, realm}` (A-81) |
 | [`tests/test_sip_call_controller.py`](../../tests/test_sip_call_controller.py) | `DoorbellCallController`: Call-ID lifecycle, stock-profile hold/fallback, answer/hangup, held caller switching, FCM-ended guard, media/uplink lifecycle, отбой на панели и открытие двери без порчи чужого вызова (A-81/A-89/A-90/A-91/A-120, ADR-0013) |
 | [`tests/test_sip_manager.py`](../../tests/test_sip_manager.py) | `SipManager`: stock registration profile в hold/fallback, detach/release и degrade malformed SDP без утечки ресурсов; `async_end`: порядок `200 OK` → `ACK` → `BYE`, повтор `200 OK` с удвоением, release при отмене и сбое (A-81/A-91/A-120) |
@@ -290,7 +290,7 @@ elektronny-gorod/
 | [`tests/test_uplink_ws.py`](../../tests/test_uplink_ws.py) | WS-команда `intercom_uplink`: выбор контроллера, binary-handler → `feed_uplink`, no-active-call error, unsub-cleanup, sample_rate range (ADR-0013) |
 | [`tests/test_call_camera.py`](../../tests/test_call_camera.py) | `ElektronnyGorodCallCamera`: one-build-per-call, concurrent first-open dedup, rebuild/teardown и terminal lifecycle (A-81/A-88) |
 | [`tests/test_call_camera_lifecycle.py`](../../tests/test_call_camera_lifecycle.py) | камера вызова на настоящих `Camera`/`Stream` ядра: `idle` вне звонка, `STREAM` и WebRTC-провайдер при готовом media, остановка HA Stream после звонка с preload и без (A-155) |
-| [`tests/test_go2rtc_audio.py`](../../tests/test_go2rtc_audio.py) | PATCH-first `upsert_audio_stream` / `remove_audio_stream` — контракт с go2rtc REST (A-81/A-88) |
+| [`tests/test_go2rtc_audio.py`](../../tests/test_go2rtc_audio.py) | `put_call_stream` (только PUT со всеми `src`, без PATCH — A-157) / `remove_audio_stream` — контракт с go2rtc REST (A-81/A-88) |
 | [`tests/test_config_flow_keep_warm.py`](../../tests/test_config_flow_keep_warm.py) | default-off main/hidden flags, dependency и initial/options persistence |
 | [`tests/test_go2rtc_client.py`](../../tests/test_go2rtc_client.py) | PATCH-only stream verb, preload list/PUT/DELETE, active-producer parsing, auth URL и no-secret errors |
 | [`tests/test_stream_manager.py`](../../tests/test_stream_manager.py) | mint→PATCH→preload ordering, active-preload PATCH, failure retry, cross-reason dedup и sanitized subscribers |

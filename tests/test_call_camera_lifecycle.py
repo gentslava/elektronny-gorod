@@ -40,16 +40,18 @@ from custom_components.elektronny_gorod.const import (
     DOMAIN,
     SIP_DATA,
 )
-from custom_components.elektronny_gorod.go2rtc import Go2RtcClient
+from custom_components.elektronny_gorod.go2rtc import Go2RtcClient, Go2RtcRequestError
 from custom_components.elektronny_gorod.user_agent import UserAgent
 
 _CTRL = "custom_components.elektronny_gorod.sip.call_controller"
 _CC = "custom_components.elektronny_gorod.call_camera"
 _CALL_UID = "{domain}_{entry}_intercom_call"
 _CALL_RTSP = "rtsp://127.0.0.1:8554/eg_intercom_call"
+# Настоящий выбор видео камеры домофона: фикстура `call` его подменяет.
+_REAL_VIDEO_RTSP = ElektronnyGorodCamera.async_go2rtc_video_rtsp
 
 
-def _entry() -> MockConfigEntry:
+def _entry(**data: str) -> MockConfigEntry:
     user_agent = UserAgent()
     user_agent.operator_id = "1"
     return MockConfigEntry(
@@ -68,6 +70,7 @@ def _entry() -> MockConfigEntry:
             "go2rtc_base_url": "http://127.0.0.1:1984",
             "go2rtc_rtsp_host": "127.0.0.1",
             "go2rtc_keep_warm": False,
+            **data,
         },
     )
 
@@ -167,14 +170,14 @@ def call() -> Generator[_Call]:
     bridge = MagicMock()
     bridge.start = AsyncMock()
     bridge.stop = AsyncMock()
-    bridge.go2rtc_src = "ffmpeg:http://192.0.2.10:40020#audio=opus"
+    bridge.go2rtc_src = "http://192.0.2.10:40020"
     with (
         patch(f"{_CTRL}.SipManager", side_effect=net.manager_factory),
         patch(f"{_CTRL}.AudioBridge", return_value=bridge),
         patch(f"{_CTRL}.detect_lan_ip", return_value="192.0.2.10"),
         patch(f"{_CTRL}.remove_audio_stream", new=net.remove),
         patch(f"{_CC}.remove_audio_stream", new=net.remove),
-        patch(f"{_CC}.upsert_audio_stream", new=net.upsert),
+        patch(f"{_CC}.put_call_stream", new=net.upsert),
         patch(f"{_CC}.async_get_clientsession", return_value=MagicMock()),
         patch.object(
             ElektronnyGorodCamera, "async_go2rtc_video_rtsp", new=_doorbell_rtsp,
@@ -195,9 +198,9 @@ def worker() -> Generator[_Worker]:
         yield fake
 
 
-async def _setup(hass: HomeAssistant) -> MockConfigEntry:
+async def _setup(hass: HomeAssistant, **data: str) -> MockConfigEntry:
     assert await async_setup_component(hass, "stream", {})
-    entry = _entry()
+    entry = _entry(**data)
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
@@ -461,7 +464,7 @@ async def test_failed_audio_bridge_marks_call_video_unavailable(
 
 
 @pytest.mark.parametrize("preload", [False, True], ids=["preload_off", "preload_on"])
-@pytest.mark.parametrize("late", ["video_rtsp", "upsert"])
+@pytest.mark.parametrize("late", ["video_rtsp", "upsert", "upsert_http_400"])
 async def test_late_call_stream_build_does_not_outlive_the_call(
     hass: HomeAssistant, mock_api, call: _Call, worker: _Worker,
     preload: bool, late: str,
@@ -471,6 +474,10 @@ async def test_late_call_stream_build_does_not_outlive_the_call(
     Поздно вернувшаяся сеть не должна ничего опубликовать: ни `eg_intercom_call`
     в go2rtc после его снятия, ни URL ядру — иначе `async_create_stream` создаёт и
     запускает Stream уже после teardown, и worker ретраит снятый источник.
+
+    `upsert_http_400`: go2rtc создаёт стрим до записи конфига и отвечает 400,
+    если запись не удалась (`streams.New`, затем `app.PatchConfig`). Стрим уже
+    есть, хотя запрос — ошибка, и его тоже надо снять.
     """
     entry = await _setup(hass)
     entity_id = _call_entity_id(hass, entry)
@@ -491,9 +498,11 @@ async def test_late_call_stream_build_does_not_outlive_the_call(
 
     async def upsert(*_args, **_kwargs) -> None:
         operations.append("upsert")  # запрос ушёл в go2rtc
-        if late == "upsert":
+        if late != "video_rtsp":
             await _delayed()
         in_go2rtc.add("eg_intercom_call")  # и применился, когда сеть ответила
+        if late == "upsert_http_400":
+            raise RuntimeError("go2rtc call stream PUT failed: HTTP 400")
 
     def remove(*_args, **_kwargs) -> None:
         operations.append("remove")
@@ -533,6 +542,85 @@ async def test_late_call_stream_build_does_not_outlive_the_call(
     assert hass.states.get(entity_id).state == "idle"
     assert not _features(hass, entity_id) & CameraEntityFeature.STREAM
 
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize("go2rtc_patch", ["ok", "http_500"])
+async def test_call_stream_never_carries_the_operator_url(
+    hass: HomeAssistant, mock_api, call: _Call, go2rtc_patch: str,
+) -> None:
+    """В PUT стрима вызова — видео go2rtc-стрима камеры без секретов.
+
+    Настоящие камера домофона и менеджер стримов: без живого producer видео
+    поднимается через `stream_source()`. PUT записывает источники в YAML go2rtc,
+    поэтому секретов в них нет:
+    - если go2rtc отказал в PATCH, менеджер отдаёт камере прямой URL оператора
+      с токеном (fallback) — он в стрим вызова не идёт, звонок собирается из
+      одного моста: голос гостя важнее видео;
+    - URL камеры несёт логин и пароль go2rtc, а в YAML go2rtc они могут
+      храниться ссылками `${ENV}`. go2rtc забирает видео у себя же по
+      loopback, где RTSP-авторизация не спрашивается, — без учётных данных.
+    """
+    token = "SYNTHETIC_OPERATOR_TOKEN"
+    password = "SYNTHETIC_GO2RTC_PASSWORD"
+    mock_api.query_camera_stream.return_value = (
+        f"https://operator.invalid:18081/rtsp/ACC/{token}/d=1"
+    )
+    patch_stream = AsyncMock(
+        side_effect=None if go2rtc_patch == "ok"
+        else Go2RtcRequestError("patch", "http_500")
+    )
+    entry = await _setup(hass, go2rtc_username="go2rtc_user", go2rtc_password=password)
+    with (
+        patch.object(ElektronnyGorodCamera, "async_go2rtc_video_rtsp", new=_REAL_VIDEO_RTSP),
+        patch.object(Go2RtcClient, "async_get_stream", new=AsyncMock(return_value=None)),
+        patch.object(Go2RtcClient, "async_patch_stream", new=patch_stream),
+    ):
+        controller = await _answer(hass, entry)
+
+    call.upsert.assert_awaited_once()
+    srcs = call.upsert.await_args.args[2]
+    mock_api.query_camera_stream.assert_awaited()
+    assert not any(token in src or password in src for src in srcs)
+    if go2rtc_patch == "ok":
+        assert srcs == ["rtsp://127.0.0.1:8554/eg_100#media=video", "http://192.0.2.10:40020"]
+    else:
+        assert srcs == ["http://192.0.2.10:40020"]
+
+    await controller.async_hangup()
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize("credentials", [True, False], ids=["go2rtc_auth", "no_auth"])
+async def test_call_stream_url_for_ha_carries_go2rtc_credentials(
+    hass: HomeAssistant, mock_api, call: _Call, credentials: bool,
+) -> None:
+    """HA открывает стрим вызова с RTSP-логином go2rtc, как обычные камеры.
+
+    С `rtsp.username/password` go2rtc отвечает 401 на подключение не с
+    loopback: без учётных данных в URL HA (и go2rtc ядра в отдельном
+    контейнере) не получает ни видео, ни голоса. В источники PUT они не идут —
+    они записываются в YAML go2rtc (S-36).
+    """
+    password = "SYNTHETIC_GO2RTC_PASSWORD"
+    data = {"go2rtc_username": "go2rtc_user", "go2rtc_password": password} if credentials else {}
+    entry = await _setup(hass, **data)
+    entity_id = _call_entity_id(hass, entry)
+    controller = await _answer(hass, entry)
+
+    url = await _camera(hass, entity_id).stream_source()
+    if credentials:
+        assert url == f"rtsp://go2rtc_user:{password}@127.0.0.1:8554/eg_intercom_call"
+    else:
+        assert url == _CALL_RTSP
+    call.upsert.assert_awaited_once()
+    assert not any(password in src for src in call.upsert.await_args.args[2])
+
+    await controller.async_hangup()
+    await hass.async_block_till_done()
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
 
