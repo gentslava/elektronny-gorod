@@ -15,7 +15,7 @@ from custom_components.elektronny_gorod.sip.bridge import AudioBridge
 
 
 def test_ffmpeg_args_pcmu_mulaw() -> None:
-    b = AudioBridge("192.168.1.100", 40020, payload_type=0)
+    b = AudioBridge("192.168.1.100", payload_type=0)
     args = b._ffmpeg_args()
     # PCMU(0) → вход mulaw из stdin, выход mpegts/aac в stdout (раздаёт наш сервер).
     assert "mulaw" in args
@@ -26,7 +26,7 @@ def test_ffmpeg_args_pcmu_mulaw() -> None:
 
 
 def test_ffmpeg_args_pcma_alaw() -> None:
-    b = AudioBridge("h", 1, payload_type=8)
+    b = AudioBridge("h", payload_type=8)
     args = b._ffmpeg_args()
     assert "alaw" in args
     assert "mulaw" not in args
@@ -40,8 +40,9 @@ def test_go2rtc_src_is_native_http_mpegts() -> None:
     `Invalid data`. Нативный mpegts готов за доли секунды; Opus для WebRTC даёт
     источник `ffmpeg:<камера>#audio=opus`, который добавляет go2rtc ядра.
     """
-    b = AudioBridge("192.168.1.100", 40020, payload_type=0)
-    assert b.go2rtc_src == "http://192.168.1.100:40020"
+    b = AudioBridge("192.168.1.100", payload_type=0)
+    b._port = 41234  # порт, который start() получил от ОС
+    assert b.go2rtc_src == "http://192.168.1.100:41234"
 
 
 def _ts_packets(n: int) -> bytes:
@@ -69,7 +70,7 @@ async def test_broadcast_sends_only_whole_ts_packets() -> None:
     байт режет пакеты (4096 не кратно 188), поэтому остаток ждёт следующей порции.
     Клиент, подключившийся посреди потока, начинает со следующей рассылки.
     """
-    b = AudioBridge("h", 40020, payload_type=0)
+    b = AudioBridge("h", payload_type=0)
     stdout = asyncio.StreamReader()
     b._proc = MagicMock(returncode=None, stdout=stdout)
     first, late = _Client(), _Client()
@@ -100,5 +101,5 @@ async def test_broadcast_sends_only_whole_ts_packets() -> None:
 
 def test_feed_downlink_noop_when_not_started() -> None:
     # До start() (нет процесса) feed не падает — просто игнор.
-    b = AudioBridge("h", 40020, payload_type=0)
+    b = AudioBridge("h", payload_type=0)
     b.feed_downlink(b"\xff" * 160)  # не должно бросить

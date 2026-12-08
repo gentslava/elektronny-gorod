@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import socket
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -70,11 +71,12 @@ def test_lan_ip_falls_back_when_there_is_no_network() -> None:
 async def _started_bridge(payload_type: int = 0) -> tuple[AudioBridge, MagicMock, MagicMock]:
     proc = _proc()
     server = MagicMock()
+    server.sockets = [MagicMock(getsockname=MagicMock(return_value=("0.0.0.0", 41234)))]
     with (
         patch(f"{_MODULE}.asyncio.create_subprocess_exec", AsyncMock(return_value=proc)),
         patch(f"{_MODULE}.asyncio.start_server", AsyncMock(return_value=server)),
     ):
-        bridge = AudioBridge("192.168.1.100", 40020, payload_type=payload_type)
+        bridge = AudioBridge("192.168.1.100", payload_type=payload_type)
         await bridge.start()
     return bridge, proc, server
 
@@ -122,7 +124,57 @@ async def test_stop_kills_a_process_that_will_not_exit() -> None:
 
 async def test_stop_without_start_is_harmless() -> None:
     """Отбой до поднятия моста не должен ничего ронять."""
-    await AudioBridge("192.168.1.100", 40020, payload_type=0).stop()
+    await AudioBridge("192.168.1.100", payload_type=0).stop()
+
+
+@pytest.mark.usefixtures("socket_enabled")  # настоящий сокет на петле, наружу не ходим
+async def test_bridge_starts_on_a_port_the_os_chose() -> None:
+    """A-160: мост слушает порт от ОС и отдаёт go2rtc адрес именно этого порта.
+
+    Фиксированный порт лежал в диапазоне эфемерных портов Linux: на проде его
+    держало чужое исходящее соединение, bind падал `Address in use`, и вызов
+    принимался без видео и голоса гостя. Здесь сокет настоящий, ffmpeg —
+    подделка: занятый кем-то порт мосту не мешает, а go2rtc по адресу из
+    `go2rtc_src` получает mpegts-ответ.
+    """
+    busy = socket.socket()
+    busy.bind(("0.0.0.0", 0))
+    busy.listen()
+    busy_port = busy.getsockname()[1]
+    proc = _proc()
+    try:
+        with (
+            patch(
+                f"{_MODULE}.asyncio.create_subprocess_exec", AsyncMock(return_value=proc)
+            ),
+            patch(
+                f"{_MODULE}.asyncio.start_server", wraps=asyncio.start_server
+            ) as start_server,
+        ):
+            bridge = AudioBridge("127.0.0.1", payload_type=0)
+            await bridge.start()
+        try:
+            # Порт просим у ОС, а не называем сами.
+            assert start_server.await_args.args[1:] == ("0.0.0.0", 0)
+            port = bridge._server.sockets[0].getsockname()[1]
+            assert port not in (0, busy_port)
+            assert bridge.go2rtc_src == f"http://127.0.0.1:{port}"
+            # ffmpeg «завершился» — обработчик клиента ответит заголовками и
+            # выйдет, не оставив задачу висеть после теста.
+            proc.returncode = 0
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            try:
+                writer.write(b"GET / HTTP/1.1\r\nHost: bridge\r\n\r\n")
+                await writer.drain()
+                head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 2)
+            finally:
+                writer.close()
+            assert head.startswith(b"HTTP/1.0 200 OK\r\n")
+            assert b"Content-Type: video/mp2t\r\n" in head
+        finally:
+            await bridge.stop()
+    finally:
+        busy.close()
 
 
 # ─── Раздача потока клиенту ─────────────────────────────────────────────────
@@ -220,7 +272,7 @@ async def test_stalled_client_is_dropped_not_waited_for() -> None:
 
 
 async def test_broadcast_without_process_returns() -> None:
-    bridge = AudioBridge("192.168.1.100", 40020, payload_type=0)
+    bridge = AudioBridge("192.168.1.100", payload_type=0)
     await bridge._broadcast_loop()
 
 

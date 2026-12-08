@@ -56,8 +56,6 @@ from .uplink import UplinkSink
 # а при отказе экран вызова деградирует, пока звонок ещё идёт.
 _MINT_TIMEOUT_SEC = 8.0
 
-# Аудио-мост downlink: фикс HTTP-порт ffmpeg-сервера + имя go2rtc-стрима вызова.
-AUDIO_HTTP_PORT = 40020
 # Имя go2rtc-стрима активного вызова; контроллер снимает его на конце вызова,
 # camera-сущность создаёт/обновляет на открытии экрана (ADR-0012 C).
 CALL_STREAM_NAME = "eg_intercom_call"
@@ -521,7 +519,7 @@ class DoorbellCallController:
         лока await-ит `_setup_audio_bridge` (`self._bridge` ещё None, ставится
         ПОСЛЕ await'ов), параллельный hangup забрал бы teardown, не увидев
         ещё-None мост → answer присвоил бы `self._bridge` → orphaned ffmpeg +
-        HTTP-listener :40020. Вызывается только из сервис-хендлеров, таймеров и
+        HTTP-listener моста. Вызывается только из сервис-хендлеров, таймеров и
         задачи открытия двери (не из методов под локом) — self-deadlock'а нет."""
         async with self._answer_lock:
             if expected is not None and not _same_call(self._active, expected):
@@ -802,11 +800,15 @@ class DoorbellCallController:
             return None, self._on_downlink  # go2rtc не настроен → счётчик (degrade)
         loop = asyncio.get_running_loop()
         host_ip = await loop.run_in_executor(None, detect_lan_ip)
-        bridge = AudioBridge(host_ip, AUDIO_HTTP_PORT, _DOWNLINK_PT)
+        bridge = AudioBridge(host_ip, _DOWNLINK_PT)
         try:
             await bridge.start()
-        except Exception:  # noqa: BLE001 — degrade
-            LOGGER.warning("Аудио-мост не поднялся — медиа недоступно (degrade)")
+        except Exception as err:  # noqa: BLE001 — degrade
+            # Причина в логе обязательна (A-160): ошибки bind/ffmpeg секретов не несут.
+            LOGGER.warning(
+                "Аудио-мост не поднялся — медиа недоступно (degrade): %s: %s",
+                type(err).__name__, err,
+            )
             await bridge.stop()
             return None, self._on_downlink
         except BaseException:

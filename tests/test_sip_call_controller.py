@@ -7,6 +7,8 @@ SIP-сеть (SipManager) замокана — её доказывает probe/�
 from __future__ import annotations
 
 import asyncio
+import errno
+import logging
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -332,6 +334,46 @@ async def test_answer_with_go2rtc_sets_up_bridge():
     bridge.start.assert_awaited_once()
     assert mgr.async_answer.await_args.kwargs["on_downlink"] is bridge.feed_downlink
     # upsert на accept не происходит — gw проверяется отсутствием патча put_call_stream; реальная проверка в test_call_camera.py
+
+
+async def test_answer_degrades_when_bridge_fails_and_logs_the_cause(caplog):
+    """A-160: мост не поднялся → разговор идёт без медиа, в логе — причина.
+
+    На проде bind порта моста падал `Address in use`, а предупреждение не
+    называло ошибку: причину пришлось искать снаружи, по сокетам хоста.
+    """
+    from custom_components.elektronny_gorod.sip.call_controller import (
+        DoorbellCallController,
+        Go2RtcConfig,
+    )
+
+    api = MagicMock()
+    api.mint_sip_device = AsyncMock(return_value={"login": "l", "password": "p", "realm": "r"})
+    c = DoorbellCallController(
+        _hass(), api, lambda: "TOK", go2rtc=Go2RtcConfig("http://g:1984", {}, "127.0.0.1")
+    )
+    c.handle_signal(_ring())
+
+    with patch(_MGR_PATH) as MgrCls, patch(f"{_CC}.AudioBridge") as BridgeCls, patch(
+        f"{_CC}.detect_lan_ip", return_value="1.2.3.4"
+    ):
+        bridge = BridgeCls.return_value
+        bridge.start = AsyncMock(side_effect=OSError(errno.EADDRINUSE, "Address in use"))
+        bridge.stop = AsyncMock()
+        mgr = MgrCls.return_value
+        mgr.in_call = False
+        mgr.async_answer = AsyncMock(return_value=True)
+        with caplog.at_level(logging.WARNING):
+            await c.async_answer()
+
+    bridge.stop.assert_awaited_once()
+    assert c._bridge is None
+    assert mgr.async_answer.await_args.kwargs["on_downlink"] == c._on_downlink
+    warnings = [
+        r.getMessage() for r in caplog.records if "Аудио-мост не поднялся" in r.getMessage()
+    ]
+    assert len(warnings) == 1
+    assert warnings[0].endswith(f"OSError: [Errno {errno.EADDRINUSE}] Address in use")
 
 
 async def test_answer_without_go2rtc_uses_counter_sink(controller):
