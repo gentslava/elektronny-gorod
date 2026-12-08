@@ -3,6 +3,7 @@
 - **Status:** accepted
 - **Date:** 2026-06-24
 - **Owner:** SIP / two-way audio
+- **Revised 2026-12-08 (решение владельца):** в одном вызове к двери говорит одно устройство. Одновременная передача с нескольких устройств или транспортов (WS-микрофон карточки и встроенная кнопка HA, A-154) не поддерживается: арбитра uplink и смешивания нет, `UplinkSink` общий на вызов. Находки об одновременной передаче — `WON'T FIX` со ссылкой сюда. Обоснование — «Решение 1» [плана A-154](../plans/2026-12-07-a154-native-talk.md).
 - **Связь:** [uplink-mic-design.md](../features/intercom-two-way-audio/uplink-mic-design.md) (каталог механизмов), [audio-bridge-design.md](../features/intercom-two-way-audio/audio-bridge-design.md), PoC D-audio-2 ([FINDINGS.md](../../research/intercom-call-probe/FINDINGS.md)).
 
 ## Context
