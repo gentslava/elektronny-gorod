@@ -16,21 +16,73 @@ interface HassLike {
   connection?: unknown;
 }
 
-export type StageState = "live" | "camera_off" | "connection_lost" | "ended";
-export type StageContent = "video" | "placeholder-camera" | "placeholder-connection" | "video-dimmed";
+export type StageState = "live" | "video_pending" | "camera_off" | "connection_lost" | "ended";
+export type StageContent =
+  | "video"
+  | "placeholder-pending"
+  | "placeholder-camera"
+  | "placeholder-connection"
+  | "dimmed";
+
+/** `CameraEntityFeature.STREAM` ядра HA. */
+const STREAM_FEATURE = 2;
+
+type CamStateLike = { state: string; attributes: Record<string, unknown> };
+
+/** Камера объявила поток: у камеры вызова это значит «media вызова готово» (A-155). */
+export function streamPublished(cam: CamStateLike | undefined): boolean {
+  const features = cam?.attributes?.["supported_features"];
+  return typeof features === "number" && (features & STREAM_FEATURE) !== 0;
+}
+
+export interface StageInput {
+  /** Фаза завершена — показываем «Вызов завершён». */
+  ended: boolean;
+  /** Терминальная ошибка вызова. */
+  isError: boolean;
+  /** Показывается камера вызова (а не превью домофона). */
+  callVideo: boolean;
+  /** Состояние выбранной камеры из hass.states. */
+  cam: CamStateLike | undefined;
+}
+
+/**
+ * Состояние видео-области (чистая — юнит-тест).
+ *
+ * Камера вызова вне разговора доступна и в `idle` (A-155), поэтому её плеер
+ * монтируется не по доступности, а по опубликованному `STREAM`: каждый вызов
+ * получает новый `ha-camera-stream` со свежими capabilities. «Видео недоступно»
+ * — только для отсутствующей или `unavailable` камеры. Превью домофона на
+ * ringing по `STREAM` не проверяется.
+ */
+export function resolveStageState(input: StageInput): StageState {
+  if (input.ended) return "ended";
+  if (input.isError) return "connection_lost";
+  if (!input.cam || input.cam.state === "unavailable") return "camera_off";
+  if (input.callVideo && !streamPublished(input.cam)) return "video_pending";
+  return "live";
+}
 
 /** Что рендерить в видео-области по состоянию стейджа (чистая — юнит-тест). */
 export function pickStageContent(state: StageState): StageContent {
   switch (state) {
+    case "video_pending":
+      return "placeholder-pending";
     case "camera_off":
       return "placeholder-camera";
     case "connection_lost":
       return "placeholder-connection";
     case "ended":
-      return "video-dimmed";
+      // Плеер снят: после отбоя живой поток не держим (A-155).
+      return "dimmed";
     default:
       return "video";
   }
+}
+
+/** Монтировать ли плеер камеры — общий ответ для full и compact. */
+export function mountsPlayer(state: StageState): boolean {
+  return pickStageContent(state) === "video";
 }
 
 @customElement("eg-call-stage")
@@ -56,6 +108,9 @@ export class EgCallStage extends LitElement {
   protected override render(): TemplateResult {
     const s = t(this.uiLang);
     const content = pickStageContent(this.stageState);
+    if (content === "placeholder-pending") {
+      return this._placeholder("loader-circle", "muted", t(this.uiLang).video.loading, "");
+    }
     if (content === "placeholder-camera") {
       return this._placeholder("video-off", "muted", s.stage.cameraOff.title, s.stage.cameraOff.sub);
     }
@@ -63,8 +118,9 @@ export class EgCallStage extends LitElement {
       return this._placeholder("wifi-off", "err", s.stage.connectionLost.title, s.stage.connectionLost.sub);
     }
     return html`
-      <eg-call-video .hass=${this.hass} .uiLang=${this.uiLang} .entity=${this.entity} .muted=${this.muted}></eg-call-video>
-      ${content === "video-dimmed" ? html`<div class="dim" aria-hidden="true"></div>` : nothing}
+      ${content === "video"
+        ? html`<eg-call-video .hass=${this.hass} .uiLang=${this.uiLang} .entity=${this.entity} .muted=${this.muted}></eg-call-video>`
+        : html`<div class="dim" aria-hidden="true"></div>`}
       <div class="top">
         ${this.live
           ? html`<span class="live"><span class="live-dot" aria-hidden="true"></span>LIVE</span>`
@@ -89,7 +145,7 @@ export class EgCallStage extends LitElement {
       <div class="fallback ${tone}" role="img" aria-label=${title}>
         <eg-icon name=${icon}></eg-icon>
         <span class="fb-title">${title}</span>
-        <span class="fb-sub">${sub}</span>
+        ${sub ? html`<span class="fb-sub">${sub}</span>` : nothing}
       </div>
     `;
   }
