@@ -501,7 +501,8 @@ async def put_call_stream(
     `srcs` — источники, которые go2rtc склеивает в один стрим: видео
     `rtsp://127.0.0.1:8554/eg_<camera>#media=video` из go2rtc-стрима камеры
     по loopback (только видео, без транскода) и мост голоса
-    `ffmpeg:http://<bridge>#audio=aac#audio=opus` (AAC→MSE, opus→WebRTC).
+    `http://<bridge>:40020` (mpegts/AAC, go2rtc разбирает его сам; Opus для
+    WebRTC — источник `ffmpeg:<камера>#audio=opus` go2rtc ядра).
     go2rtc записывает `srcs` в свой YAML-конфиг: ни URL оператора с токеном,
     ни логин и пароль go2rtc сюда не передают — состав собирает
     `call_camera._build_call_stream`.

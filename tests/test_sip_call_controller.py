@@ -323,7 +323,7 @@ async def test_answer_with_go2rtc_sets_up_bridge():
     ):
         bridge = BridgeCls.return_value
         bridge.start = AsyncMock()
-        bridge.go2rtc_src = "ffmpeg:http://1.2.3.4:40020#audio=opus"
+        bridge.go2rtc_src = "http://1.2.3.4:40020"
         mgr = MgrCls.return_value
         mgr.in_call = False
         mgr.async_answer = AsyncMock(return_value=True)

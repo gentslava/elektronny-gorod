@@ -170,7 +170,7 @@ def call() -> Generator[_Call]:
     bridge = MagicMock()
     bridge.start = AsyncMock()
     bridge.stop = AsyncMock()
-    bridge.go2rtc_src = "ffmpeg:http://192.0.2.10:40020#audio=opus"
+    bridge.go2rtc_src = "http://192.0.2.10:40020"
     with (
         patch(f"{_CTRL}.SipManager", side_effect=net.manager_factory),
         patch(f"{_CTRL}.AudioBridge", return_value=bridge),
@@ -584,9 +584,9 @@ async def test_call_stream_never_carries_the_operator_url(
     mock_api.query_camera_stream.assert_awaited()
     assert not any(token in src or password in src for src in srcs)
     if go2rtc_patch == "ok":
-        assert srcs == ["rtsp://127.0.0.1:8554/eg_100#media=video", "ffmpeg:http://192.0.2.10:40020#audio=opus"]
+        assert srcs == ["rtsp://127.0.0.1:8554/eg_100#media=video", "http://192.0.2.10:40020"]
     else:
-        assert srcs == ["ffmpeg:http://192.0.2.10:40020#audio=opus"]
+        assert srcs == ["http://192.0.2.10:40020"]
 
     await controller.async_hangup()
     await hass.async_block_till_done()

@@ -49,7 +49,7 @@ async def test_stream_source_none_when_controller_not_ready():
 
 
 async def test_stream_source_builds_fresh_combined_and_returns_rtsp():
-    bridge = MagicMock(); bridge.go2rtc_src = "ffmpeg:http://1.2.3.4:40020#audio=aac#audio=opus"
+    bridge = MagicMock(); bridge.go2rtc_src = "http://1.2.3.4:40020"
     c = MagicMock(); c.active_call_media.return_value = ("1013", bridge)
     doorbell = MagicMock()
     doorbell.stream_source = AsyncMock(return_value="rtsp://127.0.0.1:8554/eg_1013")
@@ -67,7 +67,7 @@ async def test_stream_source_builds_fresh_combined_and_returns_rtsp():
     srcs = upsert.await_args.args[2]
     assert srcs == [
         "rtsp://127.0.0.1:8554/eg_1013#media=video",
-        "ffmpeg:http://1.2.3.4:40020#audio=aac#audio=opus",
+        "http://1.2.3.4:40020",
     ]
     assert url == "rtsp://127.0.0.1:8554/eg_intercom_call"
 
@@ -81,7 +81,7 @@ async def test_unique_id_includes_entry_id():
 
 async def test_stream_source_none_when_no_doorbell_for_camera_id():
     """Нет doorbell-камеры для данного camera_id → None."""
-    bridge = MagicMock(); bridge.go2rtc_src = "ffmpeg:http://1.2.3.4:40020#audio=aac"
+    bridge = MagicMock(); bridge.go2rtc_src = "http://1.2.3.4:40020"
     c = MagicMock(); c.active_call_media.return_value = ("999", bridge)
     cam = _cam(c, lambda cid: None)  # doorbell не найден
     assert await cam.stream_source() is None
@@ -99,7 +99,7 @@ async def test_call_stream_without_local_video_carries_only_the_bridge(video):
     fallback камеры, когда go2rtc отказал, — несёт токен, и на диске ему не
     место. Голос гостя по SIP важнее видео, поэтому звонок остаётся со звуком.
     """
-    bridge = MagicMock(); bridge.go2rtc_src = "ffmpeg:http://1.2.3.4:40020#audio=aac"
+    bridge = MagicMock(); bridge.go2rtc_src = "http://1.2.3.4:40020"
     c = MagicMock(); c.active_call_media.return_value = ("1013", bridge)
     doorbell = MagicMock()
     doorbell.stream_source = AsyncMock(return_value=video)
@@ -110,13 +110,13 @@ async def test_call_stream_without_local_video_carries_only_the_bridge(video):
     ):
         cam.hass = MagicMock()
         result = await cam.stream_source()
-    assert upsert.await_args.args[2] == ["ffmpeg:http://1.2.3.4:40020#audio=aac"]
+    assert upsert.await_args.args[2] == ["http://1.2.3.4:40020"]
     assert result == "rtsp://127.0.0.1:8554/eg_intercom_call"
 
 
 async def test_stream_source_none_when_upsert_fails():
     """upsert стрима упал (напр. раздутый go2rtc-конфиг) → None, а не мёртвый URL (404)."""
-    bridge = MagicMock(); bridge.go2rtc_src = "ffmpeg:http://1.2.3.4:40020#audio=aac"
+    bridge = MagicMock(); bridge.go2rtc_src = "http://1.2.3.4:40020"
     c = MagicMock(); c.active_call_media.return_value = ("1013", bridge)
     doorbell = MagicMock()
     doorbell.stream_source = AsyncMock(return_value="rtsp://127.0.0.1:8554/eg_1013")
@@ -273,7 +273,7 @@ async def test_own_call_without_media_marks_video_unavailable(hass):
 async def test_stream_source_dedup_same_call_no_rebuild():
     """A-88: повторный stream_source в пределах одного звонка НЕ пересобирает стрим
     (второй клиент/WebRTC re-offer подключается к тому же продюсеру)."""
-    bridge = MagicMock(); bridge.go2rtc_src = "ffmpeg:http://1.2.3.4:40020#audio=aac#audio=opus"
+    bridge = MagicMock(); bridge.go2rtc_src = "http://1.2.3.4:40020"
     c = MagicMock(); c.active_call_media.return_value = ("1013", bridge)
     doorbell = MagicMock()
     doorbell.stream_source = AsyncMock(return_value="rtsp://127.0.0.1:8554/eg_1013")
@@ -343,7 +343,7 @@ async def test_stream_source_rebuilds_on_new_call():
 
 async def test_teardown_on_ended_removes_stream_and_clears_cache():
     """A-88 A1: на `ended` снимаем go2rtc-стрим и сбрасываем кэш."""
-    bridge = MagicMock(); bridge.go2rtc_src = "ffmpeg:http://1.2.3.4:40020#audio=aac"
+    bridge = MagicMock(); bridge.go2rtc_src = "http://1.2.3.4:40020"
     c = MagicMock(); c.active_call_media.return_value = ("1013", bridge)
     doorbell = MagicMock()
     doorbell.stream_source = AsyncMock(return_value="rtsp://127.0.0.1:8554/eg_1013")
@@ -433,7 +433,7 @@ async def test_call_stream_video_comes_over_loopback_without_go2rtc_credentials(
     1.9.15 и 1.10.0 не спрашивает авторизацию у loopback-подключений (так же
     go2rtc сам открывает `ffmpeg:<имя стрима>`), поэтому они не нужны.
     """
-    bridge = MagicMock(); bridge.go2rtc_src = "ffmpeg:http://192.0.2.10:40020#audio=aac"
+    bridge = MagicMock(); bridge.go2rtc_src = "http://192.0.2.10:40020"
     c = MagicMock(); c.active_call_media.return_value = ("1013", bridge)
     doorbell = MagicMock()
     doorbell.stream_source = AsyncMock(
@@ -455,7 +455,7 @@ async def test_call_stream_video_comes_over_loopback_without_go2rtc_credentials(
         url = await cam.stream_source()
     assert upsert.await_args.args[2] == [
         "rtsp://127.0.0.1:8554/eg_1013#media=video",
-        "ffmpeg:http://192.0.2.10:40020#audio=aac",
+        "http://192.0.2.10:40020",
     ]
     # HA открывает стрим вызова по настроенному адресу go2rtc со своим логином:
     # с LAN go2rtc без него отвечает 401.
@@ -466,7 +466,7 @@ async def test_stream_source_uses_shared_go2rtc_rtsp_not_operator_pull():
     """A-88 A3: call stream берёт RTSP eg_<id> через async_go2rtc_video_rtsp."""
     from custom_components.elektronny_gorod.camera import ElektronnyGorodCamera
 
-    bridge = MagicMock(); bridge.go2rtc_src = "ffmpeg:http://1.2.3.4:40020#audio=aac#audio=opus"
+    bridge = MagicMock(); bridge.go2rtc_src = "http://1.2.3.4:40020"
     c = MagicMock(); c.active_call_media.return_value = ("1013", bridge)
     doorbell = ElektronnyGorodCamera.__new__(ElektronnyGorodCamera)
     doorbell.async_go2rtc_video_rtsp = AsyncMock(
@@ -587,7 +587,7 @@ async def test_stream_build_failure_reaches_every_waiter(hass) -> None:
     Проглотить исключение значило бы, что второй ждущий завис бы навсегда.
     """
     controller = MagicMock()
-    bridge = MagicMock(go2rtc_src="ffmpeg:http://x")
+    bridge = MagicMock(go2rtc_src="http://x")
     controller.active_call_media.return_value = ("100", bridge)
     cam = _cam(controller, lambda cid: MagicMock())
     cam.hass = hass

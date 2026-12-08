@@ -18,7 +18,7 @@ from custom_components.elektronny_gorod.go2rtc import (
 
 # Состав как в call_camera: видео уже поднятого стрима камеры + мост голоса.
 _VIDEO_SRC = "rtsp://127.0.0.1:8554/eg_5#media=video"
-_BRIDGE_SRC = "ffmpeg:http://192.0.2.10:40020#audio=aac#audio=opus"
+_BRIDGE_SRC = "http://192.0.2.10:40020"
 
 
 class _Ctx:
