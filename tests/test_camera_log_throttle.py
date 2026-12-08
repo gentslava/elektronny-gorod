@@ -391,3 +391,46 @@ async def test_go2rtc_auth_refusal_keeps_credentials_advice(
     assert all(WORKING_STREAM_URL not in r.getMessage() for r in caplog.records)
 
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_go2rtc_auth_refusal_advice_survives_reconcile_after_refresh(
+    hass: HomeAssistant, mock_api_broken_camera, caplog
+):
+    """Совет про учётные данные — по исходу самого refresh, а не общего статуса.
+
+    `async_refresh` ждёт задачу через `shield`, и камера просыпается только на
+    следующей итерации loop. В этот промежуток `async_reconcile` без
+    refresh (старт менеджера, смена политики) перезаписывает общий статус
+    камеры по снимку go2rtc: потока нет — `missing`. Отказ go2rtc в
+    авторизации не должен превращаться в обычный fallback без совета.
+    """
+    entry, cam, manager = await _setup_go2rtc_camera(hass)
+    manager.client.async_patch_stream = AsyncMock(
+        side_effect=Go2RtcRequestError("patch", "http_401")
+    )
+    manager.client.async_list_streams = AsyncMock(return_value={})
+    manager.client.async_list_preloads = AsyncMock(return_value=set())
+    refresh = manager.async_refresh
+
+    async def _refresh_then_reconcile(camera_id: str, reason: str):
+        result = await refresh(camera_id, reason)
+        await manager.async_reconcile(refresh_missing=False)
+        return result
+
+    manager.async_refresh = _refresh_then_reconcile
+    caplog.set_level(logging.DEBUG, logger="custom_components.elektronny_gorod")
+    caplog.clear()
+
+    url = await cam.stream_source()
+    await hass.async_block_till_done()
+
+    assert url == WORKING_STREAM_URL
+    assert manager.camera_state(cam._id).status == "missing"
+    records = _fallback_records(caplog)
+    assert len(records) == 1
+    assert records[0].levelno == logging.ERROR
+    assert "patch_http_401" in records[0].getMessage()
+    assert "go2rtc_username" in records[0].getMessage()
+    assert all(WORKING_STREAM_URL not in r.getMessage() for r in caplog.records)
+
+    assert await hass.config_entries.async_unload(entry.entry_id)

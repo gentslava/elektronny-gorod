@@ -717,13 +717,16 @@ class ElektronnyGorodCamera(
         if result is None:
             return stream_url
         if not result.proxied:
-            self._log_go2rtc_fallback()
+            self._log_go2rtc_fallback(result.status)
             return stream_url
         self._consecutive_fallback_count = 0
         return stream_url
 
-    def _log_go2rtc_fallback(self) -> None:
+    def _log_go2rtc_fallback(self, status: str | None) -> None:
         """Записать в журнал, почему камера получила прямой URL оператора.
+
+        `status` — исход этого refresh из его результата. Общий статус камеры
+        в менеджере к моменту записи может уже перезаписать reconcile.
 
         Совет про учётные данные — только на отказ go2rtc в авторизации:
         go2rtc отвечает 401 на неверный Basic auth. Остальные исходы
@@ -732,13 +735,7 @@ class ElektronnyGorodCamera(
         снова и снова: одна строка WARNING на серию, дальше DEBUG до потока
         через go2rtc (A-155).
         """
-        # Вызывается только с менеджером (результат refresh есть только у
-        # него); анализатор этого не видит.
-        state = self._stream_manager.camera_state(  # pyright: ignore[reportOptionalMemberAccess]
-            self._id
-        )
-        status = state.status if state is not None else "unknown"
-        if status.endswith("_http_401"):
+        if status is not None and status.endswith("_http_401"):
             LOGGER.error(
                 "Camera %s (%s): go2rtc отказал в авторизации (%s); fallback "
                 "на прямой URL оператора. Проверь go2rtc_username/password в "

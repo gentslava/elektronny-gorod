@@ -76,10 +76,17 @@ def _go2rtc_error_status(prefix: str, err: Exception) -> str:
 
 @dataclass(frozen=True)
 class StreamRefreshResult:
-    """Transient refresh result returned to an HA or background caller."""
+    """Transient refresh result returned to an HA or background caller.
+
+    `status` — sanitized failure status this refresh recorded when it fell
+    back (`proxied=False`); `None` for proxied results. Callers read it here,
+    not from `camera_state()`: a reconcile can overwrite the shared status
+    before an awaiting caller resumes.
+    """
 
     url: str | None
     proxied: bool
+    status: str | None = None
 
 
 @dataclass
@@ -563,7 +570,7 @@ class CameraStreamManager:
             if (
                 source_url := await self._fetch_operator_source(state, camera_id)
             ) is None:
-                return StreamRefreshResult(url=None, proxied=False)
+                return self._fallback_result(state, None)
 
             publishable = self._is_refresh_allowed(camera_id, reason)
             state.eligible = self.is_camera_eligible(camera_id)
@@ -573,7 +580,7 @@ class CameraStreamManager:
                 return self._mark_refresh_excluded(state)
 
             if not await self._async_patch_source(state, source_url):
-                return StreamRefreshResult(url=source_url, proxied=False)
+                return self._fallback_result(state, source_url)
 
             state.eligible = self.is_camera_eligible(camera_id)
             if reason in BACKGROUND_REFRESH_REASONS and not state.eligible:
@@ -582,7 +589,7 @@ class CameraStreamManager:
                 return self._proxied_result(state)
 
             if not await self._async_ensure_refresh_preload(state, reason):
-                return StreamRefreshResult(url=source_url, proxied=False)
+                return self._fallback_result(state, source_url)
 
             self._finalize_refresh_success(state, camera_id)
             return self._proxied_result(state)
@@ -683,6 +690,21 @@ class CameraStreamManager:
                 self._preload_tasks.pop(cam, None)
 
         task.add_done_callback(_forget)
+
+    @staticmethod
+    def _fallback_result(
+        state: ManagedCameraState, source_url: str | None
+    ) -> StreamRefreshResult:
+        """Return the direct operator URL with the failure status just recorded.
+
+        Возврат синхронен с `_record_failure` этого refresh, поэтому статус
+        принадлежит ему, а не следующему писателю общего состояния.
+        """
+        return StreamRefreshResult(
+            url=source_url,
+            proxied=False,
+            status=state.status,
+        )
 
     def _proxied_result(self, state: ManagedCameraState) -> StreamRefreshResult:
         """Return the stable credential-aware URL without persisting it."""
