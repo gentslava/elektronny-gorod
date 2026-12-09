@@ -5,6 +5,7 @@
 // Чистая логика gate-решения вынесена в shouldAutoStartMic (юнит-тест).
 
 import { errorText, isConnectionLost } from "../util/ha-ws.js";
+import { sameCommand, UPLINK_COMMAND, type WsCommand } from "./ws-command.js";
 
 export type MicPermission = "granted" | "denied" | "prompt" | "unknown";
 
@@ -61,6 +62,8 @@ interface UplinkSub {
   handlerId: number;
   sampleRate: number;
   socket: WebSocket;
+  /** Команда, которой зарегистрирован handler: другая команда — другая подписка. */
+  command: WsCommand;
 }
 
 interface AudioCtxRefs {
@@ -141,7 +144,14 @@ export class MicController {
   constructor(
     private readonly _getConn: () => HaConn | undefined,
     private readonly _onChange: () => void = () => {},
+    private _command: WsCommand = UPLINK_COMMAND,
   ) {}
+
+  /** Сменить WS-команду подписки; следующий кадр подпишется заново, даже на том же сокете. */
+  public setCommand(command: WsCommand): void {
+    this._command = command;
+    if (this._sub && !sameCommand(this._sub.command, command)) this._sub = undefined;
+  }
 
   /** Разрешал ли пользователь микрофон на этом origin ранее (persistent). */
   public hasGrantedBefore(): boolean {
@@ -315,7 +325,8 @@ export class MicController {
   /** Подписка, годная для текущего сокета соединения, иначе `undefined`. */
   private _validSub(conn: HaConn, sampleRate: number): UplinkSub | undefined {
     const sub = this._sub;
-    if (!sub || !conn.socket || sub.socket !== conn.socket || sub.sampleRate !== sampleRate) {
+    if (!sub || !conn.socket || sub.socket !== conn.socket || sub.sampleRate !== sampleRate
+      || !sameCommand(sub.command, this._command)) {
       return undefined;
     }
     return sub;
@@ -323,16 +334,17 @@ export class MicController {
 
   /** Зарегистрировать binary-handler на текущем соединении (одна подписка за раз). */
   private _subscribe(conn: HaConn, sampleRate: number): Promise<UplinkSub> {
+    const command = this._command;
     const pending = (async (): Promise<UplinkSub> => {
       try {
         const res = (await conn.sendMessagePromise({
-          type: "elektronny_gorod/intercom_uplink",
+          ...command,
           sample_rate: sampleRate,
         })) as { handler_id: number };
         // Сокет берём ПОСЛЕ ответа: результат доставил именно он (hajs отвергает
         // команды, оставшиеся в полёте при разрыве, а сокет меняется только
         // отдельным событием переподключения — не между ответом и продолжением).
-        const sub = { handlerId: res.handler_id, sampleRate, socket: conn.socket! };
+        const sub = { handlerId: res.handler_id, sampleRate, socket: conn.socket!, command };
         this._sub = sub;
         this._emit("ul_sub");
         return sub;

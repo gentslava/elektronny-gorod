@@ -1,4 +1,5 @@
 import { errorCode, errorText, isConnectionLost } from "../util/ha-ws.js";
+import { DOWNLINK_COMMAND, type WsCommand } from "./ws-command.js";
 
 /** Частота downlink: подписка `elektronny_gorod/intercom_downlink`
 // → события с G.711 μ-law (base64) → декод → Web Audio. Не зависит от видеоплеера:
@@ -225,7 +226,13 @@ export class DownlinkPlayer {
   constructor(
     private readonly _getConn: () => HaConn | undefined,
     private readonly _onChange: () => void = () => {},
+    private _command: WsCommand = DOWNLINK_COMMAND,
   ) {}
+
+  /** Сменить WS-команду подписки (только вне `engaged`: живая подписка её не меняет). */
+  public setCommand(command: WsCommand): void {
+    this._command = command;
+  }
 
   public get engaged(): boolean {
     return this.active || this._starting !== undefined;
@@ -396,7 +403,7 @@ export class DownlinkPlayer {
   private async _subscribe(conn: HaConn, run: object): Promise<void> {
     const unsub = await conn.subscribeMessage<DownlinkEvent>(
       (ev) => this._onEvent(ev, run),
-      { type: "elektronny_gorod/intercom_downlink" },
+      this._command,
       // Переподписку на новом сокете ведём сами — одна подписка на соединение.
       { resubscribe: false },
     );

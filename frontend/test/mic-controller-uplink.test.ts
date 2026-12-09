@@ -401,3 +401,65 @@ describe("MicController: один владелец запуска захвата
     });
   });
 });
+
+describe("MicController: WS-команда подписки параметризуется (учебный вызов)", () => {
+  let conn: FakeConn;
+  let mic: MicController;
+  const T1 = { type: "elektronny_gorod/test_call/guest_mic", test_call_id: "t1" };
+  const T2 = { type: "elektronny_gorod/test_call/guest_mic", test_call_id: "t2" };
+
+  beforeEach(() => {
+    FakeWorkletNode.last = undefined;
+    vi.stubGlobal("navigator", {
+      mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop: () => {} }] }) },
+    });
+    vi.stubGlobal("window", { AudioContext: FakeAudioContext, isSecureContext: true });
+    vi.stubGlobal("AudioWorkletNode", FakeWorkletNode);
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:worklet");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    conn = new FakeConn();
+    mic = new MicController(() => conn as never);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("default uplink subscribe message is unchanged", async () => {
+    await mic.start();
+    expect(conn.subscribes[0].msg).toEqual({ type: "elektronny_gorod/intercom_uplink", sample_rate: 48000 });
+  });
+
+  it("custom command carries its params", async () => {
+    mic.setCommand(T1);
+    await mic.start();
+    expect(conn.subscribes[0].msg).toEqual({ ...T1, sample_rate: 48000 });
+  });
+
+  it("second test call on the same socket subscribes again", async () => {
+    conn.replies = [1, 2];
+    mic.setCommand(T1);
+    await mic.start();
+    mic.stop();
+    mic.setCommand(T2);
+    await mic.start();
+    emitFrame();
+
+    expect(conn.subscribes).toHaveLength(2);
+    expect(conn.subscribes[1].msg).toEqual({ ...T2, sample_rate: 48000 });
+    expect(conn.socket!.sent).toHaveLength(1);
+    expect(conn.socket!.sent[0][0]).toBe(2);
+  });
+
+  it("same command keeps the subscription", async () => {
+    mic.setCommand(T1);
+    await mic.start();
+    mic.stop();
+    mic.setCommand({ ...T1 });
+    await mic.start();
+    emitFrame();
+    expect(conn.subscribes).toHaveLength(1);
+    expect(conn.socket!.sent).toHaveLength(1);
+  });
+});

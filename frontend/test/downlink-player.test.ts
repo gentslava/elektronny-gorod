@@ -722,3 +722,34 @@ describe("DownlinkPlayer", () => {
     });
   });
 });
+
+describe("DownlinkPlayer: WS-команда подписки параметризуется (учебный вызов)", () => {
+  beforeEach(() => {
+    FakeAudioContext.all = [];
+    FakeAudioContext.allowResume = true;
+    FakeAudioContext.nativeRate = true;
+    vi.stubGlobal("window", { AudioContext: FakeAudioContext });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("default downlink subscribe message is unchanged", async () => {
+    const conn = new FakeConn();
+    const player = new DownlinkPlayer(() => conn as never);
+    await player.start();
+    expect(conn.subs[0].msg).toEqual({ type: "elektronny_gorod/intercom_downlink" });
+    expect(conn.subs[0].options).toEqual({ resubscribe: false });
+  });
+
+  it("custom downlink command is sent as is", async () => {
+    const conn = new FakeConn();
+    const player = new DownlinkPlayer(() => conn as never);
+    const cmd = { type: "elektronny_gorod/test_call/guest_audio", test_call_id: "t1" };
+    player.setCommand(cmd);
+    await player.start();
+    expect(conn.subs[0].msg).toEqual(cmd);
+    expect(conn.subs[0].options).toEqual({ resubscribe: false });
+  });
+});
