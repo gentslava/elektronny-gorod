@@ -16,8 +16,11 @@
 🔴 Call-ID binding (call-answer-model.md §6.5): держим/отвечаем только на активный
 вызов в окне `CallInvalidated`. Один held/активный вызов за раз (фикс-порты).
 
-Downlink-вывод звука гостя: на `accept` поднимаем `AudioBridge`,
-`on_downlink` кормит мост → карта. go2rtc нет/не поднялся — degrade на счётчик кадров.
+Downlink-вывод звука гостя (ADR-0018): каждый G.711-кадр от домофона расходится
+по списку независимых приёмников (`add_downlink_sink`). Первый ставит ответ:
+`AudioBridge` (AAC-дорожка стрима вызова в go2rtc) или, если go2rtc нет/мост не
+поднялся, счётчик кадров. Остальные подключаются на время разговора: подписчики
+WS-команды `intercom_downlink` (карточка вызова), в будущем — другие выходы.
 go2rtc-стрим вызова собирает camera-сущность (рефреш-на-открытии, ADR-0012 C).
 """
 from __future__ import annotations
@@ -61,6 +64,9 @@ _MINT_TIMEOUT_SEC = 8.0
 CALL_STREAM_NAME = "eg_intercom_call"
 # Домофон оператора шлёт PCMU(0) (live-доказано: «PT=0 PCMU»). Мост — под него.
 _DOWNLINK_PT = 0
+# Кодек downlink-кадров для внешних приёмников (WS-подписчики, ADR-0018): 8 кГц,
+# 1 байт = 1 отсчёт. Следует за `_DOWNLINK_PT`.
+DOWNLINK_CODEC = "PCMU"
 
 # Событие шины: состояние SIP-разговора (start/end). UI ведёт экран по нему. На end
 # (BYE/CANCEL/hangup) — active=false → input_boolean off + чистка хелпера (dismiss).
@@ -87,6 +93,16 @@ class Go2RtcConfig:
     base_url: str
     headers: dict
     rtsp_host: str
+
+
+@dataclass(eq=False, slots=True)
+class _DownlinkSink:
+    """Приёмник downlink-кадров на время разговора (ADR-0018).
+
+    `feed` — G.711-кадр гостя; `on_end` — разговор окончен, приёмник снят."""
+
+    feed: Callable[[bytes], None]
+    on_end: Callable[[], None] | None = None
 
 
 @dataclass
@@ -137,6 +153,9 @@ class DoorbellCallController:
         # а звонок другой панели во время ответа игнорируется.
         self._manager: SipManager | None = None
         self._bridge: AudioBridge | None = None
+        # Приёмники downlink текущего разговора (ADR-0018): мост/счётчик ставит
+        # ответ, WS-подписчики добавляются и снимаются сами. Пусто вне разговора.
+        self._downlink_sinks: list[_DownlinkSink] = []
         # Uplink-микрофон (Phase C, ADR-0013): WS-транспорт кормит sink через
         # feed_uplink; SipManager.uplink_provider (=_pull_uplink) тянет next_frame
         # каждые 20мс. None вне активного вызова → uplink = тишина-keepalive.
@@ -422,9 +441,10 @@ class DoorbellCallController:
             # непубликованного моста без remote DELETE, sink, принадлежащий held-менеджер)
             # и выводим фазу из `connecting` (P1-1 / A-122, `_fail_answer`).
             try:
-                bridge, on_downlink = await self._setup_audio_bridge(call)
+                bridge = await self._setup_audio_bridge(call)
                 if held_manager is not None:
-                    ok = await held_manager.accept(on_downlink=on_downlink)  # быстрый путь
+                    # быстрый путь
+                    ok = await held_manager.accept(on_downlink=self._dispatch_downlink)
                 else:
                     # Fallback: held не поднялся → register-on-answer (приём не регрессирует).
                     manager = SipManager(
@@ -435,7 +455,7 @@ class DoorbellCallController:
                     )
                     ok = await manager.async_answer(
                         lambda: self._mint(call),
-                        on_downlink=on_downlink,
+                        on_downlink=self._dispatch_downlink,
                         fcm_call_id=call.call_id,
                     )
                     if ok:
@@ -785,19 +805,27 @@ class DoorbellCallController:
         return cam_id, self._bridge
 
     # ---- аудио-мост downlink ----
-    async def _setup_audio_bridge(
-        self, call: ActiveCall,
-    ) -> tuple[AudioBridge | None, Callable[[bytes], None]]:
-        """Поднять аудио-мост. Возвращает (bridge|None, on_downlink).
+    async def _setup_audio_bridge(self, call: ActiveCall) -> AudioBridge | None:
+        """Поднять аудио-мост и первый приёмник downlink. Возвращает bridge|None.
 
+        Первый приёмник — мост, а без него — счётчик кадров (degrade). WS-подписчики
+        (ADR-0018) подключаются к тому же списку и слышат гостя и без моста.
         go2rtc-стрим вызова НЕ создаётся здесь — это делает camera-сущность
         при открытии экрана (рефреш-на-открытии, ADR-0012 C)."""
         # Uplink-микрофон: sink на тот же PT, что downlink-мост (домофон — PCMU).
-        # WS-транспорт начнёт кормить его через feed_uplink, как только карта
-        # включит микрофон; до этого uplink — тишина-keepalive (next_frame → None).
+        # Источник кадров не привязан к карточке: всё, что зовёт feed_uplink
+        # (сейчас WS-микрофон), говорит в дверь; до этого — тишина-keepalive.
         self._uplink_sink = UplinkSink(_DOWNLINK_PT)
+        bridge = await self._start_bridge()
+        self._downlink_sinks = [
+            _DownlinkSink(bridge.feed_downlink if bridge is not None else self._on_downlink)
+        ]
+        return bridge
+
+    async def _start_bridge(self) -> AudioBridge | None:
+        """Мост downlink → AAC для go2rtc, или None (go2rtc не настроен / не поднялся)."""
         if self._go2rtc is None:
-            return None, self._on_downlink  # go2rtc не настроен → счётчик (degrade)
+            return None  # go2rtc не настроен → счётчик (degrade)
         loop = asyncio.get_running_loop()
         host_ip = await loop.run_in_executor(None, detect_lan_ip)
         bridge = AudioBridge(host_ip, _DOWNLINK_PT)
@@ -810,12 +838,12 @@ class DoorbellCallController:
                 type(err).__name__, err,
             )
             await bridge.stop()
-            return None, self._on_downlink
+            return None
         except BaseException:
             await bridge.stop()
             raise
         LOGGER.info("Аудио-мост поднят (стрим вызова соберёт camera.intercom_call)")
-        return bridge, bridge.feed_downlink
+        return bridge
 
     async def _rollback_aborted_answer(
         self, bridge: AudioBridge | None, held_manager: SipManager | None,
@@ -872,10 +900,21 @@ class DoorbellCallController:
 
     @callback
     def _clear_uplink_sink(self) -> None:
-        """Снять uplink-sink на teardown вызова (clear буфера + None)."""
+        """Снять аудио разговора на teardown вызова: uplink-sink и приёмники downlink.
+
+        Uplink — clear буфера + None. Приёмники downlink получают `on_end` (WS-подписчик
+        шлёт карточке финальное событие) и снимаются: следующий вызов их не наследует."""
         if self._uplink_sink is not None:
             self._uplink_sink.clear()
             self._uplink_sink = None
+        sinks, self._downlink_sinks = self._downlink_sinks, []
+        for sink in sinks:
+            if sink.on_end is None:
+                continue
+            try:
+                sink.on_end()
+            except Exception:  # noqa: BLE001 — сбой одного приёмника не мешает teardown
+                LOGGER.debug("SIP downlink: приёмник упал на конце разговора", exc_info=True)
 
     @callback
     def feed_uplink(self, pcm: bytes, sample_rate: int) -> None:
@@ -886,6 +925,40 @@ class DoorbellCallController:
         завершиться, пока браузер дослал буфер)."""
         if self._uplink_sink is not None:
             self._uplink_sink.feed(pcm, sample_rate)
+
+    # ---- приёмники downlink (ADR-0018) ----
+    @callback
+    def add_downlink_sink(
+        self,
+        feed: Callable[[bytes], None],
+        on_end: Callable[[], None] | None = None,
+    ) -> Callable[[], None]:
+        """Подключить приёмник downlink к текущему разговору. Возвращает снятие.
+
+        Снятие идемпотентно: приёмник, уже снятый концом разговора, не трогается.
+        Зовущий отвечает за то, что разговор идёт (WS-команда проверяет это до
+        подписки); подключённый вне разговора приёмник снимется на его конце."""
+        sink = _DownlinkSink(feed, on_end)
+        self._downlink_sinks.append(sink)
+
+        @callback
+        def _remove() -> None:
+            if sink in self._downlink_sinks:
+                self._downlink_sinks.remove(sink)
+
+        return _remove
+
+    @callback
+    def _dispatch_downlink(self, frame: bytes) -> None:
+        """on_downlink для SipManager: кадр гостя → каждому приёмнику разговора.
+
+        Приёмники независимы: исключение одного не лишает кадра остальных и не
+        роняет приём RTP. Снимок списка — приёмник может сняться из `feed`."""
+        for sink in tuple(self._downlink_sinks):
+            try:
+                sink.feed(frame)
+            except Exception:  # noqa: BLE001 — один приёмник не глушит остальных
+                LOGGER.debug("SIP downlink: приёмник отбросил кадр", exc_info=True)
 
     @callback
     def _count_downlink(self, payload: bytes) -> None:

@@ -20,6 +20,19 @@ import {
   micBannerReason,
   shouldAutoStartMic,
 } from "./components/mic-controller.js";
+import { DownlinkPlayer } from "./components/downlink-player.js";
+import {
+  CallDiagnostics,
+  DIAG_LOGGER,
+  installPeerConnectionTracker,
+  peerConnectionFor,
+  streamKinds,
+  summarizeRtcStats,
+  uaSummary,
+  videoDiag,
+  videoOwner,
+} from "./components/call-diagnostics.js";
+import { findVideos } from "./components/call-video.js";
 import { isCoarsePointer, type OpenAction, resolveOpenAction } from "./util/open-action.js";
 import { egTokens, statusColor } from "./theme/tokens.js";
 import { type Lang, langOf, t } from "./i18n.js";
@@ -58,7 +71,19 @@ interface CardConfig {
   idle_text?: string;
   /** "compact" — одна строка (мини-превью + имя/статус + быстрые кнопки). */
   layout?: "compact" | "full";
+  /** Снимки звонка в журнал HA (по умолчанию включено; `false` — выключить). */
+  diagnostics?: boolean;
 }
+
+interface HaConnEvents {
+  addEventListener?: (ev: string, cb: () => void) => void;
+  removeEventListener?: (ev: string, cb: () => void) => void;
+}
+
+/** Ждать getStats не дольше, мс: снимок не должен застревать. */
+const DIAG_STATS_TIMEOUT_MS = 500;
+/** События `<video>`, которые пишутся в диагностику звонка. */
+const DIAG_VIDEO_EVENTS = ["pause", "playing", "waiting", "stalled", "error", "emptied"];
 
 type OpenStatus = "idle" | "opening" | "opened" | "error";
 
@@ -77,9 +102,12 @@ export class EgIntercomCallCard extends LitElement {
   @property({ attribute: false }) public hass?: HassLike;
 
   @state() private _config: CardConfig = {};
+  /** Голос гостя выключен пользователем (кнопка «Звук»); видео всегда без звука. */
   @state() private _muted = false;
-  /** Автоплей со звуком заблокирован (auto-разворот без жеста) → CTA/тап снимают. */
+  /** Браузер не дал запустить голос гостя без жеста (ответ не отсюда) → CTA/тап будят. */
   @state() private _audioBlocked = false;
+  /** Компактный превью: видео реально идёт (сторож eg-call-video). */
+  @state() private _compactVideoLive = false;
   @state() private _micActive = false;
   @state() private _micPerm: MicPermission = "unknown";
   @state() private _openStatus: OpenStatus = "idle";
@@ -96,6 +124,10 @@ export class EgIntercomCallCard extends LitElement {
   private _doorbells: DoorbellCfg[] = [];
   private _openAction: OpenAction = "hold";
   private _prevKey = ""; // "<call_state>|<phase>" активного домофона — для детекта переходов
+  /** Карточку отсоединяли: при возврате согласовать звук, таймеры и диагностику с фазой. */
+  private _detached = false;
+  /** Поколение входа в разговор: выход из него и отсоединение отменяют продолжение `_enterActive`. */
+  private _activeGen = 0;
   private _tick?: number;
   private _errHide?: number;
   private _openReset?: number;
@@ -104,7 +136,22 @@ export class EgIntercomCallCard extends LitElement {
   private readonly _mic = new MicController(
     () => this.hass?.connection as never,
     () => {
-      this._micActive = this._mic.active;
+      this._micActive = this._mic.engaged;
+      this.requestUpdate();
+    },
+  );
+  // Диагностика звонка (ADR-0018): снимки в журнал HA, пока идёт вызов.
+  private readonly _diag = new CallDiagnostics(
+    () => this._collectDiag(),
+    (message) => this.hass?.callService("system_log", "write", { message, level: "info", logger: DIAG_LOGGER }),
+  );
+  private readonly _diagVideos = new WeakSet<HTMLVideoElement>();
+  private _diagConn?: HaConnEvents;
+  // Голос гостя по HA-WS (ADR-0018): не зависит от видеоплеера.
+  private readonly _downlink = new DownlinkPlayer(
+    () => this.hass?.connection as never,
+    () => {
+      this._audioBlocked = this._downlink.blocked;
       this.requestUpdate();
     },
   );
@@ -119,6 +166,12 @@ export class EgIntercomCallCard extends LitElement {
     }
     this._config = config;
     this._doorbells = list;
+    if (config.diagnostics === false) {
+      // Выключили посреди звонка — запись прекращается сразу, без последнего снимка.
+      this._diagStop("", false);
+    } else if (typeof window !== "undefined") {
+      installPeerConnectionTracker();
+    }
     this._openAction = resolveOpenAction(config.open_action, isCoarsePointer());
   }
 
@@ -130,9 +183,27 @@ export class EgIntercomCallCard extends LitElement {
     return { camera: "", doorbells: [{ call_state: "", doorbell_camera: "", lock: "" }] };
   }
 
+  /**
+   * HA (`hui-card`, `hui-conditional-base`) скрывает карточку `removeChild` и
+   * показывает тот же элемент `appendChild`. На отсоединении звук, микрофон и
+   * диагностика снимаются; на возврате — поднимаются заново по текущей фазе.
+   */
+  public override connectedCallback(): void {
+    super.connectedCallback();
+    if (!this._detached) return;
+    this._detached = false;
+    if (this._endedEntity) this._clearEnded(); // таймер удержания «завершён» снят при уходе
+    this._prevKey = "";
+    this._syncPhase(true);
+  }
+
   public override disconnectedCallback(): void {
     super.disconnectedCallback();
+    this._detached = true;
+    this._activeGen++; // недождавшийся вход в разговор не запустит микрофон у снятой карточки
+    this._diagStop("card_removed");
     this._mic.stop();
+    this._downlink.dispose();
     this._stopTick();
     if (this._errHide) clearTimeout(this._errHide);
     if (this._openReset) clearTimeout(this._openReset);
@@ -200,8 +271,8 @@ export class EgIntercomCallCard extends LitElement {
       if (this._errDismissed.has(d.call_state) && ph !== "error") {
         this._errDismissed.delete(d.call_state);
       }
-      // живой звонок → ended: подержать экран «Вызов завершён»
-      if (ph === "ended" && prev !== undefined && LIVE_PHASES.has(prev) && prev !== "error") {
+      // живой звонок → ended: подержать экран «Вызов завершён» (скрытой карточке — незачем)
+      if (ph === "ended" && prev !== undefined && LIVE_PHASES.has(prev) && prev !== "error" && !this._detached) {
         this._enterEnded(d);
       }
       // удерживаемый ended снова ожил → снять удержание
@@ -209,11 +280,19 @@ export class EgIntercomCallCard extends LitElement {
         this._clearEnded();
       }
     }
+    // Скрытой карточке HA (`hui-card`) продолжает присваивать hass. Переходы фаз
+    // ресурсов у неё не поднимают: звук, микрофон, таймеры и диагностику согласует
+    // connectedCallback по фазе на момент показа.
+    if (!this._detached) this._syncPhase(false);
+  }
+
+  /** Фаза сменилась (или карточку вернули, `resume`) — согласовать звук и таймеры. */
+  private _syncPhase(resume: boolean): void {
     const a = this._active;
     const key = a ? `${a.call_state}|${this._phase}` : "idle";
     if (key !== this._prevKey) {
-      this._onPhase(this._phase, a);
       this._prevKey = key;
+      this._onPhase(this._phase, a, resume);
     }
   }
 
@@ -242,9 +321,12 @@ export class EgIntercomCallCard extends LitElement {
     return this._mmss(Math.max(0, Math.floor((Date.now() - start) / 1000)));
   }
 
-  private _onPhase(phase: CallPhase, active: DoorbellCfg | undefined): void {
+  private _onPhase(phase: CallPhase, active: DoorbellCfg | undefined, resume = false): void {
+    if (phase === "active") this._diagStart("phase_active");
+    else if (phase === "connecting") this._diagEvent("phase_connecting");
+    else if (phase !== "ringing") this._diagStop(`phase_${phase}`);
     if (phase === "active") {
-      void this._enterActive();
+      void this._enterActive(resume);
     } else if (phase === "ringing") {
       this._ringingSince = Date.now();
       this._startTick(); // тикаем для отсчёта окна ответа
@@ -259,43 +341,48 @@ export class EgIntercomCallCard extends LitElement {
     }
   }
 
-  private async _enterActive(): Promise<void> {
-    this._muted = false; // пытаемся со звуком; снять блок автоплея — тап по видео/CTA (жест)
-    // Автоплей со звуком разрешён только после user-жеста. Приняли тапом → звук ок;
-    // auto-разворот (kiosk-панель, без тапа) → браузер блокирует → показываем CTA.
-    this._audioBlocked = this._detectAudioBlocked();
+  /** Вход в разговор. `resume` — карточку вернули посреди разговора: выбор «Звук» сохраняется. */
+  private async _enterActive(resume = false): Promise<void> {
+    const gen = ++this._activeGen;
+    // Продолжение после await годно, только пока это тот же вход в разговор у
+    // присоединённой карточки: иначе микрофон запустился бы у снятого элемента.
+    const current = (): boolean => gen === this._activeGen && this.isConnected && this._phase === "active";
+    if (!resume) this._muted = false;
+    // Голос гостя — отдельной подпиской, а не из видео. Компактный превью молчит,
+    // как и раньше: рядом обычно полная карточка, двойной звук не нужен.
+    if (this._config.layout !== "compact") {
+      this._downlink.setMuted(this._muted);
+      void this._downlink.start();
+    }
     this._startTick();
     if (this._config.mic === false) return; // микрофон отключён конфигом — не захватываем (privacy)
     this._micPerm = await this._mic.queryPermission();
-    // фаза могла смениться за время await (active → ended/idle) — не стартуем мик задним числом
-    if (this._phase !== "active") return;
+    if (!current()) return;
     const autoStart =
       this._config.mic_autostart !== false
       && shouldAutoStartMic(this._micPerm, this._mic.secure, this._mic.hasGrantedBefore());
     if (autoStart) {
       await this._mic.start();
+      if (!current()) return;
       // permission-статус мог стать «granted» после успешного захвата — обновим
       // для корректного скрытия баннера/индикатора.
       this._micPerm = await this._mic.queryPermission();
     }
   }
 
-  /** Эвристика блокировки автоплея-со-звуком: не было ли user-активации на странице. */
-  private _detectAudioBlocked(): boolean {
-    const ua = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation;
-    return ua ? !ua.hasBeenActive : false;
-  }
-
   private _exitActive(): void {
+    this._activeGen++;
     this._mic.stop();
+    this._downlink.stop();
     this._stopTick();
     this._audioBlocked = false;
   }
 
-  /** Снять mute (тап по видео / CTA / кнопка «Звук выкл.»). */
+  /** Включить голос гостя (тап по видео / CTA / кнопка «Звук выкл.») — это жест. */
   private _unmute = (): void => {
+    this._downlink.prime();
     this._muted = false;
-    this._audioBlocked = false;
+    this._downlink.setMuted(false);
   };
 
   private _startTick(): void {
@@ -323,19 +410,27 @@ export class EgIntercomCallCard extends LitElement {
 
   // ---- действия (answer/hangup — глобальные сервисы; контроллер резолвит активный вызов) ----
   private _answer = (): void => {
+    // Жест «Ответить» — единственный надёжный момент разбудить звук (iOS/Android
+    // WebView): голос гостя придёт позже, уже вне жеста.
+    if (this._config.layout !== "compact") this._downlink.prime();
+    this._diagStart("answer_tap");
     void this.hass?.callService("elektronny_gorod", "answer");
   };
 
   private _hangup = (): void => {
+    this._diagEvent("hangup_tap");
     void this.hass?.callService("elektronny_gorod", "hangup");
   };
 
   private _toggleMute = (): void => {
+    this._downlink.prime();
     this._muted = !this._muted;
+    this._downlink.setMuted(this._muted);
   };
 
   private _toggleMic = async (): Promise<void> => {
-    if (this._mic.active) {
+    // Запуск в полёте — тоже «включён»: второй тап выключает, а не запускает второй захват.
+    if (this._mic.engaged) {
       this._mic.stop();
     } else {
       await this._mic.start();
@@ -367,7 +462,7 @@ export class EgIntercomCallCard extends LitElement {
 
   /** Повторить (error/connection_lost) — уточняется в Slice 4. */
   private _retry = (): void => {
-    void this.hass?.callService("elektronny_gorod", "answer");
+    this._answer();
   };
 
   private _timerText(): string {
@@ -442,12 +537,13 @@ export class EgIntercomCallCard extends LitElement {
               .hass=${this.hass}
               .uiLang=${this._lang}
               .entity=${cam}
-              .muted=${this._muted || this._audioBlocked}
               .live=${stageState === "live"}
               .soundOff=${phase === "active" && this._muted && !this._audioBlocked}
               .stageState=${stageState}
               .audioBlocked=${this._audioBlocked}
               @unmute=${this._unmute}
+              @video-live=${this._onDiagVideoLive}
+              @video-diag=${this._onDiagVideo}
             ></eg-call-stage>
           </div>
           <div class="controls">
@@ -546,9 +642,16 @@ export class EgIntercomCallCard extends LitElement {
       <ha-card class="compact phase-${phase}">
         <div class="cx-thumb">
           ${mountsPlayer(stageState)
-            ? html`<eg-call-video .hass=${this.hass} .entity=${cam} .muted=${true}></eg-call-video>`
+            ? html`<eg-call-video
+                .hass=${this.hass}
+                .entity=${cam}
+                @video-live=${this._onCompactVideoLive}
+                @video-diag=${this._onDiagVideo}
+              ></eg-call-video>`
             : nothing}
-          ${stageState === "live" ? html`<span class="cx-live">LIVE</span>` : nothing}
+          ${stageState === "live" && this._compactVideoLive
+            ? html`<span class="cx-live">LIVE</span>`
+            : nothing}
         </div>
         <div class="cx-info">
           <span class="cx-name" title=${this._intercomName}>${this._intercomName}</span>
@@ -565,6 +668,102 @@ export class EgIntercomCallCard extends LitElement {
         </div>
       </ha-card>
     `;
+  }
+
+  private _onCompactVideoLive = (e: CustomEvent<{ live: boolean }>): void => {
+    this._compactVideoLive = e.detail.live;
+    this._onDiagVideoLive(e);
+  };
+
+  // ---- диагностика звонка (ADR-0018) ----
+  private get _diagEnabled(): boolean {
+    return this._config.diagnostics !== false;
+  }
+
+  private _diagStart(event: string): void {
+    if (!this._diagEnabled) return;
+    if (!this._diag.running) {
+      this._downlink.onEvent = (n) => this._diagEvent(n);
+      this._mic.onEvent = (n) => this._diagEvent(n);
+      const conn = this.hass?.connection as HaConnEvents | undefined;
+      conn?.addEventListener?.("ready", this._onDiagWsReady);
+      conn?.addEventListener?.("disconnected", this._onDiagWsDisconnected);
+      this._diagConn = conn;
+      document.addEventListener("visibilitychange", this._onDiagVisibility);
+      window.addEventListener("pagehide", this._onDiagPageHide);
+    }
+    this._diag.start(event);
+  }
+
+  private _diagEvent(event: string): void {
+    if (this._diagEnabled) this._diag.event(event);
+  }
+
+  /** Конец диагностики: `final` — с последним снимком, иначе (опцию выключили) — сразу тишина. */
+  private _diagStop(event: string, final = true): void {
+    // Выключение опции гасит и снимок, который ещё собирается после stop():
+    // cancel() меняет эпоху записи независимо от того, идёт ли репортёр.
+    if (!final) this._diag.cancel();
+    else if (this._diag.running) this._diag.stop(event);
+    else return;
+    this._downlink.onEvent = undefined;
+    this._mic.onEvent = undefined;
+    this._diagConn?.removeEventListener?.("ready", this._onDiagWsReady);
+    this._diagConn?.removeEventListener?.("disconnected", this._onDiagWsDisconnected);
+    this._diagConn = undefined;
+    document.removeEventListener("visibilitychange", this._onDiagVisibility);
+    window.removeEventListener("pagehide", this._onDiagPageHide);
+  }
+
+  private _onDiagWsReady = (): void => this._diagEvent("ws_ready");
+  private _onDiagWsDisconnected = (): void => this._diagEvent("ws_disconnected");
+  private _onDiagVisibility = (): void => this._diagEvent(`vis_${document.visibilityState}`);
+  private _onDiagPageHide = (): void => this._diagStop("pagehide");
+
+  private _onDiagVideoLive = (e: CustomEvent<{ live: boolean }>): void => {
+    this._diagEvent(e.detail.live ? "video_live" : "video_stall");
+  };
+
+  private _onDiagVideo = (e: CustomEvent<{ name: string }>): void => {
+    this._diagEvent(e.detail.name);
+  };
+
+  /** Снимок звонка: состояния и счётчики, без адресов и идентификаторов. */
+  private async _collectDiag(): Promise<Record<string, unknown>> {
+    const root = this.shadowRoot;
+    const videos = root ? findVideos(root) : [];
+    for (const v of videos) {
+      if (this._diagVideos.has(v)) continue;
+      this._diagVideos.add(v);
+      const by = videoOwner(v);
+      for (const type of DIAG_VIDEO_EVENTS) v.addEventListener(type, () => this._diagEvent(`v_${type}_${by}`));
+    }
+    let rtc: Record<string, unknown> | undefined;
+    for (const v of videos) {
+      const pc = peerConnectionFor(v);
+      if (!pc) continue;
+      rtc = { conn: pc.connectionState, ice: pc.iceConnectionState };
+      try {
+        const report = await Promise.race([
+          pc.getStats(),
+          new Promise<undefined>((r) => setTimeout(() => r(undefined), DIAG_STATS_TIMEOUT_MS)),
+        ]);
+        if (report) Object.assign(rtc, summarizeRtcStats(report.values() as Iterable<Record<string, unknown>>));
+      } catch {
+        rtc.stats_error = true;
+      }
+      break;
+    }
+    return {
+      ph: this._phase,
+      vis: document.visibilityState,
+      ua: uaSummary(navigator.userAgent ?? ""),
+      stream: root ? streamKinds(root) : [],
+      video: videos.map(videoDiag),
+      rtc,
+      dl: this._downlink.stats(),
+      ul: this._mic.stats(),
+    };
   }
 
   private _quickAction(kind: ActionKind): TemplateResult | typeof nothing {

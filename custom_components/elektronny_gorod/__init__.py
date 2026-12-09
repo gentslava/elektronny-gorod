@@ -65,6 +65,7 @@ from .go2rtc import (
     read_go2rtc_entry_settings,
 )
 from .device import async_register_place_devices, device_place_id
+from .downlink_ws import async_register_downlink_ws_command
 from .history import HistoryManager
 from .history_ws import async_register_history_ws_command
 from .sip.call_controller import DoorbellCallController, Go2RtcConfig
@@ -243,6 +244,8 @@ async def async_setup_entry(
     # Phase C (ADR-0013): WS-команда uplink-микрофона (браузер → HA-WS → SIP)
     # + раздача Lovelace-карты микрофона статикой.
     async_register_uplink_ws_command(hass)
+    # ADR-0018: голос гостя карточке по HA-WS, независимо от видеоплеера.
+    async_register_downlink_ws_command(hass)
     await async_register_uplink_card(hass)
 
     # One-time migration: legacy state (disabled_by на entities/devices от

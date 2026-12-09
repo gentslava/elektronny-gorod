@@ -1,0 +1,529 @@
+// Голос гостя по HA-WS (ADR-0018): декод μ-law, расписание буферов, подписка,
+// привязанная к сокету соединения, и единственный владелец запуска.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+  DownlinkPlayer,
+  JITTER_DEFAULTS,
+  JitterScheduler,
+  MULAW_TABLE,
+  base64ToBytes,
+  decodeMulaw,
+  mulawToPcm16,
+  upsampleLinear,
+} from "../src/components/downlink-player.js";
+
+describe("μ-law декод", () => {
+  it("совпадает с audioop.ulaw2lin на опорных байтах", () => {
+    // Значения сняты с Python audioop.ulaw2lin(bytes([b]), 2).
+    const ref: [number, number][] = [
+      [0x00, -32124], [0x01, -31100], [0x0f, -16764], [0x10, -15996],
+      [0x7e, -8], [0x7f, 0], [0x80, 32124], [0x8f, 16764],
+      [0xf0, 120], [0xfe, 8], [0xff, 0],
+    ];
+    for (const [byte, pcm] of ref) expect(mulawToPcm16(byte)).toBe(pcm);
+  });
+
+  it("таблица симметрична и совпадает с audioop по сумме модулей", () => {
+    let sum = 0;
+    let abs = 0;
+    for (let b = 0; b < 256; b++) {
+      const v = mulawToPcm16(b);
+      sum += v;
+      abs += Math.abs(v);
+      expect(mulawToPcm16(b ^ 0x80)).toBe(0 - v);
+    }
+    expect(sum).toBe(0);
+    expect(abs).toBe(1532928); // sum(abs(ulaw2lin)) по всем 256 байтам
+  });
+
+  it("decodeMulaw нормирует в [-1, 1) через таблицу", () => {
+    const out = decodeMulaw(new Uint8Array([0x80, 0x00, 0xff]));
+    expect(Array.from(out)).toEqual([32124 / 32768, -32124 / 32768, 0]);
+    expect(MULAW_TABLE[0x80]).toBe(32124 / 32768);
+  });
+
+  it("base64 → байты", () => {
+    expect(Array.from(base64ToBytes(btoa("\x00\x7f\xff")))).toEqual([0, 0x7f, 0xff]);
+  });
+
+  it("upsampleLinear: 8 кГц → 48 кГц, длина ×6, концы на месте", () => {
+    const up = upsampleLinear(new Float32Array([0, 0.6]), 8000, 48000);
+    expect(up).toHaveLength(12);
+    expect(up[0]).toBe(0);
+    expect(up[3]).toBeCloseTo(0.3);
+    expect(up[11]).toBeCloseTo(0.6);
+  });
+});
+
+describe("JitterScheduler", () => {
+  const D = 0.04; // событие сервера — 2 кадра по 20 мс
+
+  it("первый кусок — с запасом target, дальше встык", () => {
+    const j = new JitterScheduler();
+    expect(j.schedule(10, D)).toBeCloseTo(10 + JITTER_DEFAULTS.target);
+    expect(j.schedule(10.04, D)).toBeCloseTo(10.12);
+    expect(j.schedule(10.08, D)).toBeCloseTo(10.16);
+  });
+
+  it("опоздание (запас исчерпан) — заново набираем target, без наложения в прошлое", () => {
+    const j = new JitterScheduler();
+    j.schedule(0, D); // играет 0.08..0.12
+    // Следующий кусок пришёл через 200 мс — расписание уже в прошлом.
+    expect(j.schedule(0.2, D)).toBeCloseTo(0.28);
+    expect(j.schedule(0.24, D)).toBeCloseTo(0.32);
+  });
+
+  it("разрыв потока (пауза RTP) — после паузы снова target", () => {
+    const j = new JitterScheduler();
+    j.schedule(0, D);
+    j.schedule(0.04, D);
+    expect(j.schedule(5, D)).toBeCloseTo(5 + JITTER_DEFAULTS.target);
+  });
+
+  it("пачка после затора TCP: запас не растёт выше max — лишнее выбрасывается", () => {
+    const j = new JitterScheduler();
+    const now = 1;
+    const accepted: number[] = [];
+    let dropped = 0;
+    for (let i = 0; i < 25; i++) {
+      const at = j.schedule(now, D); // секунда звука пришла разом
+      if (at === null) dropped++;
+      else accepted.push(at);
+    }
+    expect(dropped).toBeGreaterThan(0);
+    const lastEnd = accepted[accepted.length - 1] + D;
+    expect(lastEnd - now).toBeLessThanOrEqual(JITTER_DEFAULTS.max + D + 1e-9);
+    // Догнали: следующий кусок в срок снова принимается встык.
+    expect(j.schedule(now + 0.2, D)).toBeCloseTo(lastEnd);
+  });
+
+  it("reset — следующий кусок снова с target", () => {
+    const j = new JitterScheduler();
+    j.schedule(0, D);
+    j.reset();
+    expect(j.schedule(0.01, D)).toBeCloseTo(0.01 + JITTER_DEFAULTS.target);
+  });
+});
+
+// ---- фейки Web Audio и соединения hajs ----
+class FakeBufferSource {
+  public buffer?: { length: number; sampleRate: number };
+  public startedAt?: number;
+  public stopped = false;
+  public onended: (() => void) | null = null;
+  public connect(): void {}
+  public disconnect(): void {}
+  public start(at: number): void {
+    this.startedAt = at;
+  }
+  public stop(): void {
+    this.stopped = true;
+  }
+}
+
+class FakeAudioContext {
+  public static all: FakeAudioContext[] = [];
+  /** Разрешит ли браузер resume() (нет жеста — нет). */
+  public static allowResume = true;
+  public static nativeRate = true;
+  public state: AudioContextState = "suspended";
+  public currentTime = 0;
+  public sampleRate = 48000;
+  public destination = {};
+  public readonly sources: FakeBufferSource[] = [];
+  public readonly gain = { gain: { value: 1 }, connect: (): void => {} };
+  private _listeners: (() => void)[] = [];
+  public closed = false;
+  constructor() {
+    FakeAudioContext.all.push(this);
+  }
+  public createGain(): typeof this.gain {
+    return this.gain;
+  }
+  public createBuffer(_ch: number, length: number, sampleRate: number): { length: number; sampleRate: number; getChannelData: () => Float32Array } {
+    if (!FakeAudioContext.nativeRate && sampleRate < 22050) throw new Error("NotSupportedError");
+    const data = new Float32Array(length);
+    return { length, sampleRate, getChannelData: () => data };
+  }
+  public createBufferSource(): FakeBufferSource {
+    const s = new FakeBufferSource();
+    this.sources.push(s);
+    return s;
+  }
+  public addEventListener(_t: string, cb: () => void): void {
+    this._listeners.push(cb);
+  }
+  public removeEventListener(): void {}
+  private _set(state: AudioContextState): void {
+    this.state = state;
+    for (const cb of this._listeners) cb();
+  }
+  public resume(): Promise<void> {
+    if (FakeAudioContext.allowResume) this._set("running");
+    return Promise.resolve();
+  }
+  public suspend(): Promise<void> {
+    this._set("suspended");
+    return Promise.resolve();
+  }
+  public close(): Promise<void> {
+    this.closed = true;
+    this._set("closed");
+    return Promise.resolve();
+  }
+}
+
+class FakeSocket {
+  public readyState = 1;
+}
+
+type Ev = Record<string, unknown>;
+
+interface SubRecord {
+  socket?: FakeSocket;
+  msg: Record<string, unknown>;
+  options?: { resubscribe?: boolean };
+  callback: (ev: Ev) => void;
+  unsubscribed: boolean;
+  settled: boolean;
+  resolve: () => void;
+  reject: (e: unknown) => void;
+}
+
+/** Чем hajs 9.9.0 отклоняет команды в полёте при закрытии сокета (`connectionLost()`). */
+const CONNECTION_LOST = { type: "result", success: false, error: { code: 3, message: "Connection lost" } };
+
+class FakeConn {
+  public socket?: FakeSocket = new FakeSocket();
+  public readonly subs: SubRecord[] = [];
+  /** Отвечать на подписку сразу (иначе — вручную через resolve/reject). */
+  public autoReply = true;
+  private _ready: (() => void)[] = [];
+
+  public subscribeMessage = <T>(
+    callback: (ev: T) => void,
+    msg: Record<string, unknown>,
+    options?: { resubscribe?: boolean },
+  ): Promise<() => Promise<void>> =>
+    new Promise((res, rej) => {
+      const rec: SubRecord = {
+        socket: this.socket,
+        msg,
+        options,
+        callback: callback as (ev: Ev) => void,
+        unsubscribed: false,
+        settled: false,
+        resolve: () => {
+          rec.settled = true;
+          res(async () => {
+            rec.unsubscribed = true;
+          });
+        },
+        reject: (e: unknown) => {
+          rec.settled = true;
+          rej(e);
+        },
+      };
+      this.subs.push(rec);
+      if (this.autoReply) rec.resolve();
+    });
+
+  public addEventListener(_ev: "ready", cb: () => void): void {
+    this._ready.push(cb);
+  }
+
+  public removeEventListener(_ev: "ready", cb: () => void): void {
+    this._ready = this._ready.filter((c) => c !== cb);
+  }
+
+  /** Переподключение hajs: новый сокет, затем событие `ready`. */
+  public reconnect(): FakeSocket {
+    if (this.socket) this.socket.readyState = 3;
+    this.socket = new FakeSocket();
+    this.fireReady();
+    return this.socket;
+  }
+
+  public fireReady(): void {
+    for (const cb of this._ready) cb();
+  }
+
+  /**
+   * Разрыв как в hajs 9.9.0 `_handleClose`: сокета нет, подписки в полёте
+   * (resubscribe: false) отклонены `connectionLost()`; установленные снял сервер.
+   */
+  public drop(): void {
+    if (this.socket) this.socket.readyState = 3;
+    this.socket = undefined;
+    for (const rec of this.subs) if (!rec.settled) rec.reject(CONNECTION_LOST);
+  }
+
+  /** Восстановление hajs: новый сокет (`_setSocket`), затем `ready`. */
+  public reopen(): FakeSocket {
+    this.socket = new FakeSocket();
+    this.fireReady();
+    return this.socket;
+  }
+
+  public emit(ev: Ev, index = this.subs.length - 1): void {
+    this.subs[index].callback(ev);
+  }
+}
+
+const flush = async (): Promise<void> => {
+  for (let i = 0; i < 4; i++) await new Promise((r) => setTimeout(r, 0));
+};
+
+/** Событие сервера: `n` байт μ-law (тишина 0xFF). */
+function chunk(n = 320): Ev {
+  return { codec: "PCMU", sample_rate: 8000, frame_ms: 20, data: btoa("\xff".repeat(n)) };
+}
+
+describe("DownlinkPlayer", () => {
+  let conn: FakeConn;
+  let player: DownlinkPlayer;
+  let changes: number;
+
+  beforeEach(() => {
+    FakeAudioContext.all = [];
+    FakeAudioContext.allowResume = true;
+    FakeAudioContext.nativeRate = true;
+    vi.stubGlobal("window", { AudioContext: FakeAudioContext });
+    conn = new FakeConn();
+    changes = 0;
+    player = new DownlinkPlayer(() => conn as never, () => changes++);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const ctx = (): FakeAudioContext => FakeAudioContext.all[0];
+
+  it("подписка без авто-переподписки hajs, куски играют встык с запасом", async () => {
+    await player.start();
+    expect(conn.subs).toHaveLength(1);
+    expect(conn.subs[0].msg).toEqual({ type: "elektronny_gorod/intercom_downlink" });
+    expect(conn.subs[0].options).toEqual({ resubscribe: false });
+    expect(player.active).toBe(true);
+
+    ctx().currentTime = 2;
+    conn.emit(chunk());
+    conn.emit(chunk());
+    const starts = ctx().sources.map((s) => s.startedAt);
+    expect(starts[0]).toBeCloseTo(2 + JITTER_DEFAULTS.target);
+    expect(starts[1]).toBeCloseTo(2 + JITTER_DEFAULTS.target + 0.04);
+    expect(ctx().sources[0].buffer).toMatchObject({ length: 320, sampleRate: 8000 });
+  });
+
+  it("браузер не берёт буфер 8 кГц — апсемплинг в частоту контекста", async () => {
+    FakeAudioContext.nativeRate = false;
+    await player.start();
+    conn.emit(chunk(160));
+    expect(ctx().sources[0].buffer).toMatchObject({ length: 960, sampleRate: 48000 });
+  });
+
+  it("событие ended — воспроизведение останавливается, подписка снимается", async () => {
+    await player.start();
+    conn.emit(chunk());
+    conn.emit({ ended: true });
+
+    expect(player.active).toBe(false);
+    expect(ctx().sources.every((s) => s.stopped)).toBe(true);
+    expect(conn.subs[0].unsubscribed).toBe(true);
+    conn.emit(chunk());
+    expect(ctx().sources).toHaveLength(1);
+  });
+
+  it("stop() снимает подписку и глушит запланированное", async () => {
+    await player.start();
+    conn.emit(chunk());
+    player.stop();
+
+    expect(conn.subs[0].unsubscribed).toBe(true);
+    expect(ctx().sources[0].stopped).toBe(true);
+    expect(ctx().state).toBe("suspended");
+  });
+
+  it("ошибка подписки (нет активного вызова) — не активен, ошибка видна", async () => {
+    conn.autoReply = false;
+    const started = player.start();
+    conn.subs[0].reject({ code: "no_active_call", message: "Нет активного вызова" });
+    await started;
+    expect(player.active).toBe(false);
+    expect(player.lastError).toBe("Нет активного вызова");
+  });
+
+  describe("один владелец запуска", () => {
+    it("два start() до ответа — одна подписка", async () => {
+      conn.autoReply = false;
+      const a = player.start();
+      const b = player.start();
+      expect(a).toBe(b);
+      conn.subs[0].resolve();
+      await Promise.all([a, b]);
+      expect(conn.subs).toHaveLength(1);
+      expect(player.active).toBe(true);
+    });
+
+    it("stop() во время ожидания подписки — поздняя подписка сразу снимается, звука нет", async () => {
+      conn.autoReply = false;
+      const started = player.start();
+      player.stop();
+      conn.subs[0].resolve();
+      await started;
+      await flush();
+
+      expect(player.active).toBe(false);
+      expect(conn.subs[0].unsubscribed).toBe(true);
+      conn.emit(chunk());
+      expect(ctx().sources).toHaveLength(0);
+    });
+
+    it("stop() и новый start() во время ожидания — старый запуск не перехватывает новый", async () => {
+      conn.autoReply = false;
+      const first = player.start();
+      player.stop();
+      const second = player.start();
+      conn.subs[1].resolve();
+      conn.subs[0].resolve();
+      await Promise.all([first, second]);
+
+      expect(player.active).toBe(true);
+      expect(conn.subs[0].unsubscribed).toBe(true);
+      expect(conn.subs[1].unsubscribed).toBe(false);
+      conn.emit(chunk(), 0); // событие старой подписки игнорируется
+      expect(ctx().sources).toHaveLength(0);
+      conn.emit(chunk(), 1);
+      expect(ctx().sources).toHaveLength(1);
+    });
+  });
+
+  describe("подписка привязана к сокету соединения (как A-161)", () => {
+    it("переподключение посреди разговора — одна подписка на новом сокете", async () => {
+      await player.start();
+      const old = conn.subs[0];
+      const newSocket = conn.reconnect();
+      await flush();
+
+      expect(conn.subs).toHaveLength(2);
+      expect(conn.subs[1].socket).toBe(newSocket);
+      expect(old.unsubscribed).toBe(false); // подписку старого сокета снял сервер
+      ctx().currentTime = 7;
+      conn.emit(chunk(), 1);
+      expect(ctx().sources[0].startedAt).toBeCloseTo(7 + JITTER_DEFAULTS.target);
+    });
+
+    it("ready на том же сокете или без сокета — подписка не дублируется", async () => {
+      await player.start();
+      conn.fireReady(); // сокет тот же
+      conn.socket = undefined; // разрыв: нового сокета ещё нет
+      conn.fireReady();
+      await flush();
+      expect(conn.subs).toHaveLength(1);
+    });
+
+    it("разрыв до ответа первой подписки — после восстановления подписка на новом сокете", async () => {
+      conn.autoReply = false;
+      const started = player.start();
+      await flush();
+      conn.drop();
+      await started;
+      await flush();
+      expect(player.engaged).toBe(true); // разговор идёт, ждём связь
+
+      conn.autoReply = true;
+      const fresh = conn.reopen();
+      await flush();
+      expect(conn.subs).toHaveLength(2);
+      expect(conn.subs[1].socket).toBe(fresh);
+      expect(player.active).toBe(true);
+      conn.emit(chunk(), 1);
+      expect(ctx().sources).toHaveLength(1);
+    });
+
+    it("разрыв до ответа переподписки — после следующего восстановления подписка снова", async () => {
+      await player.start();
+      conn.autoReply = false;
+      conn.drop();
+      conn.reopen(); // переподписка ушла и висит
+      await flush();
+      expect(conn.subs).toHaveLength(2);
+      conn.drop(); // снова разрыв до её ответа
+      await flush();
+      conn.autoReply = true;
+      const third = conn.reopen();
+      await flush();
+
+      expect(conn.subs).toHaveLength(3);
+      expect(conn.subs[2].socket).toBe(third);
+      expect(player.active).toBe(true);
+      conn.emit(chunk(), 2);
+      expect(ctx().sources).toHaveLength(1);
+    });
+
+    it("ошибка сервера (не разрыв) — плеер останавливается с читаемой ошибкой", async () => {
+      await player.start();
+      conn.autoReply = false;
+      conn.drop();
+      conn.reopen();
+      await flush();
+      conn.subs[1].reject({ code: "no_active_call", message: "Нет активного вызова" });
+      await flush();
+      expect(player.active).toBe(false);
+      expect(player.lastError).toBe("Нет активного вызова");
+    });
+
+    it("после stop() переподключение не подписывает заново", async () => {
+      await player.start();
+      player.stop();
+      conn.reconnect();
+      await flush();
+      expect(conn.subs).toHaveLength(1);
+    });
+  });
+
+  describe("жест и автоплей", () => {
+    it("ответ не отсюда (нет жеста): контекст спит → blocked; prime() в жесте будит", async () => {
+      FakeAudioContext.allowResume = false;
+      await player.start();
+      expect(player.blocked).toBe(true);
+      conn.emit(chunk());
+      expect(ctx().sources).toHaveLength(0); // не копим, пока звук заблокирован
+
+      FakeAudioContext.allowResume = true; // тап по CTA — жест
+      const before = changes;
+      player.prime();
+      expect(player.blocked).toBe(false);
+      expect(changes).toBeGreaterThan(before);
+      conn.emit(chunk());
+      expect(ctx().sources).toHaveLength(1);
+    });
+
+    it("prime() в жесте «Ответить» до подписки — контекст уже запущен, CTA не нужен", async () => {
+      player.prime();
+      expect(ctx().state).toBe("running");
+      FakeAudioContext.allowResume = false; // дальше жеста нет
+      await player.start();
+      expect(player.blocked).toBe(false);
+      expect(FakeAudioContext.all).toHaveLength(1);
+    });
+
+    it("«Звук» глушит голос гостя через gain, а не отпиской", async () => {
+      await player.start();
+      player.setMuted(true);
+      expect(ctx().gain.gain.value).toBe(0);
+      expect(player.active).toBe(true);
+      player.setMuted(false);
+      expect(ctx().gain.gain.value).toBe(1);
+    });
+
+    it("dispose() закрывает контекст", async () => {
+      await player.start();
+      player.dispose();
+      expect(ctx().closed).toBe(true);
+      expect(player.blocked).toBe(false);
+    });
+  });
+});

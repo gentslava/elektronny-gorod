@@ -4,6 +4,8 @@
 // Порт проверенной логики из www/eg-intercom-mic-card.js (slot-leak guard сохранён).
 // Чистая логика gate-решения вынесена в shouldAutoStartMic (юнит-тест).
 
+import { errorText, isConnectionLost } from "../util/ha-ws.js";
+
 export type MicPermission = "granted" | "denied" | "prompt" | "unknown";
 
 /**
@@ -48,8 +50,17 @@ export function micBannerReason(
 }
 
 interface HaConn {
-  socket: WebSocket;
+  // home-assistant-js-websocket: на каждом переподключении — НОВЫЙ WebSocket,
+  // между разрывом и новым соединением — `undefined`.
+  socket?: WebSocket;
   sendMessagePromise: (msg: Record<string, unknown>) => Promise<unknown>;
+}
+
+/** Подписка uplink: binary-handler HA, зарегистрированный на конкретном сокете. */
+interface UplinkSub {
+  handlerId: number;
+  sampleRate: number;
+  socket: WebSocket;
 }
 
 interface AudioCtxRefs {
@@ -59,16 +70,60 @@ interface AudioCtxRefs {
   src: MediaStreamAudioSourceNode;
 }
 
+/** Освободить захват (в т.ч. частично собранный незавершённым запуском). Идемпотентно. */
+function releaseCapture(c: Partial<AudioCtxRefs>): void {
+  try {
+    if (c.node) {
+      c.node.port.onmessage = null;
+      c.node.disconnect();
+    }
+    c.src?.disconnect();
+  } catch {
+    /* ignore */
+  }
+  try {
+    c.stream?.getTracks().forEach((t) => t.stop());
+  } catch {
+    /* ignore */
+  }
+  try {
+    c.ac?.close().catch(() => undefined);
+  } catch {
+    /* ignore */
+  }
+  c.node = undefined;
+  c.src = undefined;
+  c.stream = undefined;
+  c.ac = undefined;
+}
+
 /** Управляет захватом микрофона и его отправкой в HA. Без Lit — реюзабельно/тестируемо. */
 export class MicController {
   public active = false;
   public lastError = "";
+  /** События для диагностики звонка (запуск, подписка, переподписка, ошибки). */
+  public onEvent?: (name: string) => void;
+  private _sent = 0;
 
   private _ctx?: AudioCtxRefs;
-  // Slot-leak guard (S-UP-02): один binary-handler на вкладку, переиспользуем
+  // Slot-leak guard (S-UP-02): один binary-handler на соединение, переиспользуем
   // handler_id; toggle ON/OFF останавливает/запускает только локальный захват.
-  private _sub?: { handlerId: number; sampleRate: number };
+  // Handler HA живёт ровно столько, сколько WebSocket, на котором его
+  // зарегистрировали (A-161): после переподключения прежний handler_id на новом
+  // сокете — «non-existing handler», домофон слышит тишину. Поэтому подписка
+  // помнит свой сокет и годна, только пока это `connection.socket`.
+  private _sub?: UplinkSub;
+  private _subscribing?: Promise<UplinkSub>;
   private _wUrl?: string;
+  // Единственный владелец запуска (ревью A-161, R1/R2): метка текущего запуска и
+  // его промис. stop() снимает метку — продолжение отменённого запуска видит, что
+  // оно уже не владелец, и освобождает поздно полученные ресурсы. Повторный
+  // start() во время запуска возвращает тот же промис: второго захвата нет.
+  private _run?: object;
+  private _starting?: Promise<void>;
+  // Ресурсы незавершённого запуска (дорожка, AudioContext): stop() освобождает их
+  // сразу, не дожидаясь, пока запуск дождётся ответа подписки или worklet-а.
+  private _startRes?: Partial<AudioCtxRefs>;
 
   // Persisted-флаг «на этом origin микрофон уже успешно разрешали» — снимает
   // необходимость ручного тапа на каждый звонок, когда Permissions API упорно
@@ -117,8 +172,43 @@ export class MicController {
     return typeof window !== "undefined" && window.isSecureContext === true;
   }
 
-  public async start(): Promise<void> {
-    if (this.active) return;
+  /** Снимок для диагностики звонка: без содержимого звука. */
+  public stats(): Record<string, unknown> {
+    const conn = this._getConn();
+    return {
+      active: this.active,
+      engaged: this.engaged,
+      handler: this._sub !== undefined,
+      sub: conn !== undefined && this._sub !== undefined && this._sub.socket === conn.socket,
+      sent: this._sent,
+    };
+  }
+
+  /** Захват идёт или запускается: для кнопки это «микрофон включён». */
+  public get engaged(): boolean {
+    return this.active || this._starting !== undefined;
+  }
+
+  public start(): Promise<void> {
+    if (this.active) return Promise.resolve();
+    if (this._starting) return this._starting;
+    const run = {};
+    this._run = run;
+    this._sent = 0;
+    this._emit("ul_start");
+    const starting = this._start(run).finally(() => {
+      if (this._starting !== starting) return;
+      this._starting = undefined;
+      // Запуск закончился (в т.ч. отказом до первого await): кнопка и баннер
+      // должны увидеть, что микрофон больше не «запускается».
+      this._onChange();
+    });
+    this._starting = starting;
+    this._onChange(); // кнопка сразу «включён»: второй тап выключает
+    return starting;
+  }
+
+  private async _start(run: object): Promise<void> {
     const conn = this._getConn();
     if (!conn) {
       this._fail("нет связи с Home Assistant");
@@ -128,69 +218,76 @@ export class MicController {
       this._fail("микрофон недоступен (нужен HTTPS-origin)");
       return;
     }
+    // Ресурсы этого запуска видны и stop() (`_startRes`): выключение освобождает
+    // дорожку сразу. Полученное уже после отмены освобождает сам запуск.
+    const res: Partial<AudioCtxRefs> = {};
+    this._startRes = res;
+    const cancelled = (): boolean => {
+      if (this._run === run) return false;
+      releaseCapture(res);
+      return true;
+    };
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
+      res.stream = stream;
+      if (cancelled()) return;
       const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const ac = new Ctor();
+      res.ac = ac;
       const sampleRate = ac.sampleRate;
 
-      let sub = this._sub;
-      if (!sub || sub.sampleRate !== sampleRate) {
-        const res = (await conn.sendMessagePromise({
-          type: "elektronny_gorod/intercom_uplink",
-          sample_rate: sampleRate,
-        })) as { handler_id: number };
-        sub = { handlerId: res.handler_id, sampleRate };
-        this._sub = sub;
+      // Переподписка посреди разговора могла начаться до stop() — дождёмся её,
+      // чтобы не зарегистрировать на том же сокете второй handler. Подписка,
+      // полученная уже после stop(), остаётся для следующего запуска на этом сокете.
+      await this._subscribing?.catch(() => undefined);
+      if (cancelled()) return;
+      if (!this._validSub(conn, sampleRate)) {
+        try {
+          await this._subscribe(conn, sampleRate);
+        } catch (err) {
+          // Разрыв до ответа — разговор идёт: захват поднимаем, а подписку
+          // сделает первый кадр на новом сокете (как переподписку в разговоре).
+          if (!isConnectionLost(err)) throw err;
+          this._emit("ul_lost");
+        }
       }
-      const handlerId = sub.handlerId;
-      const socket = conn.socket;
+      if (cancelled()) return;
 
       await ac.audioWorklet.addModule(this._workletUrl());
-      const node = new AudioWorkletNode(ac, "eg-pcm-int16", { numberOfOutputs: 0 });
-      node.port.onmessage = (e: MessageEvent<Int16Array>) => {
-        const i16 = e.data;
-        const frame = new Uint8Array(1 + i16.byteLength);
-        frame[0] = handlerId;
-        frame.set(new Uint8Array(i16.buffer), 1);
-        if (socket.readyState === 1) socket.send(frame);
+      if (cancelled()) return;
+      const capture = new AudioWorkletNode(ac, "eg-pcm-int16", { numberOfOutputs: 0 });
+      res.node = capture;
+      capture.port.onmessage = (e: MessageEvent<Int16Array>) => {
+        this._sendFrame(e.data, sampleRate, capture);
       };
       const src = ac.createMediaStreamSource(stream);
-      src.connect(node);
+      res.src = src;
+      src.connect(capture);
 
-      this._ctx = { ac, stream, node, src };
+      if (this._startRes === res) this._startRes = undefined; // владелец теперь _ctx
+      this._ctx = { ac, stream, node: capture, src };
+      this._emit("ul_on");
       this.active = true;
       this.lastError = "";
       this.markGranted(); // origin разрешён → следующие звонки авто-стартуют молча
       this._onChange();
     } catch (err) {
-      this._fail(err instanceof Error ? err.message : String(err));
+      if (cancelled()) return;
+      releaseCapture(res);
+      this._fail(errorText(err));
     }
   }
 
   public stop(): void {
+    if (this.engaged) this._emit("ul_stop");
+    this._run = undefined; // незавершённый запуск больше не владелец
+    this._starting = undefined;
+    if (this._startRes) releaseCapture(this._startRes);
+    this._startRes = undefined;
     const c = this._ctx;
-    if (c) {
-      try {
-        c.node.port.onmessage = null;
-        c.node.disconnect();
-        c.src.disconnect();
-      } catch {
-        /* ignore */
-      }
-      try {
-        c.stream.getTracks().forEach((t) => t.stop());
-      } catch {
-        /* ignore */
-      }
-      try {
-        void c.ac.close();
-      } catch {
-        /* ignore */
-      }
-    }
+    if (c) releaseCapture(c);
     this._ctx = undefined;
     this.active = false;
     if (this._wUrl) {
@@ -204,7 +301,77 @@ export class MicController {
     this._onChange();
   }
 
+  /** Подписка, годная для текущего сокета соединения, иначе `undefined`. */
+  private _validSub(conn: HaConn, sampleRate: number): UplinkSub | undefined {
+    const sub = this._sub;
+    if (!sub || !conn.socket || sub.socket !== conn.socket || sub.sampleRate !== sampleRate) {
+      return undefined;
+    }
+    return sub;
+  }
+
+  /** Зарегистрировать binary-handler на текущем соединении (одна подписка за раз). */
+  private _subscribe(conn: HaConn, sampleRate: number): Promise<UplinkSub> {
+    const pending = (async (): Promise<UplinkSub> => {
+      try {
+        const res = (await conn.sendMessagePromise({
+          type: "elektronny_gorod/intercom_uplink",
+          sample_rate: sampleRate,
+        })) as { handler_id: number };
+        // Сокет берём ПОСЛЕ ответа: результат доставил именно он (hajs отвергает
+        // команды, оставшиеся в полёте при разрыве, а сокет меняется только
+        // отдельным событием переподключения — не между ответом и продолжением).
+        const sub = { handlerId: res.handler_id, sampleRate, socket: conn.socket! };
+        this._sub = sub;
+        this._emit("ul_sub");
+        return sub;
+      } finally {
+        this._subscribing = undefined;
+      }
+    })();
+    this._subscribing = pending;
+    return pending;
+  }
+
+  /**
+   * Кадр worklet-а → бинарный фрейм в текущий сокет. Шлём только с handler_id,
+   * полученным на этом сокете; сокет сменился (переподключение посреди
+   * разговора) → одна переподписка, кадры до её ответа отбрасываются.
+   */
+  private _sendFrame(i16: Int16Array, sampleRate: number, node: AudioWorkletNode): void {
+    const conn = this._getConn();
+    const socket = conn?.socket;
+    if (!conn || !socket || socket.readyState !== 1) return;
+    const sub = this._validSub(conn, sampleRate);
+    if (!sub) {
+      if (!this._subscribing) {
+        this._emit("ul_resub");
+        this._subscribe(conn, sampleRate).catch((err: unknown) => {
+          // Разрыв до ответа — не конец разговора: следующий кадр на новом сокете
+          // подпишется снова. Отказ сервера — микрофон останавливается.
+          if (isConnectionLost(err)) this._emit("ul_lost");
+          else if (this._ctx?.node === node) this._fail(errorText(err));
+        });
+      }
+      return;
+    }
+    const frame = new Uint8Array(1 + i16.byteLength);
+    frame[0] = sub.handlerId;
+    frame.set(new Uint8Array(i16.buffer), 1);
+    socket.send(frame);
+    this._sent++;
+  }
+
+  private _emit(name: string): void {
+    try {
+      this.onEvent?.(name);
+    } catch {
+      /* диагностика не мешает микрофону */
+    }
+  }
+
   private _fail(msg: string): void {
+    this._emit("ul_err");
     this.lastError = msg;
     this.stop();
   }
