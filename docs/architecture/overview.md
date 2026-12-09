@@ -20,6 +20,8 @@ Source files:
 - `custom_components/elektronny_gorod/fcm.py`
 - `custom_components/elektronny_gorod/go2rtc.py`
 - `custom_components/elektronny_gorod/uplink_ws.py`
+- `custom_components/elektronny_gorod/test_call_ws.py`
+- `custom_components/elektronny_gorod/call_stream_barrier.py`
 - `custom_components/elektronny_gorod/sip/`
 
 Related docs:
@@ -231,6 +233,7 @@ async_unload_entry:
 | **Camera stream ownership** | `stream_manager.py` | per-entry owner `eg_<camera_id>`: separate background/on-demand gates, per-camera refresh dedup, in-place policy update, 28:30 PATCH, retry, stream/preload/producer reconcile и unload quiescence ([ADR-0014](../decisions/0014-go2rtc-stream-manager.md)) |
 | **SIP subsystem** | `sip/` (14 модулей) | SIP-UAS: REGISTER-on-ring → held-INVITE → 200 OK → RTP-latching; отбой и успешное открытие двери гасят вызов на панели: держимый — `200 OK` → `ACK` своего диалога (повтор `200 OK` до `ACK_TIMEOUT`) → `BYE`, активный — `BYE` (A-120); AudioBridge (downlink → go2rtc); `uplink.py` `UplinkSink` (микрофон-PCM → G.711) + дрейф-компенсированный RTP-uplink (`rtp.py`); ADR-0012, ADR-0013 |
 | **Uplink transport** | `uplink_ws.py`, `www/eg-intercom-mic-card.js` | WS-команда `elektronny_gorod/intercom_uplink` (`async_register_binary_handler`): Int16-PCM микрофона из Lovelace-карты `getUserMedia` → `DoorbellCallController.feed_uplink` → `UplinkSink`; static-регистрация JS-карты (ADR-0013) |
+| **Test call (учебный вызов)** | `test_call_ws.py`, `sip/test_call_peer.py`, `call_stream_barrier.py`, `frontend/src/eg-intercom-test-call-card.ts` | Проверка разговора без настоящего звонка: `TestCallPeer` подменяет `SipManager` внутри `DoorbellCallController`, голос гостя и жителя идут по WS-командам `elektronny_gorod/test_call/*` (только админ). Режим «тихо»: без `SIGNAL_DOORBELL` и `EVENT_SIP_CALL`; настоящий `ring` вытесняет учебный; общий стрим вызова ограждён `CallStreamCleanup`. См. [`intercom-test-call/design.md`](../features/intercom-test-call/design.md) |
 | **Call camera** | `call_camera.py` | camera-сущность активного вызова: `stream_source()` собирает свежий `eg_intercom_call` (видео + аудио-мост) → RTSP; вне вызова → `None` |
 | **FCM listener** | `fcm.py` | `DoorbellFcmListener` — FCM-триггер вызова → `SIGNAL_DOORBELL` → `DoorbellCallController.handle_signal`; per-entry circuit breaker ограничивает reconnect-loop паузами 15 мин / 1 ч / 6 ч / 24 ч и показывает persistent Repairs issue с названием затронутого аккаунта. Startup, watchdog и unload сериализованы; failed stop сохраняет owner и блокирует replacement. Owner claim/start выполняются после последнего fallible setup-await; surviving owner не заменяется, entry остаётся loaded без realtime FCM и без setup-retry loop. После failed unload removal повторяет stop; повторный failure требует restart и сохраняет owner до него |
 | **Auth crypto** | `helpers.py`, `time.py`, `user_agent.py` | reverse-engineered hashing, эмуляция мобильного клиента |

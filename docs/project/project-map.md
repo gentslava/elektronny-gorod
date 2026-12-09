@@ -82,9 +82,12 @@ elektronny-gorod/
 │   │   ├── manager.py             ← SipManager (фасад)
 │   │   ├── bridge.py              ← AudioBridge: G.711 → ffmpeg → mpegts/aac → HTTP
 │   │   ├── uplink.py              ← UplinkSink: микрофон-PCM → G.711-кадры (ADR-0013)
+│   │   ├── test_call_peer.py      ← TestCallPeer: учебный «домофон» внутри HA (голос гостя ↔ downlink/uplink контроллера)
 │   │   └── call_controller.py     ← DoorbellCallController: трекинг FCM-вызова + answer/hangup + UplinkSink
 │   ├── uplink_ws.py               ← WS-команда intercom_uplink: микрофон → SIP-uplink (ADR-0013)
 │   ├── downlink_ws.py             ← WS-команда intercom_downlink: голос гостя → карточка вызова (ADR-0018)
+│   ├── test_call_ws.py            ← 5 WS-команд гостя учебного вызова (только админ)
+│   ├── call_stream_barrier.py     ← CallStreamCleanup: учёт операций, способных удалить общий стрим вызова go2rtc
 │   ├── www/                       ← static Lovelace-ресурсы (зарегистрированы из uplink_ws.py)
 │   │   ├── eg-intercom-mic-card.js ← карта микрофона домофона: getUserMedia → HA-WS (ADR-0013)
 │   │   └── eg-intercom-call-card.js ← общий bundle экрана вызова и history card
@@ -219,6 +222,9 @@ elektronny-gorod/
 | [`sip/bridge.py`](../../custom_components/elektronny_gorod/sip/bridge.py) | `AudioBridge` — downlink G.711-кадры → ffmpeg → mpegts/aac → персистентный HTTP-сервер на порту от ОС (A-160), рассылка только целыми TS-пакетами → go2rtc читает `http://` нативно (A-157); keepalive-тишина; `detect_lan_ip()` |
 | [`call_camera.py`](../../custom_components/elektronny_gorod/call_camera.py) | `ElektronnyGorodCallCamera` — camera-сущность `camera.intercom_call`; one-build-per-call + in-flight dedup, reuse живого `eg_<id>` producer, teardown `eg_intercom_call` на terminal-state; вне вызова → `None` |
 | [`uplink_ws.py`](../../custom_components/elektronny_gorod/uplink_ws.py) | WS-команда `elektronny_gorod/intercom_uplink` (`async_register_binary_handler`): микрофон из Lovelace-карты → `DoorbellCallController.feed_uplink`; static-регистрация JS-карты (`async_register_uplink_ws_command` / `async_register_uplink_card`, зовутся из `__init__.py`) (ADR-0013) |
+| [`test_call_ws.py`](../../custom_components/elektronny_gorod/test_call_ws.py) | WS-команды гостя учебного вызова `elektronny_gorod/test_call/{start,resume,hangup,guest_mic,guest_audio}`, все `require_admin`: `start` — единственный способ создать вызов, допуск атомарен по всем записям; разрыв сокета снимает подписки, но не вызов; `resume` не создаёт новый. Дизайн — [`intercom-test-call/design.md`](../features/intercom-test-call/design.md), инструкция — [`test-call.md`](../features/intercom-two-way-audio/test-call.md) |
+| [`sip/test_call_peer.py`](../../custom_components/elektronny_gorod/sip/test_call_peer.py) | `TestCallPeer` — учебный собеседник контроллера вместо `SipManager`: голос гостя через `UplinkSink` → G.711 в downlink, голос жителя из uplink раздаётся гостю кадрами 20 мс; панели и сети нет, голос не логируется |
+| [`call_stream_barrier.py`](../../custom_components/elektronny_gorod/call_stream_barrier.py) | `CallStreamCleanup` — незавершённые операции, способные удалить общий стрим вызова `CALL_STREAM_NAME`: настоящий вызов перед публикацией стрима ждёт уборку учебного, учебный не стартует при занятом стриме |
 | [`www/eg-intercom-mic-card.js`](../../custom_components/elektronny_gorod/www/eg-intercom-mic-card.js) | Lovelace-карта микрофона домофона: `getUserMedia` + AudioWorklet → Int16 PCM по авторизованному HA-WebSocket (ADR-0013) |
 | [`downlink_ws.py`](../../custom_components/elektronny_gorod/downlink_ws.py) | WS-команда `elektronny_gorod/intercom_downlink`: подписчик — приёмник downlink `DoorbellCallController.add_downlink_sink`, пакеты по 2 кадра PCMU JSON-событием с base64, `ended` на конце разговора (`async_register_downlink_ws_command`, зовётся из `__init__.py`) (ADR-0018) |
 | [`www/eg-intercom-call-card.js`](../../custom_components/elektronny_gorod/www/eg-intercom-call-card.js) | Общий собранный бандл `custom:eg-intercom-call-card` и `custom:eg-event-history-card` из `frontend/` (Lit+TS). Не редактировать вручную |
@@ -291,6 +297,7 @@ elektronny-gorod/
 | [`tests/test_sip_uplink.py`](../../tests/test_sip_uplink.py) | `UplinkSink`: микрофон-PCM → resample 8к → G.711-кадры + джиттер-буфер (ADR-0013) |
 | [`tests/test_uplink_ws.py`](../../tests/test_uplink_ws.py) | WS-команда `intercom_uplink`: выбор контроллера, binary-handler → `feed_uplink`, no-active-call error, unsub-cleanup, sample_rate range (ADR-0013) |
 | [`tests/test_downlink_ws.py`](../../tests/test_downlink_ws.py) | WS-команда `intercom_downlink` на настоящем контроллере: no-active-call, пакеты и base64, unsubscribe/разрыв, `ended` на отбое и BYE, degrade без моста, несколько подписчиков (ADR-0018) |
+| [`tests/test_test_call_ws.py`](../../tests/test_test_call_ws.py), [`tests/test_sip_test_call*.py`](../../tests), [`tests/test_call_camera_test_call.py`](../../tests/test_call_camera_test_call.py), [`tests/test_call_services.py`](../../tests/test_call_services.py) | Учебный вызов: WS-команды гостя и допуск админа, собеседник, контроллер («тихо», вытеснение настоящим `ring`), барьер стрима, `call_id` в сервисах |
 | [`tests/test_call_camera.py`](../../tests/test_call_camera.py) | `ElektronnyGorodCallCamera`: one-build-per-call, concurrent first-open dedup, rebuild/teardown и terminal lifecycle (A-81/A-88) |
 | [`tests/test_call_camera_lifecycle.py`](../../tests/test_call_camera_lifecycle.py) | камера вызова на настоящих `Camera`/`Stream` ядра: `idle` вне звонка, `STREAM` и WebRTC-провайдер при готовом media, остановка HA Stream после звонка с preload и без (A-155) |
 | [`tests/test_go2rtc_audio.py`](../../tests/test_go2rtc_audio.py) | `put_call_stream` (только PUT со всеми `src`, без PATCH — A-157) / `remove_audio_stream` — контракт с go2rtc REST (A-81/A-88) |

@@ -72,9 +72,12 @@ custom_components/elektronny_gorod/
 │   ├── protocol.py        # asyncio SIP-транспорт (UDP); CANCEL→487 / BYE→on_bye
 │   ├── register.py        # REGISTER + push-params
 │   ├── dialog.py          # DialogState + 200 OK + BYE
+│   ├── test_call_peer.py  # TestCallPeer: учебный собеседник контроллера (без оператора)
 │   ├── message.py / sdp.py / rtp.py / digest.py / stun.py / audio.py
 │   └── __init__.py
 ├── call_camera.py         # camera.intercom_call: видео+звук гостя, HA-native WebRTC
+├── test_call_ws.py        # WS-команды гостя учебного вызова (только админ)
+├── call_stream_barrier.py # CallStreamCleanup: ограждение общего стрима вызова go2rtc
 ├── services.yaml          # сервисы answer / hangup (A-81)
 ├── go2rtc.py              # validation/audio helpers + PATCH-only Go2RtcClient
 ├── diagnostics.py         # redact-нутая diagnostics-выгрузка (TO_REDACT)
