@@ -184,3 +184,69 @@ def test_register_command_idempotent():
         async_register_uplink_ws_command(hass)
         async_register_uplink_ws_command(hass)  # второй entry — no-op
     reg.assert_called_once()
+
+
+def test_ws_handler_follows_active_call_to_other_entry():
+    # Две записи A/B, карточка держит подписку между вызовами на том же сокете.
+    # Подписка сделана во время вызова A; потом A закончился, отвечен вызов B —
+    # кадры того же handler-а должны уйти в B, а не в контроллер прошлого вызова.
+    a = _active_controller()
+    b = _idle_controller()
+    hass = MagicMock()
+    hass.data = {_SIP_DATA: {"a": a, "b": b}}
+    conn = _connection()
+    msg = {"id": 3, "type": "elektronny_gorod/intercom_uplink", "sample_rate": 48000}
+
+    ws_intercom_uplink(hass, conn, msg)
+    handler = conn.async_register_binary_handler.call_args.args[0]
+
+    a.active_call_media.return_value = None
+    a._manager = None
+    b.active_call_media.return_value = ("cam", MagicMock())
+    handler(hass, conn, b"\x01\x02")
+
+    b.feed_uplink.assert_called_once_with(b"\x01\x02", 48000)
+    a.feed_uplink.assert_not_called()
+
+
+def test_ws_handler_follows_reloaded_entry():
+    # Перезагрузка записи A: в реестре вместо A новый контроллер A2 (в конце).
+    # Старый объект A больше не получает кадров — их получает тот, у кого вызов.
+    a = _active_controller()
+    b = _idle_controller()
+    hass = MagicMock()
+    hass.data = {_SIP_DATA: {"a": a, "b": b}}
+    conn = _connection()
+    msg = {"id": 3, "type": "elektronny_gorod/intercom_uplink", "sample_rate": 48000}
+
+    ws_intercom_uplink(hass, conn, msg)
+    handler = conn.async_register_binary_handler.call_args.args[0]
+
+    hass.data[_SIP_DATA].pop("a")
+    a2 = _active_controller()
+    hass.data[_SIP_DATA]["a"] = a2
+    handler(hass, conn, b"\x05")
+
+    a2.feed_uplink.assert_called_once_with(b"\x05", 48000)
+    a.feed_uplink.assert_not_called()
+    b.feed_uplink.assert_not_called()
+
+
+def test_ws_handler_drops_frames_without_active_call():
+    # Вызов закончился, подписка карточки жива: кадры дропаются, handler не бросает.
+    a = _active_controller()
+    b = _idle_controller()
+    hass = MagicMock()
+    hass.data = {_SIP_DATA: {"a": a, "b": b}}
+    conn = _connection()
+    msg = {"id": 3, "type": "elektronny_gorod/intercom_uplink", "sample_rate": 48000}
+
+    ws_intercom_uplink(hass, conn, msg)
+    handler = conn.async_register_binary_handler.call_args.args[0]
+
+    a.active_call_media.return_value = None
+    a._manager = None
+    handler(hass, conn, b"\x01\x02")
+
+    a.feed_uplink.assert_not_called()
+    b.feed_uplink.assert_not_called()

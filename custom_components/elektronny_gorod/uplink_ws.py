@@ -5,10 +5,13 @@ Phase C, ADR-0013 (механизм #1 — HA WS-binary audio). Lovelace-кар�
 HA-WebSocket, что и весь UI (без go2rtc/TURN, 4G-friendly). Команда
 `elektronny_gorod/intercom_uplink`:
 
-1. Находит контроллер с активным вызовом (DoorbellCallController).
+1. Требует контроллер с активным вызовом (DoorbellCallController).
 2. Регистрирует binary-handler (`connection.async_register_binary_handler`):
-   каждый бинарный кадр → `controller.feed_uplink(pcm, sample_rate)` →
-   `UplinkSink` → `SipManager.uplink_provider` → RTP в домофон.
+   каждый бинарный кадр → контроллер, у которого вызов идёт СЕЙЧАС →
+   `controller.feed_uplink(pcm, sample_rate)` → `UplinkSink` →
+   `SipManager.uplink_provider` → RTP в домофон. Контроллер ищется на каждом
+   кадре, а не запоминается на подписке: карточка держит подписку между
+   вызовами, а вызов может прийти на другую запись или на перезагруженную (A-165).
 3. `unsub` handler-а кладёт в `connection.subscriptions[msg_id]` — HA снимает
    его автоматически при unsubscribe/disconnect (закрытие вкладки = конец uplink).
 
@@ -82,13 +85,22 @@ def ws_intercom_uplink(
         _connection: websocket_api.ActiveConnection,
         data: bytes,
     ) -> None:
-        """Бинарный кадр микрофона → feed_uplink. Толерантен к битым данным:
-        UplinkSink.feed не должен бросать, но оборачиваем на случай регрессии.
-        HA-core при исключении в bin-handler снимает ЭТОТ handler целиком
-        (`binary_handlers[index]=None`) → uplink молча умрёт до переподписки;
-        глушим, чтобы один битый кадр не убил всю сессию микрофона."""
+        """Бинарный кадр микрофона → feed_uplink контроллера текущего вызова.
+
+        Контроллер ищется на каждом кадре (A-165): подписка карточки переживает
+        конец вызова, и следующий может ответить другая запись или новый объект
+        перезагруженной. Нет вызова — кадр дропается.
+
+        Толерантен к битым данным: UplinkSink.feed не должен бросать, но
+        оборачиваем на случай регрессии. HA-core при исключении в bin-handler
+        снимает ЭТОТ handler целиком (`binary_handlers[index]=None`) → uplink
+        молча умрёт до переподписки; глушим, чтобы один битый кадр не убил всю
+        сессию микрофона."""
+        current = _find_active_controller(hass)
+        if current is None:
+            return
         try:
-            controller.feed_uplink(data, sample_rate)
+            current.feed_uplink(data, sample_rate)
         except Exception:  # noqa: BLE001 — uplink degrade не должен снимать handler
             LOGGER.debug("intercom_uplink: кадр микрофона отброшен (feed упал)")
 
