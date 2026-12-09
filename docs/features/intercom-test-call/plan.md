@@ -14,6 +14,7 @@
 - **Owner:** владелец репозитория
 - **Base:** `origin/feat/guest-audio-call-route` (PR #139, head `33fc881`). Ветка `feat/intercom-test-call`, отдельный PR с базой на ветку #139; вливается после проверки владельцем обеих вещей сборкой учебного вызова.
 - **Plan revision:** коммит, которым этот файл попадёт в историю.
+- **Revised:** 2026-12-09 — ревью Codex (PLAN_CHANGES, 5 Important и 3 Minor) учтено: схема сервисов с `ALLOW_EXTRA` и тесты под неё; выход устаревшего учебного ответа мимо общего rollback; повторная проверка актуальности после барьера; уборка камеры в допуске старта; освобождение binary handler `guest_mic` концом вызова; `test` снимается на `idle`; бандл в задаче 7; причины конца учебного.
 - **Approved by / at:** _ждёт подтверждения владельца_.
 
 ## Global Constraints
@@ -31,7 +32,7 @@
 - Фронтенд — Lit + TS в общем бандле `frontend/` → `custom_components/elektronny_gorod/www/eg-intercom-call-card.js`; собранный бандл коммитится в той же задаче, что меняет исходники.
 - Markdown без ручных переносов внутри абзаца и пункта; проверка `bash .agents/hooks/check-markdown-wrap.sh <файл>`.
 - Python-тесты запускаются обходом PHC из `docs/aidd/runbooks/testing.md`: в шагах ниже `eg_pytest` — функция оттуда (`PYTHONPATH=. .venv/bin/python -c '…pytest.main…'`). Фронтенд — `cd frontend && npx vitest run <файл>`, `npm run typecheck`, `npm run build`.
-- Классы с префиксом `Test` в production-коде (`TestCallPeer`, `TestStreamCleanup`) получают `__test__ = False`, чтобы pytest не пытался собрать их из тестовых модулей.
+- Классы с префиксом `Test` в production-коде (`TestCallPeer`) получают `__test__ = False`, чтобы pytest не пытался собрать их из тестовых модулей.
 - Коммиты — conventional, scope `test-call`, текст по-русски (`.agents/rules/git-history.md`).
 
 ## Review Focus
@@ -49,7 +50,7 @@
 | Файл | Ответственность | Задачи |
 |---|---|---|
 | `custom_components/elektronny_gorod/sip/test_call_peer.py` (новый) | Учебный собеседник: срез `SipManager`, ритм 20 мс, голос гостя ↔ контроллер | 1 |
-| `custom_components/elektronny_gorod/call_stream_barrier.py` (новый) | Учёт незавершённой сетевой уборки учебного стрима (общий `CALL_STREAM_NAME`) | 2, 5 |
+| `custom_components/elektronny_gorod/call_stream_barrier.py` (новый) | Учёт того, что ещё может удалить общий `CALL_STREAM_NAME`: уборка и сборка учебного, уборка камеры любого вызова | 2, 5 |
 | `custom_components/elektronny_gorod/sip/call_controller.py` | Старт, допуск, завершения, подавление событий, вытеснение, поколение ответа, `call_id` | 2, 3, 4 |
 | `custom_components/elektronny_gorod/__init__.py` | `call_id` в сервисах, регистрация WS-команд гостя | 4, 6 |
 | `custom_components/elektronny_gorod/services.yaml`, `strings.json`, `translations/ru.json`, `translations/en.json` | Поле `call_id`, исключение `call_not_current` | 4 |
@@ -81,7 +82,7 @@
   - `async async_hangup(self) -> None` и `async async_end(self) -> None` — оба равны `detach()` (панели нет, «на панели» и «тихо» совпадают)
   - `feed_guest(self, pcm: bytes, sample_rate: int) -> None` — только при `in_call` в собственный `UplinkSink(PCMU_PAYLOAD_TYPE)`, иначе отбросить
   - `guest_hangup(self) -> None` — `holding`: конец + `on_cancelled()`; `in_call`: конец + `on_ended()`; `finished`: ничего
-  - `add_guest_listener(self, feed: Callable[[bytes], None], on_end: Callable[[], None] | None = None) -> Callable[[], None]` — снятие идемпотентно; на уже законченном собеседнике `on_end` зовётся сразу
+  - `add_guest_listener(self, feed: Callable[[bytes], None] | None, on_end: Callable[[], None] | None = None) -> Callable[[], None]` — снятие идемпотентно; на уже законченном собеседнике `on_end` зовётся сразу; `feed=None` — только уведомление о конце (так `guest_mic` снимает свой binary handler, задача 6)
   - `_tick(self) -> None` — один обмен: `on_downlink(guest_frame or _SILENCE)`, затем кадр `uplink_provider() or _SILENCE` каждому слушателю; сбой одного слушателя не мешает остальным (DEBUG без содержимого)
   - `_SILENCE = bytes([0xFF]) * FRAME_BYTES` (тишина PCMU, как в `RtpSession`)
 
@@ -99,6 +100,7 @@ async def test_detach_is_quiet_and_blocks_accept(): ...  # detach → ни on_en
 async def test_async_end_and_hangup_end_listeners_without_callbacks(): ...  # оба пути: on_end слушателей 1 раз, колбэки контроллера не зовутся
 def test_listener_added_after_finish_gets_on_end_immediately(): ...
 def test_failing_listener_does_not_starve_others(): ...
+def test_end_only_listener_gets_no_frames(): ...  # add_guest_listener(None, on_end) → _tick его пропускает, on_end при конце 1 раз
 ```
 
 - [ ] **Step 2: Убедиться, что тесты падают**
@@ -134,13 +136,14 @@ git commit -m "feat(test-call): учебный собеседник с ритм�
 **Interfaces:**
 - Consumes: `TestCallPeer` (задача 1).
 - Produces:
-  - `call_stream_barrier.py`: класс `TestStreamCleanup` (`__test__ = False`) с `track(self, aw: asyncio.Future[Any]) -> None`, свойством `pending: bool`, `async wait(self) -> None` (ждёт снимок отслеживаемых, исключения не пробрасывает); `get_test_stream_cleanup(hass: HomeAssistant) -> TestStreamCleanup` (один экземпляр в `hass.data[f"{DOMAIN}_test_stream_cleanup"]`)
+  - `call_stream_barrier.py`: класс `CallStreamCleanup` — учёт всего, что ещё может удалить общий `CALL_STREAM_NAME`: `track_test(self, aw: asyncio.Future[Any]) -> None` и свойство `test_pending: bool` (уборка и in-flight сборка учебного), `async wait_test(self) -> None` (ждёт снимок учебных, исключения не пробрасывает); `camera_teardown_started(self) -> None` / `camera_teardown_finished(self) -> None` (счётчик уборок `camera.intercom_call` любого вызова, задача 5); свойство `busy: bool` — `test_pending` или счётчик камер > 0. `get_call_stream_cleanup(hass: HomeAssistant) -> CallStreamCleanup` (один экземпляр в `hass.data[f"{DOMAIN}_call_stream_cleanup"]`). Настоящий вызов ждёт только учебную часть (`wait_test`); `busy` читает только допуск учебного старта
   - `ActiveCall.test: bool = False` (поле по умолчанию — существующие конструкторы не меняются)
-  - константы модуля `TEST_CALL_ID_PREFIX = "test-"`, `TEST_END_REASON_PREEMPTED = "preempted"`
+  - константы модуля `TEST_CALL_ID_PREFIX = "test-"` и причины `TEST_END_REASON_HANGUP`, `TEST_END_REASON_GUEST_HANGUP`, `TEST_END_REASON_TIMEOUT`, `TEST_END_REASON_ERROR`, `TEST_END_REASON_PREEMPTED` (значения ниже)
   - `DoorbellCallController.idle_for_test_call: bool` (свойство) — `_active is None and _ending is None and _manager is None and _bridge is None and not _answer_lock.locked() and _pending_teardowns == 0`
   - `@callback DoorbellCallController.start_test_call(self, place_id: str, access_control_id: str) -> str` — возвращает `call_id` вида `test-<uuid4 hex>`; предусловие (глобальный допуск) проверяет вызывающий
   - `DoorbellCallController.live_test_call(self, call_id: str) -> tuple[TestCallPeer, str] | None` — `(собеседник, текущая фаза)`, если `_active` — учебный с этим `call_id` и `_manager` — его собеседник
-  - `EVENT_CALL_STATE` учебного вызова несёт `"test": True` и при конце по вытеснению `"reason"`; у настоящего payload не меняется (ключей нет)
+  - `EVENT_CALL_STATE` учебного вызова в фазах `ringing`/`connecting`/`active`/`ended`/`error` несёт `"test": True`, а терминальная фаза — ещё `"reason"`; возврат в `idle` признака не несёт (атрибут сенсора снимается); у настоящего payload не меняется (ключей нет)
+  - причины конца учебного (`TEST_END_REASON_*`, значения — строки): `hangup` (всё, что идёт через `async_hangup`: отбой жителя, открытие двери, страховка разговора `_MAX_CALL_SEC`, выгрузка записи), `guest_hangup` (`_on_ring_cancelled` и `_schedule_audio_cleanup` — у учебного их зовёт только отбой гостя), `timeout` (`_async_release_held` и `_on_ring_expired` — окно ответа), `error` (`_fail_answer`), `preempted` (задача 3)
 
 - [ ] **Step 1: Написать падающие тесты** (хелперы — как в `tests/test_sip_call_controller.py`: `_collecting_controller`, `_call_states`, `_call_state_payloads`, `_ring`; SIP-менеджер — через `patch(_MGR_PATH)`)
 
@@ -158,16 +161,18 @@ def test_start_during_ended_hold_of_other_panel_resets_it_to_idle(): ...  # Revi
 async def test_test_answer_without_fcm_token(): ...
     # контроллер с fcm_token_getter -> None: start → async_answer → собеседник accept, ACTIVE с test; SipManager (patch _MGR_PATH) не сконструирован
 async def test_real_answer_without_fcm_token_still_refused(): ...  # тот же контроллер, настоящий ring: HomeAssistantError answer_failed (живой исход развилки)
-@pytest.mark.parametrize("path", ["resident_hangup", "guest_hangup_ringing", "guest_hangup_in_call", "ring_timeout", "call_timeout", "door_opened", "unload"])
-async def test_test_call_ends_silently(path): ...
-    # фаза: последний payload учебной панели state == "ended" и test is True; EVENT_SIP_CALL не fired ни на старте, ни на ответе, ни на конце;
+@pytest.mark.parametrize(("path", "reason"), [("resident_hangup", "hangup"), ("guest_hangup_ringing", "guest_hangup"), ("guest_hangup_in_call", "guest_hangup"), ("ring_timeout", "timeout"), ("call_timeout", "hangup"), ("door_opened", "hangup"), ("unload", "hangup")])
+async def test_test_call_ends_silently(path, reason): ...
+    # фаза: последний payload учебной панели state == "ended", test is True, payload["reason"] == reason; INFO конца содержит reason; EVENT_SIP_CALL не fired ни на старте, ни на ответе, ни на конце;
     # собеседник finished; ring_timeout/call_timeout — сдвиг времени (async_fire_time_changed или вызов колбэка таймера)
 async def test_real_call_still_fires_sip_call_events(): ...  # настоящий ответ → EVENT_SIP_CALL active True; отбой → False (живой исход развилки _fire_call_state)
 async def test_test_hangup_cleans_network_in_background(): ...
-    # учебный разговор с мостом, remove_audio_stream на gate: async_hangup() возвращается до DELETE; _pending_teardowns == 1; get_test_stream_cleanup(hass).pending is True; после gate.set() — 0 и False
+    # учебный разговор с мостом, remove_audio_stream на gate: async_hangup() возвращается до DELETE; _pending_teardowns == 1; get_call_stream_cleanup(hass).test_pending is True; после gate.set() — 0 и False
 async def test_real_hangup_cleans_network_inline(): ...  # настоящий: async_hangup не возвращается, пока DELETE на gate (живой исход развилки)
 async def test_remote_bye_of_real_call_counts_pending_teardown(): ...  # _schedule_audio_cleanup → _pending_teardowns == 1 до конца DELETE; барьер учебного не трогается
 def test_start_and_end_logged_at_info_without_audio(caplog): ...  # INFO с "Учебный вызов" и ac; ни одной записи с байтами кадра
+async def test_idle_after_test_call_drops_test_flag(): ...  # start → отбой → idle-reset по таймеру (_IDLE_RESET_SEC): payload ended с test, затем idle без ключей "test" и "reason"
+async def test_real_payload_has_no_test_keys(): ...  # настоящий ring → answer → hangup → idle: ни в одном payload нет "test"/"reason" (живой исход развилки)
 ```
 
 - [ ] **Step 2: Убедиться, что тесты падают**
@@ -179,11 +184,11 @@ Expected: FAIL — `AttributeError: ... 'start_test_call'` / `ImportError: TestC
 
 - `_begin_ringing(self, active: ActiveCall) -> None` — вынести из `_handle_ring_signal` хвост «displaced idle → `_active = active` → `RINGING` → `_schedule_ring_timeout()`» без изменения поведения; `_handle_ring_signal` зовёт его и затем ставит hold-задачу, `start_test_call` зовёт его и затем `_schedule_hold_timeout()`.
 - `start_test_call`: `ActiveCall(call_id=TEST_CALL_ID_PREFIX + uuid4().hex, place_id, access_control_id, deadline=utcnow() + DOORBELL_CALL_WINDOW_FALLBACK_SEC, test=True)`; `_manager = TestCallPeer(uplink_provider=self._pull_uplink, on_ended=self._schedule_audio_cleanup, on_cancelled=self._on_ring_cancelled)` ставится до `_begin_ringing`; INFO `"Учебный вызов: старт (ac=%s)"`. Через `SIGNAL_DOORBELL` не идёт.
-- `_last_test: bool` кешируется в `_emit_call_state` рядом с `_last_ac`/`_last_place_id`/`_last_call_id`; сигнатура `_emit_call_state(self, state: str, *, reason: str | None = None) -> None`; при `_last_test` в payload добавляются `"test": True` и, если задан, `"reason"`; на терминальной фазе учебного — INFO `"Учебный вызов: завершён (ac=%s, причина=%s)"`.
+- `_last_test: bool` кешируется в `_emit_call_state` рядом с `_last_ac`/`_last_place_id`/`_last_call_id`; сигнатура `_emit_call_state(self, state: str, *, reason: str | None = None) -> None`; при `_last_test` и `state != idle` в payload добавляются `"test": True` и, если задан, `"reason"`; `idle` (в том числе из `_on_idle_reset`) признака не несёт, и `_last_test` сбрасывается вместе с ним; на терминальной фазе учебного — INFO `"Учебный вызов: завершён (ac=%s, причина=%s)"`. Причину передаёт каждый терминальный путь по таблице из Interfaces: `async_hangup` — `TEST_END_REASON_HANGUP`, `_on_ring_cancelled`/`_schedule_audio_cleanup` — `GUEST_HANGUP`, `_async_release_held`/`_on_ring_expired` — `TIMEOUT`, `_fail_answer` — `ERROR`; у настоящего вызова переданная причина в payload не попадает.
 - `_fire_call_state(self, active: bool, *, test: bool) -> None` — при `test` ничего не шлёт. Каждый вызов решает `test` по объектам своей операции: ответ — `call.test`; `async_hangup` — захваченный `call` или собеседник в захваченном `manager`; `_async_release_held` — захваченный `manager`; `_on_ring_cancelled`, `_schedule_audio_cleanup` — `self._manager` до обнуления; `_on_ring_expired` — `self._active` до обнуления.
 - `_is_test_leg(manager: object) -> bool` — `isinstance(manager, TestCallPeer)` (модульная функция).
 - `_validate_answer_preconditions` → `tuple[ActiveCall, str | None]`: проверка FCM-токена пропускается при `call.test`. Fallback register-on-answer для учебного недостижим (собеседник всегда держит плечо, пока `_active` учебный) — веток под него не добавлять, тест `test_test_answer_without_fcm_token` фиксирует, что `SipManager` не создаётся.
-- `_pending_teardowns: int` и `_schedule_teardown(self, bridge: AudioBridge | None, *, test: bool) -> None`: счётчик +1 синхронно, фоновая задача `_teardown_audio_bridge(bridge)` с −1 в `finally`; при `test` задача ещё и `get_test_stream_cleanup(hass).track(...)`. `_schedule_audio_cleanup` зовёт его вместо прямого `async_create_task`. `async_hangup` для учебного (`call.test` или `_is_test_leg(manager)`) вместо `await self._teardown_audio_bridge(bridge)` под локом зовёт `_schedule_teardown(bridge, test=True)`; для настоящего — как раньше.
+- `_pending_teardowns: int` и `_schedule_teardown(self, bridge: AudioBridge | None, *, test: bool) -> None`: счётчик +1 синхронно, фоновая задача `_teardown_audio_bridge(bridge)` с −1 в `finally`; при `test` задача ещё и `get_call_stream_cleanup(hass).track_test(...)`. `_schedule_audio_cleanup` зовёт его вместо прямого `async_create_task`. `async_hangup` для учебного (`call.test` или `_is_test_leg(manager)`) вместо `await self._teardown_audio_bridge(bridge)` под локом зовёт `_schedule_teardown(bridge, test=True)`; для настоящего — как раньше.
 
 - [ ] **Step 4: Тесты проходят, живые регрессии зелёные**
 
@@ -206,12 +211,13 @@ git commit -m "feat(test-call): старт учебного вызова в ко
 - Test: `tests/test_sip_test_call_preempt.py`
 
 **Interfaces:**
-- Consumes: `start_test_call`, `_emit_call_state(..., reason=)`, `_schedule_teardown`, `_begin_ringing`, `get_test_stream_cleanup` (задача 2); `TestCallPeer.detach` (задача 1).
+- Consumes: `start_test_call`, `_emit_call_state(..., reason=)`, `_schedule_teardown`, `_begin_ringing`, `get_call_stream_cleanup` (задача 2); `TestCallPeer.detach` (задача 1).
 - Produces:
   - `_generation: int` — меняется только при вытеснении учебного
   - `@callback _preempt_test_call(self) -> None`
   - `_answer_is_stale(self, call: ActiveCall, generation: int) -> bool` — `call.test and generation != self._generation`
-  - `async _abandon_stale_answer(self, bridge: AudioBridge | None, held_manager: Any) -> NoReturn` — поднимает `ServiceValidationError(translation_key="call_ended_during_answer")`
+  - `class _StaleTestAnswer(Exception)` (модульный, приватный) — сигнал выхода устаревшего учебного ответа изнутри `try` в `async_answer`
+  - `async _abandon_stale_answer(self, bridge: AudioBridge | None, held_manager: Any, own_sinks: list[_DownlinkSink]) -> None` — только локальный откат, без исключений
 
 - [ ] **Step 1: Написать падающие тесты** (учебный ответ удерживается так же, как в `_answering_controller` существующих регрессий: gate внутри `_setup_audio_bridge` или внутри `accept` собеседника)
 
@@ -221,9 +227,14 @@ async def test_real_ring_preempts_test_call(phase): ...
     # сразу после c.handle_signal(_ring(ac="B", call_id="c2")), без await:
     # payloads: [..., {"access_control_id": "A", "state": "ended", "test": True, "reason": "preempted"}, {"access_control_id": "B", "state": "ringing"} без ключа "test"]
     # c.current_call().call_id == "c2"; hold-задача настоящего поставлена; собеседник finished; подписчик intercom_downlink учебного разговора получил on_end
-async def test_preempted_test_answer_exits_locally_and_releases_lock(): ...
-    # connecting (gate в bridge и в accept по очереди): после gate.set() сервис получает ServiceValidationError call_ended_during_answer;
-    # нет ACTIVE с test-id; bridge.stop awaited; remove_audio_stream не вызван в выходе; c._bridge is None; c._downlink_sinks == []; c._uplink_sink is None; лок свободен
+@pytest.mark.parametrize("window", ["bridge", "accept"])
+@pytest.mark.parametrize("bridge_up", [True, False])
+async def test_preempted_test_answer_exits_locally_and_releases_lock(window, bridge_up): ...
+    # bridge_up=False — мост не поднялся (_start_bridge → None, первый приёмник — fallback self._on_downlink), существующий путь деградации
+    # после gate.set() сервис получает ServiceValidationError call_ended_during_answer; нет ACTIVE с test-id; лок свободен
+    # шпионы: _clear_uplink_sink вызван ровно 1 раз (синхронным вытеснением), _fail_answer и _rollback_aborted_answer не вызваны
+    # bridge_up: bridge.stop awaited 1 раз; remove_audio_stream не вызван в выходе; c._bridge is None; c._downlink_sinks == []; c._uplink_sink is None
+    # подписчик intercom_downlink учебного разговора получил on_end ровно 1 раз
 async def test_real_hold_starts_while_test_delete_is_held(): ...
     # учебный active с мостом, DELETE учебного стрима на gate; ring c2 → после выхода учебного ответа register_and_hold настоящего вызван, пока gate не открыт
 async def test_real_answer_reaches_active_and_ws_voice_while_test_delete_is_held(): ...
@@ -231,7 +242,7 @@ async def test_real_answer_reaches_active_and_ws_voice_while_test_delete_is_held
 async def test_real_fcm_ended_during_test_cleanup_ends_real_once(): ...  # ring c2 → ended c2 при удержанной уборке: ровно один ringing c2, затем ended c2; повторного ringing нет
 async def test_test_cleanup_does_not_suppress_real_sip_call_events(): ...  # после вытеснения: ответ и отбой c2 дают EVENT_SIP_CALL True и False
 async def test_stale_ring_does_not_preempt_test_call(): ...  # ring с call_invalidated в прошлом (реплей FCM после рестарта, A-72): учебный продолжается, payload ended не опубликован
-async def test_ring_preempts_test_call_in_every_controller(): ...  # два контроллера (две записи), учебный в первом; handle_signal(ring) обоим: первый вытеснен, оба в ringing c2
+async def test_ring_preempts_test_call_in_every_controller(hass): ...  # два контроллера подключены к SIGNAL_DOORBELL настоящим async_dispatcher_connect (как в async_setup_entry); учебный в первом; async_dispatcher_send(ring): первый вытеснен, оба в ringing c2
 ```
 
 Исход «настоящий» этой развилки (гварды `connecting` и разговора по-прежнему игнорируют `ring`) покрывают существующие `test_ring_of_other_panel_during_answer_is_ignored`, `test_ring_of_other_panel_during_fallback_answer_is_ignored` и `test_duplicate_ring_during_fallback_answer_is_ignored`; они запускаются в Step 4 без правок, дублей не писать.
@@ -245,8 +256,10 @@ Expected: FAIL — ring игнорируется гвардом `connecting` / �
 
 - В `_handle_ring_signal` после проверки протухшего дедлайна: `if self._active is not None and self._active.test: self._preempt_test_call()`. Это единственная новая развилка в `handle_signal`; гварды `_ending` и `connecting` ниже не меняются.
 - `_preempt_test_call` по шагам дизайна: (1) `self._generation += 1`; `self._emit_call_state(CALL_STATE_ENDED, reason=TEST_END_REASON_PREEMPTED)` пока `_active` учебный; снять `_call_timeout`, `_hold_timeout`; `peer, self._manager = self._manager, None`, `peer.detach()` если это собеседник; `bridge, self._bridge = self._bridge, None`; `self._clear_uplink_sink()` (подписчики учебного разговора получают конец до `ringing` настоящего); `self._active = None`; (4) `self._schedule_teardown(bridge, test=True)` — сеть только в фоне. После возврата `_handle_ring_signal` идёт обычным путём: `_call_state` уже `ended`, гвард `connecting` не срабатывает, `_begin_ringing` публикует настоящий `ringing`.
-- В `async_answer` запомнить `generation = self._generation` после `_validate_answer_preconditions`; после `await self._setup_audio_bridge(call)` и после `await held_manager.accept(...)`: `if self._answer_is_stale(call, generation): await self._abandon_stale_answer(bridge, held_manager)`.
-- `_abandon_stale_answer` (шаг 3): `held_manager.detach()`; из `_downlink_sinks` убрать только приёмник своего моста (тот, что поставил `_setup_audio_bridge` этого ответа), без `on_end`; `_clear_uplink_sink` не звать; `await bridge.stop()` без `remove_audio_stream` (мост не публиковался, стрим камера не собирала); поднять `call_ended_during_answer`. Лок освобождается выходом из `async with`; `_async_hold_current` настоящего стартует сразу.
+- В `async_answer` запомнить `generation = self._generation` после `_validate_answer_preconditions`. Внутри существующего `try`: сразу после `bridge = await self._setup_audio_bridge(call)`, без `await` между ними, запомнить `own_sinks = self._downlink_sinks` (список, который поставил именно этот setup, — с приёмником моста или fallback-приёмником `self._on_downlink`); после этой строки и после `await held_manager.accept(...)`: `if self._answer_is_stale(call, generation): raise _StaleTestAnswer`.
+- Перед `except Exception` и `except BaseException` добавить первым `except _StaleTestAnswer:` — `await self._abandon_stale_answer(bridge, held_manager, own_sinks)`, затем `raise ServiceValidationError(translation_domain=DOMAIN, translation_key="call_ended_during_answer") from None`. Так устаревший учебный ответ не попадает ни в `_fail_answer`, ни в `_rollback_aborted_answer` с его общим `_clear_uplink_sink`; живые ветки `except` не меняются.
+- `_abandon_stale_answer` (шаг 3): `held_manager.detach()` (идемпотентно, собеседник уже закончен вытеснением); `if self._downlink_sinks is own_sinks: self._downlink_sinks = []` — снимается только список этого ответа, без `on_end` (подписчики учебного разговора получили конец при вытеснении; если вытеснение пришло во время `accept`, список уже заменён вытеснением, и условие ложно); `_clear_uplink_sink` не звать; `if bridge is not None: await bridge.stop()` без `remove_audio_stream` (мост не публиковался, стрим камера не собирала). Лок освобождается выходом из `async with`; `_async_hold_current` настоящего стартует сразу.
+- Ветку `except BaseException` (отмена задачи ответа) под поколение не переделывать: отмена именно в окне между вытеснением и выходом учебного ответа не показана достижимой, а и в ней `_clear_uplink_sink` под `_answer_lock` не задевает настоящий вызов — его приёмники появятся только в его собственном ответе под тем же локом.
 - Шаг 6 уже выполнен в задаче 2 (`_fire_call_state(..., test=)` по объектам операции); здесь только тест `test_test_cleanup_does_not_suppress_real_sip_call_events`.
 
 - [ ] **Step 4: Тесты проходят, живые регрессии зелёные**
@@ -275,7 +288,7 @@ git commit -m "feat(test-call): настоящий звонок вытесняе
 **Interfaces:**
 - Consumes: `ActiveCall.test`, `call_id` учебного, `_preempt_test_call` (задачи 2–3).
 - Produces:
-  - `DoorbellCallController.async_answer(self, *, call_id: str | None = None) -> None`; `_validate_answer_preconditions(self, call_id: str | None = None)` при несовпадении `call.call_id != call_id` поднимает `ServiceValidationError(translation_key="call_not_current")`
+  - `DoorbellCallController.async_answer(self, *, call_id: str | None = None) -> None`; `_validate_answer_preconditions(self, call_id: str | None = None)` при несовпадении `_active` с `call_id` поднимает `ServiceValidationError(translation_key="call_not_current")`; эта сверка — первой, до `in_conversation` и `current_call()`, чтобы чужой идущий разговор не подменил причину на `call_already_active`
   - `DoorbellCallController.call_by_id(self, call_id: str) -> ActiveCall | None` — `_active`, если его `call_id` совпал (без проверки окна ответа: разговор живёт дольше окна)
   - `__init__.py`: `ATTR_CALL_ID = "call_id"`, `_CALL_ACTION_SCHEMA = vol.Schema({vol.Optional(ATTR_CALL_ID): cv.string}, extra=vol.ALLOW_EXTRA)` для `answer` и `hangup` (сейчас сервисы без схемы; `ALLOW_EXTRA`, чтобы существующие вызовы из автоматизаций с лишними полями не начали отвергаться — решение оркестратора 2026-12-09, «не ухудшить»)
   - `sensor.py`: `call_state_unique_id(place_id: str, access_control_id: str) -> str` (используется в `ElektronnyGorodCallStateSensor.__init__` и в задаче 6); атрибут `test: True` только при `data.get("test")`, иначе ключа нет
@@ -292,11 +305,14 @@ async def test_hangup_with_stale_test_call_id_refused(hass, order): ...
     # → "call_not_current"; async_end настоящего не вызван; контроллеры других записей не тронуты
 async def test_answer_and_hangup_with_matching_test_call_id(hass): ...  # учебный принят и завершён адресно
 async def test_hangup_with_call_id_finds_its_controller_among_many(hass): ...  # две записи; отбой адресно снимает только свою
-async def test_call_actions_reject_unknown_fields(hass): ...  # vol.Invalid на {"foo": 1}
+def test_call_actions_registered_with_schema(hass): ...  # hass.services.async_services()[DOMAIN]["answer"/"hangup"].schema is _CALL_ACTION_SCHEMA
+async def test_call_actions_keep_accepting_unknown_fields(hass): ...  # {"foo": 1} без call_id → прежняя семантика (answer отвечает текущему, hangup снимает все); {"call_id": id, "foo": 1} → адресно
+async def test_call_id_must_be_a_string(hass): ...  # {"call_id": ["x"]} → vol.Invalid; ни один контроллер не тронут
 async def test_call_not_current_is_translated(): ...  # по образцу test_refusal_message_is_translated
 # test_sensor_call_state.py
 async def test_test_call_sets_test_attribute(hass, mock_api): ...  # событие с "test": True → attributes["test"] is True
 async def test_real_call_has_no_test_attribute(hass, mock_api): ...  # следом событие без ключа → "test" not in attributes
+async def test_test_attribute_cleared_on_idle_reset(hass, mock_api): ...  # настоящий контроллер: start_test_call → async_hangup → async_fire_time_changed(+_IDLE_RESET_SEC) → state idle, "test" not in attributes
 def test_call_state_unique_id_matches_entity(): ...  # helper == прежний формат f"{DOMAIN}_call_state_{place}_{ac}"
 ```
 
@@ -334,8 +350,8 @@ git commit -m "feat(test-call): адресные answer/hangup по call_id и �
 - Test: `tests/test_call_camera_test_call.py`
 
 **Interfaces:**
-- Consumes: `get_test_stream_cleanup(hass)`, `TestStreamCleanup.track/wait` (задача 2); `ActiveCall.test` через `controller.current_call()`; `"test"` в `EVENT_CALL_STATE`.
-- Produces: правило для задачи 6 — пока `get_test_stream_cleanup(hass).pending`, старт учебного вызова запрещён.
+- Consumes: `get_call_stream_cleanup(hass)`, `CallStreamCleanup.track_test/wait_test` (задача 2); `ActiveCall.test` через `controller.current_call()`; `"test"` в `EVENT_CALL_STATE`.
+- Produces: правило для задачи 6 — пока `get_call_stream_cleanup(hass).busy` (учебная уборка или уборка камеры любого вызова), старт учебного вызова запрещён.
 
 - [ ] **Step 1: Написать падающие тесты** (каркас — `tests/test_call_camera_lifecycle.py`; go2rtc — мок с записью порядка PUT/DELETE)
 
@@ -343,7 +359,11 @@ git commit -m "feat(test-call): адресные answer/hangup по call_id и �
 async def test_real_call_stream_waits_for_test_cleanup(hass): ...
     # отслеживаемая уборка учебного на gate → put_call_stream настоящего не вызван; после gate.set() — вызван; порядок: DELETE учебного раньше PUT настоящего
 async def test_real_call_stream_not_delayed_without_test_cleanup(hass): ...  # пустой барьер → PUT сразу (живой исход развилки)
-async def test_test_call_end_tracks_camera_teardown(hass): ...  # ended с "test": True → pending до конца _async_call_finished; ended без "test" → барьер не трогается
+async def test_test_call_end_tracks_camera_teardown(hass): ...  # ended с "test": True → test_pending до конца _async_call_finished; ended без "test" → test_pending False (wait_test настоящего его не ждёт)
+async def test_camera_teardown_of_any_call_keeps_cleanup_busy(hass): ...  # настоящий ended, provider refresh/DELETE камеры на gate: busy True, test_pending False; после gate.set() — busy False
+async def test_real_build_skips_put_when_call_ended_during_wait(hass): ...
+    # учебная уборка на gate; настоящий active, его сборка ждёт wait_test; настоящий кончился (BYE через _schedule_audio_cleanup); gate.set()
+    # → put_call_stream этой сборкой не вызван, remove_audio_stream этой сборкой не вызван, stream_source вернул None, HA Stream не создан
 async def test_test_call_build_is_tracked_and_does_not_wait(hass): ...  # сборка для учебного: future отслеживается, сама барьер не ждёт (нет самоблокировки)
 async def test_late_test_delete_keeps_real_stream_across_entries(hass): ...
     # две записи с общим go2rtc: учебный в A кончился, DELETE A на gate; настоящий в B active → PUT B после DELETE A; итог: стрим в go2rtc-моке есть
@@ -356,9 +376,9 @@ Expected: FAIL — PUT настоящего уходит до DELETE учебн�
 
 - [ ] **Step 3: Реализовать**
 
-- `_on_call_state`: для `ended`/`error` с `data.get("test")` задача `_async_call_finished()` дополнительно `get_test_stream_cleanup(self.hass).track(task)`.
+- `_on_call_state`: для любого `ended`/`error` синхронно `camera_teardown_started()`, задача — обёртка над `_async_call_finished()` с `camera_teardown_finished()` в `finally` (только учёт, поведение уборки не меняется, настоящий вызов этого счётчика не ждёт); при `data.get("test")` задача дополнительно `get_call_stream_cleanup(self.hass).track_test(task)`.
 - `stream_source`: если сборка идёт для учебного вызова (`controller.current_call()` с `test`), её in-flight future отслеживается барьером — поздний DELETE в `_build_call_stream` :393–399 входит в уборку учебного.
-- `_build_call_stream`: перед `put_call_stream` для **настоящего** вызова `await get_test_stream_cleanup(self.hass).wait()`; для учебного не ждать (его собственная future в барьере). Существующая проверка `_is_current(bridge)` после PUT остаётся как есть.
+- `_build_call_stream`: перед `put_call_stream` для **настоящего** вызова `await get_call_stream_cleanup(self.hass).wait_test()` и сразу после ожидания `if not self._is_current(bridge): return None` — вызов, кончившийся за время ожидания, PUT не отправляет (инвариант `test_late_call_stream_build_does_not_outlive_the_call`); для учебного не ждать (его собственная future в барьере). Существующая проверка `_is_current(bridge)` после PUT остаётся как есть.
 
 - [ ] **Step 4: Тесты проходят**
 
@@ -382,15 +402,15 @@ git commit -m "feat(test-call): поздняя уборка учебного с�
 - Test: `tests/test_test_call_ws.py`
 
 **Interfaces:**
-- Consumes: `idle_for_test_call`, `start_test_call`, `live_test_call`, `TestCallPeer.feed_guest/guest_hangup/add_guest_listener` (задачи 1–2); `call_state_unique_id` (задача 4); `get_test_stream_cleanup(hass).pending` (задачи 2, 5); `_DownlinkSubscription` (`downlink_ws.py`); `_DEFAULT_SAMPLE_RATE`, `_MIN_SAMPLE_RATE`, `_MAX_SAMPLE_RATE` (`uplink_ws.py`); `async_get_coordinator`, entity registry (как `history_ws._resolve_target`).
+- Consumes: `idle_for_test_call`, `start_test_call`, `live_test_call`, `TestCallPeer.feed_guest/guest_hangup/add_guest_listener` (задачи 1–2); `call_state_unique_id` (задача 4); `get_call_stream_cleanup(hass).busy` (задачи 2, 5); `_DownlinkSubscription` (`downlink_ws.py`); `_DEFAULT_SAMPLE_RATE`, `_MIN_SAMPLE_RATE`, `_MAX_SAMPLE_RATE` (`uplink_ws.py`); `async_get_coordinator`, entity registry (как `history_ws._resolve_target`).
 - Produces (все `@websocket_api.require_admin` → `@websocket_api.websocket_command` → `@callback`):
   - `elektronny_gorod/test_call/start` `{entity_id: str}` — подписка; первое событие `{"test_call_id": id, "state": "ringing"}`, далее `{"test_call_id", "state", "reason"?}` из `EVENT_CALL_STATE` с этим `call_id`; ошибки `not_found` (сущность не `sensor.*_call_state` загруженной записи), `call_in_progress`
   - `elektronny_gorod/test_call/resume` `{test_call_id: str}` — подписка; живой вызов — снимок текущей фазы, затем события; кончился или чужой — сразу `{"test_call_id", "state": "ended"}`, новый вызов не создаётся
   - `elektronny_gorod/test_call/hangup` `{test_call_id: str}` — `peer.guest_hangup()`; нет вызова — ошибка `not_found`
-  - `elektronny_gorod/test_call/guest_mic` `{test_call_id: str, sample_rate: int}` — binary handler, привязанный к собеседнику этого вызова; ответ `{"handler_id": int}`; нет вызова — `not_found`
+  - `elektronny_gorod/test_call/guest_mic` `{test_call_id: str, sample_rate: int}` — binary handler, привязанный к собеседнику этого вызова; ответ `{"handler_id": int}`; нет вызова — `not_found`. Жизненный цикл handler-а — на сервере: `peer.add_guest_listener(None, on_end=release)`, где `release` идемпотентно снимает binary handler и убирает `connection.subscriptions[msg["id"]]`; запись в `connection.subscriptions` при unsubscribe/разрыве снимает handler и end-listener, вызов не трогает. Так слот handler-а (в HA 2026.12 их не больше 255 на соединение, `websocket_api/connection.py` `async_register_binary_handler`) и ссылка на законченного собеседника освобождаются концом вызова; клиенту отдельный unsubscribe не нужен, live `intercom_uplink` не меняется
   - `elektronny_gorod/test_call/guest_audio` `{test_call_id: str}` — подписка `_DownlinkSubscription` через `peer.add_guest_listener(sub.feed, on_end=sub.end)`; нет вызова — `not_found`
   - `async_register_test_call_ws_commands(hass: HomeAssistant) -> None` (один раз на интеграцию, флаг в `hass.data`)
-  - внутренние `_resolve_panel(hass, entity_id) -> tuple[str, str, str] | None` (`entry_id`, `place_id`, `access_control_id`), `_try_start(hass, entry_id, place_id, access_control_id) -> str | None` (синхронно: все контроллеры `idle_for_test_call` и барьер не `pending`, затем `start_test_call` у контроллера записи — проверка и установка в одном шаге event loop), `_find_test_call(hass, test_call_id) -> tuple[DoorbellCallController, TestCallPeer, str] | None`
+  - внутренние `_resolve_panel(hass, entity_id) -> tuple[str, str, str] | None` (`entry_id`, `place_id`, `access_control_id`), `_try_start(hass, entry_id, place_id, access_control_id) -> str | None` (синхронно: все контроллеры `idle_for_test_call` и `get_call_stream_cleanup(hass).busy` ложно, затем `start_test_call` у контроллера записи — проверка и установка в одном шаге event loop), `_find_test_call(hass, test_call_id) -> tuple[DoorbellCallController, TestCallPeer, str] | None`
 
 - [ ] **Step 1: Написать падающие тесты** (каркас — `tests/test_uplink_ws.py`, `tests/test_downlink_ws.py`, `tests/test_history_ws.py`; не-админ — `hass_ws_client` с `hass_read_only_user` или `connection.user.is_admin = False` → `Unauthorized`)
 
@@ -398,8 +418,9 @@ git commit -m "feat(test-call): поздняя уборка учебного с�
 @pytest.mark.parametrize("command", ["start", "resume", "hangup", "guest_mic", "guest_audio"])
 def test_every_guest_command_requires_admin(command): ...
 def test_start_unknown_entity_is_not_found(): ...
-@pytest.mark.parametrize("busy", ["real_ringing_other_entry", "real_conversation_other_entry", "test_cleanup_pending"])
+@pytest.mark.parametrize("busy", ["real_ringing_other_entry", "real_conversation_other_entry", "test_cleanup_pending", "camera_teardown_after_real_call", "camera_teardown_after_real_call_other_entry"])
 def test_start_refused_when_any_entry_busy(busy): ...  # ошибка "call_in_progress", ни один контроллер не начал вызов
+    # camera_teardown_after_real_call(_other_entry): настоящий answer → hangup публичным путём, уборка camera.intercom_call (refresh провайдера/DELETE) на gate → start отказан; после gate.set() тот же start успешен
 def test_second_start_is_refused(): ...  # Review Focus: два start подряд → второй "call_in_progress", вызов один
 def test_start_sends_id_and_ringing_then_phases(): ...  # события ringing → active → ended (reason "preempted" при вытеснении) с тем же test_call_id
 async def test_test_call_never_reaches_doorbell_signal(hass): ...  # слушатель async_dispatcher_connect(SIGNAL_DOORBELL) не вызван на start → answer → hangup
@@ -412,6 +433,10 @@ def test_guest_hangup_before_and_after_answer(): ...  # фаза ended в обо
 def test_guest_mic_schema_matches_intercom_uplink(): ...  # 7999 и 192001 отвергаются, 44100 принимается, default 48000
 async def test_guest_mic_frames_reach_resident_downlink_after_answer(): ...  # до ответа peer.feed_guest отбрасывает; после — подписчик intercom_downlink жителя получает не-тишину
 async def test_guest_mic_handler_of_ended_call_never_feeds_next_call(): ...  # handler h1 вызова 1; вызов 1 кончился; вызов 2 принят; кадр через h1 → feed_guest второго собеседника не вызван (spy)
+async def test_guest_mic_handler_is_released_when_its_call_ends(): ...
+    # одно соединение, три вызова подряд start → guest_mic → отбой: после каждого конца слот connection.binary_handlers[h-1] is None и msg_id нет в connection.subscriptions;
+    # число занятых слотов после серии не растёт; разрыв посреди вызова снимает handler, вызов жив (live_test_call не None)
+async def test_guest_ws_debug_logs_carry_no_audio(caplog): ...  # caplog DEBUG за guest_mic и guest_audio: нет base64 из событий и байтов кадров
 async def test_guest_audio_events_match_intercom_downlink_format(): ...  # ключи {codec, sample_rate, frame_ms, data}, 2 кадра на событие, {"ended": True} на конце
 def test_register_commands_once(): ...
 ```
@@ -444,6 +469,7 @@ git commit -m "feat(test-call): пять admin-only WS-команд гостя �
 **Files:**
 - Create: `frontend/src/components/ws-command.ts`
 - Modify: `frontend/src/components/mic-controller.ts` (конструктор :141–144, `_validSub` :315–321, `_subscribe` :324–345), `frontend/src/components/downlink-player.ts` (конструктор :228–231, `_subscribe` :396–409)
+- Modify (сборка): `custom_components/elektronny_gorod/www/eg-intercom-call-card.js`
 - Test: `frontend/test/mic-controller-uplink.test.ts`, `frontend/test/downlink-player.test.ts`
 
 **Interfaces:**
@@ -473,19 +499,17 @@ Expected: FAIL — `setCommand is not a function`
 
 `_validSub` дополнительно сравнивает ключ команды подписки (`UplinkSub.command`); живая карточка `setCommand` не зовёт, её поведение не меняется.
 
-- [ ] **Step 4: Тесты и typecheck проходят**
+- [ ] **Step 4: Тесты, typecheck и сборка**
 
-Run: `cd frontend && npx vitest run && npm run typecheck`
-Expected: PASS
+Run: `cd frontend && npx vitest run && npm run typecheck && npm run build`
+Expected: PASS; `built → ../custom_components/elektronny_gorod/www/eg-intercom-call-card.js`
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add frontend/src/components/ws-command.ts frontend/src/components/mic-controller.ts frontend/src/components/downlink-player.ts frontend/test/mic-controller-uplink.test.ts frontend/test/downlink-player.test.ts
+git add frontend/src/components/ws-command.ts frontend/src/components/mic-controller.ts frontend/src/components/downlink-player.ts frontend/test/mic-controller-uplink.test.ts frontend/test/downlink-player.test.ts custom_components/elektronny_gorod/www/eg-intercom-call-card.js
 git commit -m "feat(test-call): микрофон и плеер голоса принимают WS-команду и её параметры"
 ```
-
-Бандл здесь не пересобирается: живое поведение не меняется, пересборка — в задаче 8.
 
 ---
 
@@ -561,6 +585,7 @@ it("_open never unlocks during a test call, even from a finished gesture", ...) 
 it("_open unlocks for a real call", ...)                        // test отсутствует → unlock вызван
 it("answer and hangup pass call_id only for a test call", ...)  // test: callService("elektronny_gorod","answer",{call_id:"test-x"}); настоящий: ровно ("elektronny_gorod","answer") без третьего аргумента, то же для hangup
 it("guest tab does not start player and mic for its test call", ...)  // Review Focus: флаг = call_id → при active ни subscribeMessage intercom_downlink, ни intercom_uplink; виден guestNotice; кнопки ответа скрыты
+it("preempted test panel yields to the real call", ...)      // doorbells [A, B]: A ended с test, B ringing без test → карточка показывает B (bus → sensor → _active), метки учебного нет
 it("another tab talks normally in a test call", ...)            // флага нет → плеер и микрофон стартуют как в живом звонке
 ```
 
@@ -647,5 +672,5 @@ git commit -m "docs(test-call): инструкция учебного вызов
 ## Self-review
 
 - **Покрытие дизайна:** собеседник — задача 1; допуск по всем записям, «тихо», ответ без FCM-токена, страховки, дверь — задачи 2 и 6; шаги 1–6 вытеснения — задачи 2, 3, 5; `call_id` в сервисах — задача 4; признак `test` в событии и сенсоре — задачи 2 и 4; пять WS-команд, `require_admin`, `resume`, разрыв без конца вызова, привязка микрофона к id — задача 6; параметризация компонентов — задача 7; карточка гостя, флаг окна, роль в диагностике — задача 8; метка, запрет в `_open`, `call_id` только при `test` — задача 9; документация — задача 10. Разделы «Тесты» дизайна разнесены по задачам 1–9.
-- **Согласованность имён:** `TestCallPeer`, `TestStreamCleanup`/`get_test_stream_cleanup`, `start_test_call`, `live_test_call`, `call_by_id`, `idle_for_test_call`, `_preempt_test_call`, `call_state_unique_id`, `WsCommand`/`setCommand`, `testCallGuest`/`setTestCallGuest` используются одинаково во всех задачах.
+- **Согласованность имён:** `TestCallPeer`, `CallStreamCleanup`/`get_call_stream_cleanup`, `start_test_call`, `live_test_call`, `call_by_id`, `idle_for_test_call`, `_preempt_test_call`, `call_state_unique_id`, `WsCommand`/`setCommand`, `testCallGuest`/`setTestCallGuest` используются одинаково во всех задачах.
 - **Отступление от шаблона навыка:** заголовок без ссылки на конкретный инструмент исполнения — планы репозитория tool-independent (`docs/plans/README.md`).
