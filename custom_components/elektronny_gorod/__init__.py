@@ -70,6 +70,7 @@ from .history import HistoryManager
 from .history_ws import async_register_history_ws_command
 from .sip.call_controller import DoorbellCallController, Go2RtcConfig
 from .stream_manager import CameraStreamManager
+from .test_call_ws import async_register_test_call_ws_commands
 from .uplink_ws import async_register_uplink_card, async_register_uplink_ws_command
 from .user_agent import UserAgent
 
@@ -253,6 +254,8 @@ async def async_setup_entry(
     async_register_uplink_ws_command(hass)
     # ADR-0018: голос гостя карточке по HA-WS, независимо от видеоплеера.
     async_register_downlink_ws_command(hass)
+    # Учебный вызов: пять admin-only команд гостя.
+    async_register_test_call_ws_commands(hass)
     await async_register_uplink_card(hass)
 
     # One-time migration: legacy state (disabled_by на entities/devices от
