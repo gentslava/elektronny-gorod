@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from custom_components.elektronny_gorod.call_stream_barrier import (
     CallStreamCleanup,
@@ -24,6 +24,7 @@ from custom_components.elektronny_gorod.call_stream_barrier import (
 from custom_components.elektronny_gorod.const import (
     CALL_STATE_ACTIVE,
     CALL_STATE_ENDED,
+    CALL_STATE_ERROR,
     CALL_STATE_IDLE,
     CALL_STATE_RINGING,
     EVENT_CALL_STATE,
@@ -33,6 +34,7 @@ from custom_components.elektronny_gorod.sip.call_controller import (
     _MAX_CALL_SEC,
     EVENT_SIP_CALL,
     TEST_CALL_ID_PREFIX,
+    TEST_END_REASON_ERROR,
     TEST_END_REASON_GUEST_HANGUP,
     TEST_END_REASON_HANGUP,
     TEST_END_REASON_TIMEOUT,
@@ -357,6 +359,99 @@ async def test_real_answer_without_fcm_token_still_refused():
 
     assert err.value.translation_key == "answer_failed"
     mgr_cls.assert_not_called()
+
+
+async def test_failed_test_answer_ends_call_and_retry_never_reaches_sip():
+    """Сбой подготовки звука кончает учебный вызов: повтор не уходит в SIP."""
+    c, tasks = _collecting_controller(go2rtc=_GO2RTC)
+    call_id = c.start_test_call("P", "A")
+    peer = c._manager
+
+    with patch(_MGR_PATH) as mgr_cls, patch(
+        f"{_CC}.detect_lan_ip", side_effect=OSError("no udp socket")
+    ):
+        with pytest.raises(HomeAssistantError) as err:
+            await c.async_answer()
+        assert err.value.translation_key == "answer_failed"
+
+        with pytest.raises(ServiceValidationError) as err:
+            await c.async_answer()
+        assert err.value.translation_key == "no_active_call"
+
+    mgr_cls.assert_not_called()
+    c._api.mint_sip_device.assert_not_called()
+    payload = _call_state_payloads(c._hass)[-1]
+    assert payload["state"] == CALL_STATE_ERROR
+    assert payload["test"] is True
+    assert payload["reason"] == TEST_END_REASON_ERROR
+    assert payload["call_id"] == call_id
+    assert peer.finished
+    assert _sip_call_events(c._hass) == []
+    assert c.idle_for_test_call is True
+
+    next_id = c.start_test_call("P", "A")
+    assert next_id != call_id
+    assert _call_state_payloads(c._hass)[-1]["state"] == CALL_STATE_RINGING
+    _finish_peer(c)
+    await asyncio.gather(*tasks)
+
+
+async def test_failed_real_answer_keeps_call_for_register_on_answer_retry():
+    """Настоящий вызов после сбоя ответа жив: повтор идёт через register-on-answer."""
+    c, tasks = _collecting_controller(go2rtc=_GO2RTC)
+    held = _sip_manager_mock()
+    fallback = _sip_manager_mock()
+    fallback.async_answer = AsyncMock(return_value=True)
+    with patch(_MGR_PATH, side_effect=[held, fallback]) as mgr_cls:
+        c.handle_signal(_ring())
+        await _settle()
+        assert c._manager is held, "предпосылка: держимое плечо поднято"
+        with patch(f"{_CC}.detect_lan_ip", side_effect=OSError("no udp socket")):
+            with pytest.raises(HomeAssistantError) as err:
+                await c.async_answer()
+        assert err.value.translation_key == "answer_failed"
+        assert c.current_call() is not None
+
+        with _go2rtc_patches():
+            await c.async_answer()
+
+    assert mgr_cls.call_count == 2
+    fallback.async_answer.assert_awaited_once()
+    assert _call_states(c._hass)[-1] == CALL_STATE_ACTIVE
+    await asyncio.gather(*tasks)
+
+
+async def test_test_answer_cancelled_during_bridge_start():
+    """Отмена ответа на подъёме моста: учебный кончается `error` с причиной, тихо."""
+    c, tasks = _collecting_controller(go2rtc=_GO2RTC)
+    c.start_test_call("P", "A")
+    peer = c._manager
+    assert c._ring_timeout is not None and c._hold_timeout is not None
+    started = asyncio.Event()
+
+    async def _hang() -> None:
+        started.set()
+        await asyncio.Event().wait()
+
+    with _go2rtc_patches(), patch(f"{_CC}.AudioBridge") as bridge_cls:
+        bridge_cls.return_value.start = AsyncMock(side_effect=_hang)
+        bridge_cls.return_value.stop = AsyncMock()
+        answer = asyncio.create_task(c.async_answer())
+        await asyncio.wait_for(started.wait(), 1)
+        answer.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await answer
+
+    payload = _call_state_payloads(c._hass)[-1]
+    assert payload["state"] == CALL_STATE_ERROR
+    assert payload["test"] is True
+    assert payload["reason"] == TEST_END_REASON_ERROR
+    assert peer.finished
+    assert not c._answer_lock.locked()
+    assert c._ring_timeout is None and c._hold_timeout is None
+    assert c._active is None and c._manager is None
+    assert _sip_call_events(c._hass) == []
+    await asyncio.gather(*tasks)
 
 
 # ─── завершения учебного вызова ─────────────────────────────────────────────

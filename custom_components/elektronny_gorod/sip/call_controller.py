@@ -551,7 +551,7 @@ class DoorbellCallController:
             except Exception as err:  # noqa: BLE001 — degrade: мост и held снять, экран живёт от FCM
                 LOGGER.warning("SIP answer: accept/register упал — снимаю мост (degrade)",
                                exc_info=True)
-                failure = self._fail_answer()
+                failure = self._fail_answer(call)
                 await self._rollback_aborted_answer(bridge, held_manager)
                 raise failure from err
             except BaseException:
@@ -564,7 +564,7 @@ class DoorbellCallController:
                 raise
 
             if not ok:
-                failure = self._fail_answer()
+                failure = self._fail_answer(call)
                 await self._rollback_aborted_answer(bridge, held_manager)
                 raise failure
             self._bridge = bridge
@@ -573,19 +573,25 @@ class DoorbellCallController:
             self._schedule_call_timeout()
 
     @callback
-    def _fail_answer(self) -> HomeAssistantError:
+    def _fail_answer(self, call: ActiveCall) -> HomeAssistantError:
         """Неудачный ответ — терминальная фаза `error` и причина для сервиса.
 
         Из `error` фазу возвращает в `idle` `_schedule_idle_reset` (A-72).
         Если за время ответа фаза ушла из `connecting`, вызов кончился без
         нас: гость повесил трубку (CANCEL/BYE) или пришёл FCM `ended`, и
         `ended` уже опубликован. `error` поверх него сообщил бы о сбое связи
-        на звонке, который просто закончился, — и причина у отказа своя."""
+        на звонке, который просто закончился, — и причина у отказа своя.
+
+        Настоящий вызов остаётся активным: панель ещё звонит, повторный ответ
+        пойдёт через register-on-answer. Учебный кончается здесь: откат снимет
+        его собеседника, а без собеседника повторный ответ ушёл бы в SIP."""
         if self._call_state != CALL_STATE_CONNECTING:
             return ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="call_ended_during_answer"
             )
         self._emit_call_state(CALL_STATE_ERROR, reason=TEST_END_REASON_ERROR)
+        if call.test and self._active is call:
+            self._active = None
         return HomeAssistantError(
             translation_domain=DOMAIN, translation_key="answer_failed"
         )
