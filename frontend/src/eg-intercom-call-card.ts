@@ -20,7 +20,7 @@ import {
   micBannerReason,
   shouldAutoStartMic,
 } from "./components/mic-controller.js";
-import { DownlinkPlayer } from "./components/downlink-player.js";
+import { DownlinkPlayer, type GuestAudioRoute } from "./components/downlink-player.js";
 import {
   CallDiagnostics,
   DIAG_LOGGER,
@@ -73,7 +73,14 @@ interface CardConfig {
   layout?: "compact" | "full";
   /** Снимки звонка в журнал HA (по умолчанию включено; `false` — выключить). */
   diagnostics?: boolean;
+  /**
+   * Экспериментально (A-163): `call` — при включённом микрофоне голос гостя играет
+   * в канале разговора, которым управляют кнопки громкости. По умолчанию `media`.
+   */
+  guest_audio_route?: GuestAudioRoute;
 }
+
+const GUEST_AUDIO_ROUTES: readonly GuestAudioRoute[] = ["media", "call"];
 
 interface HaConnEvents {
   addEventListener?: (ev: string, cb: () => void) => void;
@@ -156,6 +163,13 @@ export class EgIntercomCallCard extends LitElement {
     },
   );
 
+  constructor() {
+    super();
+    // Захват микрофона поднят/освобождён — плеер голоса гостя знает об этом всегда
+    // (диагностика `after_capture`), а играет в контексте микрофона только в `call`.
+    this._mic.onCapture = (ac) => this._downlink.setCaptureContext(ac);
+  }
+
   public setConfig(config: CardConfig): void {
     const list = config?.doorbells
       ?? (config?.call_state
@@ -164,8 +178,13 @@ export class EgIntercomCallCard extends LitElement {
     if (!list.length || list.some((d) => !d.call_state)) {
       throw new Error("eg-intercom-call-card: укажите 'doorbells' (с call_state) или 'call_state'");
     }
+    const route = config.guest_audio_route ?? "media";
+    if (!GUEST_AUDIO_ROUTES.includes(route)) {
+      throw new Error("eg-intercom-call-card: guest_audio_route — 'media' или 'call'");
+    }
     this._config = config;
     this._doorbells = list;
+    this._downlink.setRoute(route);
     if (config.diagnostics === false) {
       // Выключили посреди звонка — запись прекращается сразу, без последнего снимка.
       this._diagStop("", false);

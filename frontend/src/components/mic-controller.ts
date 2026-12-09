@@ -103,6 +103,12 @@ export class MicController {
   public lastError = "";
   /** События для диагностики звонка (запуск, подписка, переподписка, ошибки). */
   public onEvent?: (name: string) => void;
+  /**
+   * Захват поднят (AudioContext микрофона, созданный после getUserMedia) или
+   * освобождается (`undefined`, до закрытия контекста). Голос гостя в режиме
+   * `guest_audio_route: call` играет в этом контексте (A-163).
+   */
+  public onCapture?: (ac?: AudioContext) => void;
   private _sent = 0;
 
   private _ctx?: AudioCtxRefs;
@@ -268,6 +274,7 @@ export class MicController {
 
       if (this._startRes === res) this._startRes = undefined; // владелец теперь _ctx
       this._ctx = { ac, stream, node: capture, src };
+      this._capture(ac);
       this._emit("ul_on");
       this.active = true;
       this.lastError = "";
@@ -287,8 +294,11 @@ export class MicController {
     if (this._startRes) releaseCapture(this._startRes);
     this._startRes = undefined;
     const c = this._ctx;
-    if (c) releaseCapture(c);
     this._ctx = undefined;
+    if (c) {
+      this._capture(undefined); // голос гостя уходит из контекста до его закрытия
+      releaseCapture(c);
+    }
     this.active = false;
     if (this._wUrl) {
       try {
@@ -367,6 +377,14 @@ export class MicController {
       this.onEvent?.(name);
     } catch {
       /* диагностика не мешает микрофону */
+    }
+  }
+
+  private _capture(ac?: AudioContext): void {
+    try {
+      this.onCapture?.(ac);
+    } catch {
+      /* голос гостя не мешает микрофону */
     }
   }
 

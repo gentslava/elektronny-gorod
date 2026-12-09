@@ -130,9 +130,20 @@ class FakeAudioContext {
   public state: AudioContextState = "suspended";
   public currentTime = 0;
   public sampleRate = 48000;
+  public baseLatency?: number;
+  public outputLatency?: number;
   public destination = {};
   public readonly sources: FakeBufferSource[] = [];
-  public readonly gain = { gain: { value: 1 }, connect: (): void => {} };
+  public readonly gain = {
+    gain: { value: 1 },
+    connected: false,
+    connect(): void {
+      this.connected = true;
+    },
+    disconnect(): void {
+      this.connected = false;
+    },
+  };
   private _listeners: (() => void)[] = [];
   public closed = false;
   constructor() {
@@ -524,6 +535,129 @@ describe("DownlinkPlayer", () => {
       player.dispose();
       expect(ctx().closed).toBe(true);
       expect(player.blocked).toBe(false);
+    });
+  });
+
+  describe("guest_audio_route (A-163)", () => {
+    /** AudioContext микрофона: создан после getUserMedia и уже идёт. */
+    function captureCtx(time = 5): FakeAudioContext {
+      const ac = new FakeAudioContext();
+      ac.state = "running";
+      ac.currentTime = time;
+      ac.sampleRate = 16000;
+      return ac;
+    }
+
+    /** Ответили тапом (prime в жесте), подписка есть; контекст плеера — первый. */
+    async function answered(): Promise<FakeAudioContext> {
+      player.prime();
+      await player.start();
+      const own = ctx();
+      own.currentTime = 1;
+      return own;
+    }
+
+    it("по умолчанию media: захват микрофона не меняет вывод голоса гостя", async () => {
+      const events: string[] = [];
+      player.onEvent = (n) => events.push(n);
+      const own = await answered();
+      const mic = captureCtx();
+      player.setCaptureContext(mic as never);
+      conn.emit(chunk());
+
+      expect(player.route).toBe("media");
+      expect(own.sources).toHaveLength(1);
+      expect(own.sources[0].startedAt).toBeCloseTo(1 + JITTER_DEFAULTS.target);
+      expect(mic.sources).toHaveLength(0);
+      expect(mic.gain.connected).toBe(false); // в контекст микрофона плеер не лезет
+      expect(events.filter((e) => e.startsWith("dl_out"))).toEqual([]);
+      expect(player.stats()).toMatchObject({ route: "media", ctx_src: "own", after_capture: false, ctx_rate: 48000 });
+    });
+
+    it("call: до захвата голос играет сразу в своём контексте, после — в контексте микрофона встык", async () => {
+      player.setRoute("call");
+      const events: string[] = [];
+      player.onEvent = (n) => events.push(n);
+      const own = await answered();
+      conn.emit(chunk()); // микрофона ещё нет — без ожидания
+      expect(own.sources[0].startedAt).toBeCloseTo(1 + JITTER_DEFAULTS.target);
+
+      const mic = captureCtx(5);
+      mic.baseLatency = 0.0101;
+      mic.outputLatency = 0.042;
+      player.setCaptureContext(mic as never);
+      conn.emit(chunk());
+
+      expect(own.sources).toHaveLength(1);
+      expect(own.sources[0].stopped).toBe(false); // запас своего контекста доигрывает
+      expect(mic.sources).toHaveLength(1);
+      // Встык за запасом своего контекста (0,12 с от его «сейчас»), на часах микрофона.
+      expect(mic.sources[0].startedAt).toBeCloseTo(5 + JITTER_DEFAULTS.target + 0.04);
+      expect(mic.gain.connected).toBe(true);
+      expect(events).toContain("dl_out_mic");
+      expect(player.stats()).toMatchObject({
+        route: "call", ctx_src: "mic", after_capture: true, ctx_rate: 16000, base_ms: 10, out_ms: 42, ctx: "running",
+      });
+    });
+
+    it("call: микрофон выключили — куски в его контексте глушатся, голос продолжается в своём", async () => {
+      player.setRoute("call");
+      const own = await answered();
+      const mic = captureCtx();
+      player.setCaptureContext(mic as never);
+      conn.emit(chunk());
+      expect(mic.sources).toHaveLength(1);
+
+      player.setCaptureContext(undefined); // MicController.stop() до закрытия контекста
+      expect(mic.sources[0].stopped).toBe(true);
+      expect(mic.gain.connected).toBe(false);
+      expect(mic.closed).toBe(false); // контекст микрофона закрывает MicController
+      conn.emit(chunk());
+      expect(own.sources).toHaveLength(1);
+      expect(own.sources[0].startedAt).toBeCloseTo(1 + JITTER_DEFAULTS.target);
+      expect(player.stats()).toMatchObject({ ctx_src: "own", after_capture: false });
+
+      const again = captureCtx(9); // микрофон снова включили — новый контекст захвата
+      player.setCaptureContext(again as never);
+      conn.emit(chunk());
+      expect(again.sources).toHaveLength(1);
+      expect(player.stats()).toMatchObject({ ctx_src: "mic", after_capture: true });
+    });
+
+    it("call: контекст микрофона не запущен браузером (нет активации) — голос в своём контексте", async () => {
+      player.setRoute("call");
+      const own = await answered();
+      const mic = captureCtx();
+      mic.state = "suspended";
+      player.setCaptureContext(mic as never);
+      conn.emit(chunk());
+      expect(own.sources).toHaveLength(1);
+      expect(mic.sources).toHaveLength(0);
+      expect(player.blocked).toBe(false);
+    });
+
+    it("call: «Звук» глушит и вывод в контексте микрофона", async () => {
+      player.setRoute("call");
+      await answered();
+      const mic = captureCtx();
+      player.setCaptureContext(mic as never);
+      conn.emit(chunk());
+      player.setMuted(true);
+      expect(mic.gain.gain.value).toBe(0);
+      expect(ctx().gain.gain.value).toBe(0);
+    });
+
+    it("call: dispose() закрывает свой контекст, а контекст микрофона не трогает", async () => {
+      player.setRoute("call");
+      const own = await answered();
+      const mic = captureCtx();
+      player.setCaptureContext(mic as never);
+      conn.emit(chunk());
+      player.dispose();
+      expect(own.closed).toBe(true);
+      expect(mic.closed).toBe(false);
+      expect(mic.sources[0].stopped).toBe(true);
+      expect(mic.gain.connected).toBe(false);
     });
   });
 });

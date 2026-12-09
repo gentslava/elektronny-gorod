@@ -361,4 +361,32 @@ describe("MicController: один владелец запуска захвата
     expect(tracks.every((t) => t.stopped)).toBe(true);
     expect(conn.socket!.sent).toHaveLength(0);
   });
+
+  describe("onCapture: контекст захвата для голоса гостя (A-163)", () => {
+    it("отдаёт контекст после getUserMedia, а при stop() — undefined до закрытия контекста", async () => {
+      const seen: { ac?: unknown; tracksLive: boolean; closed?: boolean }[] = [];
+      mic.onCapture = (ac) =>
+        seen.push({ ac, tracksLive: tracks.some((t) => !t.stopped), closed: contexts[0]?.closed });
+      await mic.start();
+      expect(seen).toEqual([{ ac: contexts[0], tracksLive: true, closed: false }]);
+
+      mic.stop();
+      expect(seen[1]).toEqual({ ac: undefined, tracksLive: true, closed: false });
+      expect(contexts[0].closed).toBe(true);
+      expect(tracks.every((t) => t.stopped)).toBe(true);
+    });
+
+    it("отменённый запуск контекст не отдаёт", async () => {
+      const seen: unknown[] = [];
+      mic.onCapture = (ac) => seen.push(ac);
+      const reply = deferred();
+      conn.replies = [() => reply.promise];
+      const started = mic.start();
+      await flush();
+      mic.stop();
+      reply.resolve({ handler_id: 1 });
+      await started;
+      expect(seen).toEqual([]);
+    });
+  });
 });
