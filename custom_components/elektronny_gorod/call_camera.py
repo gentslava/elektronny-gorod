@@ -24,6 +24,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import DeviceInfo
 from yarl import URL
 
+from .call_stream_barrier import CallStreamCleanup, get_call_stream_cleanup
 from .const import (
     CALL_STATE_ACTIVE,
     CALL_STATE_ENDED,
@@ -124,12 +125,23 @@ class ElektronnyGorodCallCamera(Camera):
 
     @callback
     def _on_call_state(self, event: Event) -> None:
-        """Фаза вызова изменилась: `active` — объявить поток, конец — снять."""
-        state = (getattr(event, "data", None) or {}).get("state")
+        """Фаза вызова изменилась: `active` — объявить поток, конец — снять.
+
+        Уборка конца удаляет общий стрим вызова, поэтому учитывается с этого
+        же шага до своего конца: пока она идёт, учебный вызов не стартует, а
+        уборку учебного ещё и ждёт публикация стрима настоящего."""
+        data = getattr(event, "data", None) or {}
+        state = data.get("state")
         if state == CALL_STATE_ACTIVE:
             self.hass.async_create_task(self._async_call_started())
         elif state in (CALL_STATE_ENDED, CALL_STATE_ERROR):
-            self.hass.async_create_task(self._async_call_finished())
+            cleanup = get_call_stream_cleanup(self.hass)
+            cleanup.camera_teardown_started()
+            task = self.hass.async_create_task(
+                self._async_counted_call_finished(cleanup)
+            )
+            if data.get("test"):
+                cleanup.track_test(task)
 
     async def _async_call_started(self) -> None:
         """Media вызова готово → `STREAM`, провайдер, публикация, прогрев.
@@ -154,6 +166,13 @@ class ElektronnyGorodCallCamera(Camera):
                 LOGGER.debug("call-camera: выбор провайдера не удался", exc_info=True)
             self.async_write_ha_state()
         await self._warm_up()
+
+    async def _async_counted_call_finished(self, cleanup: CallStreamCleanup) -> None:
+        """`_async_call_finished` под учётом уборок камеры; поведение то же."""
+        try:
+            await self._async_call_finished()
+        finally:
+            cleanup.camera_teardown_finished()
 
     async def _async_call_finished(self) -> None:
         """Конец вызова: снять `STREAM` и провайдер, погасить HA Stream и go2rtc-стрим.
@@ -330,7 +349,7 @@ class ElektronnyGorodCallCamera(Camera):
         fut: asyncio.Future[str | None] = loop.create_future()
         self._inflight_stream_future = fut
         try:
-            result = await self._build_call_stream(camera_id, bridge)
+            result = await self._build_call_stream(camera_id, bridge, fut)
             if not fut.done():
                 fut.set_result(result)
             return result
@@ -344,13 +363,42 @@ class ElektronnyGorodCallCamera(Camera):
                 fut.cancel()
             self._inflight_stream_future = None
 
-    async def _build_call_stream(self, camera_id: str, bridge: Any) -> str | None:
+    def _track_build(self, fut: asyncio.Future[str | None]) -> bool:
+        """Учесть сборку в общем учёте стрима; True — она для учебного вызова.
+
+        С этого шага и до своего конца, включая поздний DELETE, сборка может
+        удалить общий стрим: учебный не стартует, пока она идёт. Сборка
+        учебного — ещё и часть его уборки, её ждёт стрим настоящего. Вызов —
+        тот, чьё media в этом же шаге нашёл `_media()`."""
+        controller = self._controller_getter()
+        call = controller.current_call() if controller is not None else None
+        test = call is not None and call.test
+        cleanup = get_call_stream_cleanup(self.hass)
+        cleanup.track_build(fut)
+        if test:
+            cleanup.track_test(fut)
+        return test
+
+    async def _wait_test_cleanup(self, bridge: Any, *, test: bool) -> bool:
+        """Настоящий вызов перед PUT ждёт уборку учебного; True — вызов ещё идёт.
+
+        Поздний DELETE уборки учебного удалил бы стрим, собранный раньше него.
+        Ждёт только видео: голос идёт мимо go2rtc-стрима. Учебный не ждёт —
+        его собственная сборка сама в этой уборке."""
+        if not test:
+            await get_call_stream_cleanup(self.hass).wait_test()
+        return self._is_current(bridge)
+
+    async def _build_call_stream(
+        self, camera_id: str, bridge: Any, fut: asyncio.Future[str | None]
+    ) -> str | None:
         """Собрать `eg_intercom_call` (видео домофона + аудио-мост) → RTSP URL.
 
-        Под защитой in-flight future из `stream_source` — не звать напрямую."""
+        Под защитой in-flight future `fut` из `stream_source` — не звать напрямую."""
         doorbell = self._doorbell_lookup(camera_id)
         if doorbell is None:
             return None
+        test = self._track_build(fut)
         # A-88 A3: видео = copy с уже поднятого eg_<id>, не второй operator-pull.
         from .camera import ElektronnyGorodCamera
 
@@ -375,6 +423,9 @@ class ElektronnyGorodCallCamera(Camera):
         # Иначе видео камеры не проксировано через go2rtc: это прямой URL
         # оператора с токеном (fallback камеры), а PUT пишет источники в YAML
         # go2rtc. Звонок собирается из одного моста — голос важнее видео.
+        if not await self._wait_test_cleanup(bridge, test=test):
+            # Звонок кончился, пока ждали уборку: teardown прошёл, PUT его воскресил бы.
+            return None
         failed = False
         try:
             await put_call_stream(
