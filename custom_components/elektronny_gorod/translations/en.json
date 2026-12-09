@@ -266,23 +266,11 @@
   "services": {
     "answer": {
       "name": "Answer doorbell call",
-      "description": "Answer the currently ringing intercom call and start two-way audio.",
-      "fields": {
-        "call_id": {
-          "name": "Call ID",
-          "description": "Optional. Answer only this call."
-        }
-      }
+      "description": "Answer the currently ringing intercom call and start two-way audio."
     },
     "hangup": {
       "name": "Hang up doorbell call",
-      "description": "End the active intercom call.",
-      "fields": {
-        "call_id": {
-          "name": "Call ID",
-          "description": "Optional. End only this call."
-        }
-      }
+      "description": "End the active intercom call."
     },
     "create_home_invite": {
       "name": "Invite to the home",
