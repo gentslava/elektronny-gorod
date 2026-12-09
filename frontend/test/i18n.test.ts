@@ -51,9 +51,9 @@ describe("t", () => {
   });
 
   it("группа testCall: тексты учебного вызова", () => {
-    expect(t("ru").testCall.call).toBe("Позвонить (учебный вызов)");
-    expect(t("ru").testCall.endedPreempted).toBe("Завершено: прерван настоящим звонком");
-    expect(t("ru").testCall.guestNotice).toBe("Вы — гость учебного вызова");
+    expect(t("ru").testCall.call).toBe("Позвонить");
+    expect(t("ru").testCall.endedPreempted).toBe("Прерван настоящим звонком");
+    expect(t("ru").testCall.guestNotice).toBe("Вы звоните как гость");
     expect(t("en").testCall.call).not.toBe(t("ru").testCall.call);
   });
 });

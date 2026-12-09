@@ -270,7 +270,7 @@
       "fields": {
         "call_id": {
           "name": "Call ID",
-          "description": "Identifier of the call to answer. If that call has already ended, the action is refused instead of answering another one."
+          "description": "Optional. Answer only this call."
         }
       }
     },
@@ -280,7 +280,7 @@
       "fields": {
         "call_id": {
           "name": "Call ID",
-          "description": "Identifier of the call to end. If that call has already ended, the action is refused instead of ending another one."
+          "description": "Optional. End only this call."
         }
       }
     },
@@ -411,7 +411,7 @@
       "message": "The doorbell push receiver did not stop, so the entry was not unloaded. Restart Home Assistant."
     },
     "call_not_current": {
-      "message": "The call this action was meant for has already ended."
+      "message": "This call has already ended."
     }
   }
 }
