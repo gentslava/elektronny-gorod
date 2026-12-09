@@ -14,7 +14,7 @@
 - **Owner:** владелец репозитория
 - **Base:** `origin/feat/guest-audio-call-route` (PR #139, head `33fc881`). Ветка `feat/intercom-test-call`, отдельный PR с базой на ветку #139; вливается после проверки владельцем обеих вещей сборкой учебного вызова.
 - **Plan revision:** коммит, которым этот файл попадёт в историю.
-- **Revised:** 2026-12-09 — ревью Codex (PLAN_CHANGES, 5 Important и 3 Minor) учтено: схема сервисов с `ALLOW_EXTRA` и тесты под неё; выход устаревшего учебного ответа мимо общего rollback; повторная проверка актуальности после барьера; уборка камеры в допуске старта; освобождение binary handler `guest_mic` концом вызова; `test` снимается на `idle`; бандл в задаче 7; причины конца учебного.
+- **Revised:** 2026-12-09 — ревью Codex (PLAN_CHANGES, 5 Important и 3 Minor) учтено: схема сервисов с `ALLOW_EXTRA` и тесты под неё; выход устаревшего учебного ответа мимо общего rollback; повторная проверка актуальности после барьера; уборка камеры в допуске старта; R2 — незавершённая сборка стрима любого вызова (её поздний DELETE) тоже держит допуск учебного старта; освобождение binary handler `guest_mic` концом вызова; `test` снимается на `idle`; бандл в задаче 7; причины конца учебного.
 - **Approved by / at:** _ждёт подтверждения владельца_.
 
 ## Global Constraints
@@ -50,7 +50,7 @@
 | Файл | Ответственность | Задачи |
 |---|---|---|
 | `custom_components/elektronny_gorod/sip/test_call_peer.py` (новый) | Учебный собеседник: срез `SipManager`, ритм 20 мс, голос гостя ↔ контроллер | 1 |
-| `custom_components/elektronny_gorod/call_stream_barrier.py` (новый) | Учёт того, что ещё может удалить общий `CALL_STREAM_NAME`: уборка и сборка учебного, уборка камеры любого вызова | 2, 5 |
+| `custom_components/elektronny_gorod/call_stream_barrier.py` (новый) | Учёт того, что ещё может удалить общий `CALL_STREAM_NAME`: уборка и сборка учебного, уборка камеры и сборка стрима любого вызова | 2, 5 |
 | `custom_components/elektronny_gorod/sip/call_controller.py` | Старт, допуск, завершения, подавление событий, вытеснение, поколение ответа, `call_id` | 2, 3, 4 |
 | `custom_components/elektronny_gorod/__init__.py` | `call_id` в сервисах, регистрация WS-команд гостя | 4, 6 |
 | `custom_components/elektronny_gorod/services.yaml`, `strings.json`, `translations/ru.json`, `translations/en.json` | Поле `call_id`, исключение `call_not_current` | 4 |
@@ -136,7 +136,7 @@ git commit -m "feat(test-call): учебный собеседник с ритм�
 **Interfaces:**
 - Consumes: `TestCallPeer` (задача 1).
 - Produces:
-  - `call_stream_barrier.py`: класс `CallStreamCleanup` — учёт всего, что ещё может удалить общий `CALL_STREAM_NAME`: `track_test(self, aw: asyncio.Future[Any]) -> None` и свойство `test_pending: bool` (уборка и in-flight сборка учебного), `async wait_test(self) -> None` (ждёт снимок учебных, исключения не пробрасывает); `camera_teardown_started(self) -> None` / `camera_teardown_finished(self) -> None` (счётчик уборок `camera.intercom_call` любого вызова, задача 5); свойство `busy: bool` — `test_pending` или счётчик камер > 0. `get_call_stream_cleanup(hass: HomeAssistant) -> CallStreamCleanup` (один экземпляр в `hass.data[f"{DOMAIN}_call_stream_cleanup"]`). Настоящий вызов ждёт только учебную часть (`wait_test`); `busy` читает только допуск учебного старта
+  - `call_stream_barrier.py`: класс `CallStreamCleanup` — учёт всего, что ещё может удалить общий `CALL_STREAM_NAME`: `track_test(self, aw: asyncio.Future[Any]) -> None` и свойство `test_pending: bool` (уборка и in-flight сборка учебного), `async wait_test(self) -> None` (ждёт снимок учебных, исключения не пробрасывает); `camera_teardown_started(self) -> None` / `camera_teardown_finished(self) -> None` (счётчик уборок `camera.intercom_call` любого вызова, задача 5); `track_build(self, fut: asyncio.Future[Any]) -> None` (in-flight сборка стрима любого вызова до завершения, включая её поздний DELETE в `_build_call_stream`, задача 5); свойство `busy: bool` — `test_pending`, счётчик камер > 0 или есть незавершённая сборка из `track_build`. `wait_test` сборки настоящих вызовов не ждёт. `get_call_stream_cleanup(hass: HomeAssistant) -> CallStreamCleanup` (один экземпляр в `hass.data[f"{DOMAIN}_call_stream_cleanup"]`). Настоящий вызов ждёт только учебную часть (`wait_test`); `busy` читает только допуск учебного старта
   - `ActiveCall.test: bool = False` (поле по умолчанию — существующие конструкторы не меняются)
   - константы модуля `TEST_CALL_ID_PREFIX = "test-"` и причины `TEST_END_REASON_HANGUP`, `TEST_END_REASON_GUEST_HANGUP`, `TEST_END_REASON_TIMEOUT`, `TEST_END_REASON_ERROR`, `TEST_END_REASON_PREEMPTED` (значения ниже)
   - `DoorbellCallController.idle_for_test_call: bool` (свойство) — `_active is None and _ending is None and _manager is None and _bridge is None and not _answer_lock.locked() and _pending_teardowns == 0`
@@ -351,7 +351,7 @@ git commit -m "feat(test-call): адресные answer/hangup по call_id и �
 
 **Interfaces:**
 - Consumes: `get_call_stream_cleanup(hass)`, `CallStreamCleanup.track_test/wait_test` (задача 2); `ActiveCall.test` через `controller.current_call()`; `"test"` в `EVENT_CALL_STATE`.
-- Produces: правило для задачи 6 — пока `get_call_stream_cleanup(hass).busy` (учебная уборка или уборка камеры любого вызова), старт учебного вызова запрещён.
+- Produces: правило для задачи 6 — пока `get_call_stream_cleanup(hass).busy` (учебная уборка, уборка камеры или незавершённая сборка стрима любого вызова), старт учебного вызова запрещён.
 
 - [ ] **Step 1: Написать падающие тесты** (каркас — `tests/test_call_camera_lifecycle.py`; go2rtc — мок с записью порядка PUT/DELETE)
 
@@ -361,6 +361,8 @@ async def test_real_call_stream_waits_for_test_cleanup(hass): ...
 async def test_real_call_stream_not_delayed_without_test_cleanup(hass): ...  # пустой барьер → PUT сразу (живой исход развилки)
 async def test_test_call_end_tracks_camera_teardown(hass): ...  # ended с "test": True → test_pending до конца _async_call_finished; ended без "test" → test_pending False (wait_test настоящего его не ждёт)
 async def test_camera_teardown_of_any_call_keeps_cleanup_busy(hass): ...  # настоящий ended, provider refresh/DELETE камеры на gate: busy True, test_pending False; после gate.set() — busy False
+async def test_real_build_keeps_cleanup_busy_without_delaying_the_call(hass): ...
+    # настоящий active, PUT его сборки на gate: busy True, test_pending False; accept/ACTIVE/EVENT_SIP_CALL и кадры WS-подписчика прошли при закрытом gate; wait_test() возвращается сразу; после gate.set() — busy False
 async def test_real_build_skips_put_when_call_ended_during_wait(hass): ...
     # учебная уборка на gate; настоящий active, его сборка ждёт wait_test; настоящий кончился (BYE через _schedule_audio_cleanup); gate.set()
     # → put_call_stream этой сборкой не вызван, remove_audio_stream этой сборкой не вызван, stream_source вернул None, HA Stream не создан
@@ -377,7 +379,7 @@ Expected: FAIL — PUT настоящего уходит до DELETE учебн�
 - [ ] **Step 3: Реализовать**
 
 - `_on_call_state`: для любого `ended`/`error` синхронно `camera_teardown_started()`, задача — обёртка над `_async_call_finished()` с `camera_teardown_finished()` в `finally` (только учёт, поведение уборки не меняется, настоящий вызов этого счётчика не ждёт); при `data.get("test")` задача дополнительно `get_call_stream_cleanup(self.hass).track_test(task)`.
-- `stream_source`: если сборка идёт для учебного вызова (`controller.current_call()` с `test`), её in-flight future отслеживается барьером — поздний DELETE в `_build_call_stream` :393–399 входит в уборку учебного.
+- `stream_source`: in-flight future каждой новой сборки (там, где создаётся `_inflight_stream_future`) регистрируется `track_build(fut)` — только для допуска учебного старта: `_async_call_finished` эту future не ждёт (`call_camera.py:165–175`), а сборка, чей PUT вернулся после конца звонка, ещё делает поздний DELETE общего стрима (`:393–399`). Настоящий вызов, его hold/accept/ACTIVE/WS и `wait_test` этого учёта не ждут. Если сборка идёт для учебного вызова (`controller.current_call()` с `test`), та же future дополнительно `track_test(fut)` — её поздний DELETE входит в уборку учебного.
 - `_build_call_stream`: перед `put_call_stream` для **настоящего** вызова `await get_call_stream_cleanup(self.hass).wait_test()` и сразу после ожидания `if not self._is_current(bridge): return None` — вызов, кончившийся за время ожидания, PUT не отправляет (инвариант `test_late_call_stream_build_does_not_outlive_the_call`); для учебного не ждать (его собственная future в барьере). Существующая проверка `_is_current(bridge)` после PUT остаётся как есть.
 
 - [ ] **Step 4: Тесты проходят**
@@ -418,9 +420,12 @@ git commit -m "feat(test-call): поздняя уборка учебного с�
 @pytest.mark.parametrize("command", ["start", "resume", "hangup", "guest_mic", "guest_audio"])
 def test_every_guest_command_requires_admin(command): ...
 def test_start_unknown_entity_is_not_found(): ...
-@pytest.mark.parametrize("busy", ["real_ringing_other_entry", "real_conversation_other_entry", "test_cleanup_pending", "camera_teardown_after_real_call", "camera_teardown_after_real_call_other_entry"])
+@pytest.mark.parametrize("busy", ["real_ringing_other_entry", "real_conversation_other_entry", "test_cleanup_pending", "camera_teardown_after_real_call", "camera_teardown_after_real_call_other_entry", "late_real_build_other_entry_success", "late_real_build_other_entry_http_400"])
 def test_start_refused_when_any_entry_busy(busy): ...  # ошибка "call_in_progress", ни один контроллер не начал вызов
     # camera_teardown_after_real_call(_other_entry): настоящий answer → hangup публичным путём, уборка camera.intercom_call (refresh провайдера/DELETE) на gate → start отказан; после gate.set() тот же start успешен
+    # late_real_build_other_entry_*: последовательность test_late_call_stream_build_does_not_outlive_the_call, две записи с общим go2rtc: настоящий R в записи A, его PUT на gate (успех / HTTP 400) → hangup R,
+    # основные уборки контроллера и камер закончились (счётчик камер 0, _pending_teardowns 0) → start учебного T в записи B отказан call_in_progress, пока builder R жив;
+    # gate.set() → поздний DELETE R → тот же start проходит, T принят, его стрим собран и после всего остаётся в go2rtc-моке
 def test_second_start_is_refused(): ...  # Review Focus: два start подряд → второй "call_in_progress", вызов один
 def test_start_sends_id_and_ringing_then_phases(): ...  # события ringing → active → ended (reason "preempted" при вытеснении) с тем же test_call_id
 async def test_test_call_never_reaches_doorbell_signal(hass): ...  # слушатель async_dispatcher_connect(SIGNAL_DOORBELL) не вызван на start → answer → hangup
