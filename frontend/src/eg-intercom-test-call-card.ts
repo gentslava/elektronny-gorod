@@ -4,7 +4,7 @@
 // `test_call/guest_audio` (маршрут media, контекст плеера создаётся в жесте «Позвонить»
 // до захвата микрофона). Вызов начинается только по явному тапу: после переподключения WS
 // карточка зовёт только `test_call/resume` со своим id, новый вызов не создаётся никогда.
-import { LitElement, css, html, nothing, type TemplateResult } from "lit";
+import { LitElement, css, html, nothing, type PropertyValues, type TemplateResult } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 
 import "./components/eg-icon.js";
@@ -14,7 +14,7 @@ import { MicController } from "./components/mic-controller.js";
 import { type Lang, langOf, t } from "./i18n.js";
 import { egTokens, statusColor } from "./theme/tokens.js";
 import { errorCode, isConnectionLost } from "./util/ha-ws.js";
-import { setTestCallGuest, TEST_CALL_GUEST_PENDING } from "./util/test-call-guest.js";
+import { setTestCallGuest, TEST_CALL_GUEST_PENDING, testCallGuest } from "./util/test-call-guest.js";
 
 const PREFIX = "elektronny_gorod/test_call/";
 const ERR_CALL_IN_PROGRESS = "call_in_progress";
@@ -99,21 +99,43 @@ export class EgIntercomTestCallCard extends LitElement {
     return { call_state: "" };
   }
 
+  public override connectedCallback(): void {
+    super.connectedCallback();
+    this._adopt();
+  }
+
+  protected override willUpdate(changed: PropertyValues): void {
+    if (changed.has("hass")) this._adopt();
+  }
+
   public override disconnectedCallback(): void {
     super.disconnectedCallback();
     // Удаление карточки вызов не завершает (только явный отбой, житель, настоящий звонок,
     // открытие двери или страховки): снимаются локальные звук, микрофон и подписки.
-    // Флаг гостя снимается: эта вкладка больше не гость, звук гостя не играет.
-    if (this._phase === "ringing" || this._phase === "active") this._phase = "ended";
+    // Флаг гостя остаётся с id вызова: вкладка по-прежнему гость, а вернувшаяся карточка
+    // подхватит вызов по этому id. Флаг без id (`pending`) подхватить нечем — он снимается.
+    if (this._phase === "ringing" || this._phase === "active") this._phase = "idle";
     this._subGen++;
     this._dropSub();
     this._mic.stop();
     this._downlink.dispose(); // закрывает и AudioContext, созданный в жесте
     this._readyConn?.removeEventListener?.("ready", this._onReady);
     this._readyConn = undefined;
+    if (testCallGuest() === TEST_CALL_GUEST_PENDING) setTestCallGuest(undefined);
     this._id = undefined;
-    setTestCallGuest(undefined);
     this._diagStop("removed");
+  }
+
+  /** Карточку вернули в эту вкладку, пока флаг держит id вызова: вернуться к нему (только `resume`). */
+  private _adopt(): void {
+    const id = testCallGuest();
+    if (!id || id === TEST_CALL_GUEST_PENDING || this._phase !== "idle" || !this._conn) return;
+    this._id = id;
+    this._phase = "ringing";
+    this._diagStart("resume_card");
+    this._conn.addEventListener?.("ready", this._onReady);
+    this._readyConn = this._conn;
+    void this._subscribe({ type: PREFIX + "resume", test_call_id: id });
   }
 
   private get _lang(): Lang {
@@ -135,7 +157,7 @@ export class EgIntercomTestCallCard extends LitElement {
     this._reason = undefined;
     this._phase = "ringing";
     setTestCallGuest(TEST_CALL_GUEST_PENDING);
-    this._diagStart();
+    this._diagStart("call_tap");
     this._conn?.addEventListener?.("ready", this._onReady);
     this._readyConn = this._conn;
     void this._subscribe({ type: PREFIX + "start", entity_id: this._config.call_state });
@@ -247,10 +269,10 @@ export class EgIntercomTestCallCard extends LitElement {
 
   // ---- диагностика ----
 
-  private _diagStart(): void {
+  private _diagStart(event: string): void {
     this._downlink.onEvent = (n) => this._diagEvent(n);
     this._mic.onEvent = (n) => this._diagEvent(n);
-    this._diag.start("call_tap");
+    this._diag.start(event);
   }
 
   private _diagEvent(event: string): void {

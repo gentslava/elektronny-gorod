@@ -5,7 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 
 import { DIAG_LOGGER, DIAG_PREFIX } from "../src/components/call-diagnostics.js";
 import { t } from "../src/i18n.js";
-import { TEST_CALL_GUEST_PENDING, testCallGuest } from "../src/util/test-call-guest.js";
+import { setTestCallGuest, TEST_CALL_GUEST_PENDING, testCallGuest } from "../src/util/test-call-guest.js";
 
 const SENSOR = "sensor.test_call_state";
 const P = "elektronny_gorod/test_call/";
@@ -195,6 +195,7 @@ beforeEach(() => {
 afterEach(() => {
   card?.remove();
   card = undefined;
+  setTestCallGuest(undefined); // флаг на window переживает карточку и тест
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -329,6 +330,44 @@ describe("карточка гостя учебного вызова", () => {
     phase("ringing", "t2");
     expect(testCallGuest()).toBe("t2");
     card!.remove();
+    expect(testCallGuest()).toBe("t2"); // удаление вызов не завершает: флаг держит id
+  });
+
+  it("removal before the first event drops the pending flag", async () => {
+    await mount();
+    await call();
+    card!.remove();
+    expect(testCallGuest()).toBeUndefined();
+  });
+
+  it("remounted card resumes the call kept by the flag", async () => {
+    await mount();
+    await call();
+    phase("ringing");
+    phase("active");
+    await flush();
+    card!.remove();
+    await mount();
+    expect(conn.subs.filter((x) => x.msg.type === P + "start")).toHaveLength(1);
+    const resumes = conn.subs.filter((x) => x.msg.type === P + "resume");
+    expect(resumes.map((x) => x.msg)).toEqual([{ type: P + "resume", test_call_id: "t1" }]);
+    phase("active");
+    await flush();
+    expect(statusText()).toBe(s.active);
+    expect(testCallGuest()).toBe("t1");
+  });
+
+  it("remounted card after the call ended shows ended and clears the flag", async () => {
+    await mount();
+    await call();
+    phase("ringing");
+    phase("active");
+    await flush();
+    card!.remove();
+    await mount();
+    phase("ended");
+    await flush();
+    expect(statusText()).toBe(s.ended);
     expect(testCallGuest()).toBeUndefined();
   });
 
@@ -343,7 +382,7 @@ describe("карточка гостя учебного вызова", () => {
     await flush();
     expect(conn.sent.some((m) => m.type === P + "hangup")).toBe(false);
     expect(ctx.state).toBe("closed");
-    expect(testCallGuest()).toBeUndefined();
+    expect(testCallGuest()).toBe("t1");
   });
 
   it("removal after the call ended also closes the audio context", async () => {
