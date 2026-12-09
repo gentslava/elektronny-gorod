@@ -94,27 +94,56 @@ async def test_resident_voice_goes_to_guest_listeners_and_silence_when_empty(no_
     await peer.async_end()
 
 
-async def test_pacer_ticks_once_per_sleep_at_ptime(monkeypatch):
+async def _run_pacer(monkeypatch, extra_lag: list[float]) -> list[tuple[str, float | None]]:
+    """Гонит ритм на управляемых часах: каждый sleep сдвигает время на delay + лаг."""
+    clock = [1000.0]
+    real_loop = asyncio.get_running_loop()
+
+    class _Loop:
+        def time(self) -> float:
+            return clock[0]
+
+        def __getattr__(self, name):
+            return getattr(real_loop, name)
+
     peer = _peer()
     events: list[tuple[str, float | None]] = []
     peer._tick = lambda: events.append(("tick", None))  # type: ignore[method-assign]
-    third_sleep = asyncio.Event()
-    real_sleep = asyncio.sleep
+    done = asyncio.Event()
+    sleeps = 0
 
     async def fake_sleep(delay):
+        nonlocal sleeps
         events.append(("sleep", delay))
-        if sum(1 for kind, _ in events if kind == "sleep") >= 3:
-            third_sleep.set()
+        clock[0] += delay + (extra_lag[sleeps] if sleeps < len(extra_lag) else 0.0)
+        sleeps += 1
+        if sleeps >= 4:
+            done.set()
             await asyncio.Event().wait()
-        await real_sleep(delay)  # время идёт по-настоящему, сетка 20 мс не убегает вперёд
+        await asyncio.sleep(0)
 
     _patch_sleep(monkeypatch, fake_sleep)
+    monkeypatch.setattr(peer_module.asyncio, "get_running_loop", lambda: _Loop())
     await peer.accept(None)
-    await asyncio.wait_for(third_sleep.wait(), 1)
+    await asyncio.wait_for(done.wait(), 1)
     peer.detach()
-    kinds = [kind for kind, _ in events]
-    assert kinds == ["tick", "sleep", "tick", "sleep", "tick", "sleep"]
-    assert all(0 <= delay <= PTIME_SEC + 1e-6 for kind, delay in events if kind == "sleep")
+    return events
+
+
+async def test_pacer_ticks_once_per_sleep_on_20ms_grid(monkeypatch):
+    events = await _run_pacer(monkeypatch, [])
+    assert [kind for kind, _ in events] == ["tick", "sleep"] * 4
+    delays = [delay for kind, delay in events if kind == "sleep"]
+    assert delays == pytest.approx([PTIME_SEC] * 4, abs=1e-9)
+
+
+async def test_pacer_catches_up_without_sleep_after_lag(monkeypatch):
+    events = await _run_pacer(monkeypatch, [0.05])  # первый такт отстал на 50 мс
+    delays = [delay for kind, delay in events if kind == "sleep"]
+    assert delays[0] == pytest.approx(PTIME_SEC, abs=1e-9)
+    assert delays[1] == 0.0  # отстали на 50 мс: догоняем без паузы
+    assert delays[2] == 0.0  # всё ещё позади сетки (отставание 30 мс)
+    assert delays[3] == pytest.approx(0.01, abs=1e-9)  # сетка 20 мс нагнана
 
 
 def test_guest_hangup_before_accept_is_cancel():
