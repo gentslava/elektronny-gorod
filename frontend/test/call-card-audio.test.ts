@@ -34,10 +34,13 @@ class FakeAudioContext {
   public currentTime = 0;
   public sampleRate = 48000;
   public destination = {};
-  public readonly gain = { gain: { value: 1 }, connect: (): void => {} };
+  public readonly gain = { gain: { value: 1 }, connect: (): void => {}, disconnect: (): void => {} };
+  /** Сколько кусков голоса гостя запланировано в этом контексте. */
+  public played = 0;
   private _listeners: (() => void)[] = [];
-  constructor() {
+  constructor(public readonly options?: AudioContextOptions) {
     FakeAudioContext.all.push(this);
+    order.push("ctx");
   }
   public createGain(): typeof this.gain {
     return this.gain;
@@ -47,7 +50,7 @@ class FakeAudioContext {
     return { getChannelData: () => d };
   }
   public createBufferSource(): unknown {
-    return { connect() {}, disconnect() {}, start() {}, stop() {}, onended: null };
+    return { connect() {}, disconnect() {}, start: () => this.played++, stop() {}, onended: null };
   }
   public createMediaStreamSource(): { connect: () => void; disconnect: () => void } {
     return { connect: () => {}, disconnect: () => {} };
@@ -95,11 +98,14 @@ class FakeSocket {
 class FakeConn {
   public socket = new FakeSocket();
   public readonly downlink: { msg: unknown }[] = [];
+  /** Обработчик событий последней подписки голоса гостя. */
+  public onDownlink?: (ev: unknown) => void;
   /** Сколько раз карточка сняла подписку голоса гостя. */
   public downlinkUnsubs = 0;
   public readonly uplink: { resolve: (v: { handler_id: number }) => void }[] = [];
-  public subscribeMessage = async (_cb: unknown, msg: unknown): Promise<() => Promise<void>> => {
+  public subscribeMessage = async (cb: (ev: unknown) => void, msg: unknown): Promise<() => Promise<void>> => {
     this.downlink.push({ msg });
+    this.onDownlink = cb;
     return async () => {
       this.downlinkUnsubs++;
     };
@@ -117,6 +123,8 @@ let conn: FakeConn;
 /** Записи `system_log.write` от карточки. */
 let logs: Record<string, unknown>[];
 let tracks: { stopped: boolean; stop: () => void }[];
+/** Порядок «захват микрофона» (`gum`) и создания AudioContext (`ctx`). */
+let order: string[] = [];
 
 function hass(phase: string, calls: string[] = [], features = 2): unknown {
   return {
@@ -171,6 +179,7 @@ beforeEach(() => {
   FakeAudioContext.allowResume = true;
   Worklet.all = [];
   tracks = [];
+  order = [];
   logs = [];
   conn = new FakeConn();
   Object.defineProperty(window, "AudioContext", { configurable: true, value: FakeAudioContext });
@@ -181,6 +190,7 @@ beforeEach(() => {
       getUserMedia: async () => {
         const tr = { stopped: false, stop(): void { this.stopped = true; } };
         tracks.push(tr);
+        order.push("gum");
         return { getTracks: () => [tr] };
       },
     },
@@ -253,6 +263,136 @@ describe("голос гостя отдельно от видео (ADR-0018)", ()
     await flush();
     expect(conn.downlinkUnsubs).toBe(1);
     expect(FakeAudioContext.all[0].state).toBe("suspended");
+  });
+});
+
+describe("guest_audio_route: голос гостя в канале разговора (A-163)", () => {
+  const chunk = { codec: "PCMU", sample_rate: 8000, frame_ms: 20, data: btoa("\xff".repeat(320)) };
+
+  /** Ответ тапом «Принять», затем фаза active. */
+  async function answer(extra: Record<string, unknown>): Promise<void> {
+    await mount("ringing", extra);
+    button(s.action.accept)!.click();
+    card!.hass = hass("active");
+    await flush();
+  }
+
+  /** Тап «Микрофон»: захват, подписка uplink, worklet. */
+  async function micOn(): Promise<void> {
+    button(s.action.micOn)!.click();
+    await flush();
+    for (const r of conn.uplink) r.resolve({ handler_id: 1 });
+    await flush();
+  }
+
+  it("опция проверяется в setConfig", () => {
+    const el = document.createElement("eg-intercom-call-card") as Card;
+    expect(() => el.setConfig({ call_state: SENSOR, guest_audio_route: "speaker" })).toThrow(/guest_audio_route/);
+    expect(() => el.setConfig({ call_state: SENSOR, guest_audio_route: "call" })).not.toThrow();
+    expect(() => el.setConfig({ call_state: SENSOR, guest_audio_route: "media" })).not.toThrow();
+    expect(() => el.setConfig({ call_state: SENSOR, guest_audio_route: "auto" })).not.toThrow();
+  });
+
+  describe("auto: канал по устройству", () => {
+    const ANDROID = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36";
+    const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148";
+
+    function routeOf(userAgent: string, cfg?: string): { route: string; route_cfg: string } {
+      vi.stubGlobal("navigator", { ...navigator, userAgent });
+      const el = document.createElement("eg-intercom-call-card") as Card;
+      el.setConfig({ call_state: SENSOR, ...(cfg ? { guest_audio_route: cfg } : {}) } as never);
+      const snap = (el as unknown as { _downlink: { stats(): { route: string; route_cfg: string } } })._downlink.stats();
+      return { route: snap.route, route_cfg: snap.route_cfg };
+    }
+
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("по умолчанию Android — call, iPhone — media", () => {
+      expect(routeOf(ANDROID)).toEqual({ route: "call", route_cfg: "auto" });
+      expect(routeOf(IPHONE)).toEqual({ route: "media", route_cfg: "auto" });
+    });
+
+    it("явное значение перекрывает устройство", () => {
+      expect(routeOf(ANDROID, "media")).toEqual({ route: "media", route_cfg: "media" });
+      expect(routeOf(IPHONE, "call")).toEqual({ route: "call", route_cfg: "call" });
+    });
+  });
+
+  it("по умолчанию (media): микрофон включён — третьего контекста нет, голос гостя в контексте тапа", async () => {
+    await answer({});
+    await micOn();
+    expect(FakeAudioContext.all).toHaveLength(2); // свой и контекст микрофона
+    const [own, mic] = FakeAudioContext.all;
+    mic.state = "running"; // браузер запустил контекст микрофона
+    conn.onDownlink!(chunk);
+    expect(own.played).toBe(1);
+    expect(mic.played).toBe(0);
+  });
+
+  it("call: голос гостя — в отдельном контексте «playback», созданном после захвата, не в контексте микрофона", async () => {
+    await answer({ guest_audio_route: "call" });
+    conn.onDownlink!(chunk); // до захвата — сразу в своём контексте, без ожидания
+    expect(FakeAudioContext.all[0].played).toBe(1);
+
+    await micOn();
+    // свой (тап) → захват → контекст голоса гостя → контекст микрофона
+    expect(order).toEqual(["ctx", "gum", "ctx", "ctx"]);
+    const [own, call, mic] = FakeAudioContext.all;
+    expect(own.options).toBeUndefined();
+    expect(call.options).toEqual({ latencyHint: "playback" });
+    expect(mic.options).toBeUndefined();
+    call.state = "running"; // браузер запустил контекст
+    mic.state = "running";
+    conn.onDownlink!(chunk);
+
+    expect(call.played).toBe(1);
+    expect(mic.played).toBe(0);
+    expect(own.played).toBe(1);
+  });
+
+  it("call: микрофон выключили — контекст голоса закрыт, голос в своём; включили снова — новый контекст", async () => {
+    await answer({ guest_audio_route: "call" });
+    await micOn();
+    const [own, call, mic] = FakeAudioContext.all;
+    call.state = "running";
+    conn.onDownlink!(chunk);
+    expect(call.played).toBe(1);
+
+    button(s.action.micOff)!.click();
+    await flush();
+    expect(tracks.every((tr) => tr.stopped)).toBe(true);
+    expect(mic.state).toBe("closed");
+    expect(call.state).toBe("closed");
+    conn.onDownlink!(chunk);
+    expect(own.played).toBe(1);
+    expect(own.state).toBe("running");
+
+    await micOn();
+    const again = FakeAudioContext.all[3];
+    expect(again.options).toEqual({ latencyHint: "playback" });
+    again.state = "running";
+    conn.onDownlink!(chunk);
+    expect(again.played).toBe(1);
+  });
+
+  it("call: микрофон не дали — голос гостя играет как в media, сразу", async () => {
+    vi.stubGlobal("navigator", {
+      mediaDevices: { getUserMedia: async () => Promise.reject(new DOMException("denied", "NotAllowedError")) },
+    });
+    await answer({ guest_audio_route: "call" });
+    button(s.action.micOn)!.click();
+    await flush();
+    conn.onDownlink!(chunk);
+    expect(FakeAudioContext.all).toHaveLength(1);
+    expect(FakeAudioContext.all[0].played).toBe(1);
+  });
+
+  it("диагностика: в снимке голоса гостя — маршрут и вывод", async () => {
+    await answer({ guest_audio_route: "call" });
+    const snap = logs.map((l) => JSON.parse(String(l.message).slice(DIAG_PREFIX.length))).pop();
+    expect(snap.dl).toMatchObject({
+      route: "call", ctx_src: "own", after_capture: false, latency_hint: "interactive", ctx_rate: 48000,
+    });
   });
 });
 

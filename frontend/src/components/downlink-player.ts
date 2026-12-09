@@ -98,6 +98,19 @@ export class JitterScheduler {
     this._next = 0;
   }
 
+  /**
+   * Перенести расписание на часы другого AudioContext: уже запланированный запас
+   * доигрывает прежний контекст, новые куски встают встык за ним.
+   */
+  public rebase(from: number, to: number): void {
+    this._next = to + Math.max(0, this._next - from);
+  }
+
+  /** Следующий кусок — не раньше `at` (хвост, уже запланированный в том же контексте). */
+  public floor(at: number): void {
+    if (at > this._next) this._next = at;
+  }
+
   /** Сколько звука уже запланировано вперёд от `now`, с (для диагностики). */
   public lead(now: number): number {
     return Math.max(0, this._next - now);
@@ -125,6 +138,66 @@ export type DownlinkEvent =
   | { ended: true }
   | { codec: string; sample_rate?: number; frame_ms?: number; data: string };
 
+/**
+ * Куда играет голос гостя (A-163, ADR-0018 Revised 2026-12-09). `media` — свой
+ * AudioContext, разбуженный в тапе «Принять» (как до A-163). `call` — пока микрофон
+ * захвачен, голос гостя играет в отдельном AudioContext, созданном после захвата
+ * с `latencyHint: "playback"`. Другие параметры вывода — чтобы Chromium открыл
+ * новый поток, а не отдал уже открытый MEDIA-поток своего контекста: на Android
+ * новый поток в режиме разговора получает канал разговора, и кнопки громкости
+ * регулируют его (живой тест 2026-12-09). Без захвата `call` играет как `media`.
+ */
+export type GuestAudioRoute = "media" | "call";
+
+/** Значение опции карточки `guest_audio_route`: `auto` выбирает канал по устройству. */
+export type GuestAudioRouteOption = GuestAudioRoute | "auto";
+
+/**
+ * Канал голоса гостя по опции и User-Agent. `auto` — `call` на Android (кнопки громкости
+ * регулируют голос гостя), `media` везде ещё: на iPhone `call` даёт очень тихий звук
+ * (iOS отдаёт контекст, созданный после захвата микрофона, в тихий тракт разговора),
+ * на macOS и Windows оба работают (живой тест 2026-12-09).
+ */
+export function resolveGuestAudioRoute(route: GuestAudioRouteOption, userAgent: string): GuestAudioRoute {
+  if (route !== "auto") return route;
+  return /Android/i.test(userAgent) ? "call" : "media";
+}
+
+/** Параметры вывода контекста голоса гостя в режиме `call` (см. GuestAudioRoute). */
+export const CALL_LATENCY_HINT: AudioContextLatencyCategory = "playback";
+
+/** Вывод голоса гостя: AudioContext, его gain и запланированные в нём куски. */
+interface Output {
+  ac: AudioContext;
+  gain: GainNode;
+  src: "own" | "call";
+  /** `latencyHint`, с которым создан контекст. */
+  hint: AudioContextLatencyCategory;
+  /** Контекст создан, когда микрофон уже был захвачен. */
+  afterCapture: boolean;
+  sources: Set<AudioBufferSourceNode>;
+  /** Конец последнего запланированного куска, по часам `ac` (0 — ничего не запланировано). */
+  end: number;
+}
+
+/** мс из секунд AudioContext (`baseLatency`/`outputLatency`), если браузер их даёт. */
+function ms(sec: number | undefined): number | undefined {
+  return typeof sec === "number" && Number.isFinite(sec) ? Math.round(sec * 1000) : undefined;
+}
+
+/** Тип аудиосессии страницы (Safari/WKWebView 16.4+), иначе `undefined`. */
+function audioSessionType(): string | undefined {
+  try {
+    const nav = typeof navigator === "undefined"
+      ? undefined
+      : (navigator as Navigator & { audioSession?: { type?: unknown } });
+    const type = nav?.audioSession?.type;
+    return typeof type === "string" ? type : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Подписка, сделанная на конкретном сокете соединения. */
 interface DownlinkSub {
   unsub: () => Promise<void>;
@@ -143,10 +216,15 @@ export class DownlinkPlayer {
   private _dropped = 0;
 
   private _muted = false;
-  private _ac?: AudioContext;
-  private _gain?: GainNode;
+  private _route: GuestAudioRoute = "media";
+  private _routeCfg: GuestAudioRouteOption = "media";
+  // Свой контекст (будится в жесте) и контекст режима `call` (живёт, пока захват открыт).
+  private _own?: Output;
+  private _captureOpen = false;
+  private _call?: Output;
+  // Вывод, на часах которого сейчас расписание `_sched`.
+  private _last?: Output;
   private readonly _sched = new JitterScheduler();
-  private readonly _sources = new Set<AudioBufferSourceNode>();
   private _nativeRate = true;
   // Подписка действительна только на сокете, где её сделали (как uplink, A-161):
   // разговор пережил переподключение → одна новая подписка на новом сокете.
@@ -170,7 +248,11 @@ export class DownlinkPlayer {
 
   /** Воспроизведение запрошено, но браузер не дал запустить звук без жеста. */
   public get blocked(): boolean {
-    return this.engaged && this._ac?.state !== "running";
+    return this.engaged && this._output()?.ac.state !== "running";
+  }
+
+  public get route(): GuestAudioRoute {
+    return this._route;
   }
 
   public get muted(): boolean {
@@ -179,22 +261,53 @@ export class DownlinkPlayer {
 
   /** Снимок для диагностики звонка: без содержимого звука. */
   public stats(): Record<string, unknown> {
-    const ac = this._ac;
+    const out = this._output();
+    const ac = out?.ac;
+    const clock = (this._last ?? out)?.ac;
     return {
       sub: this._sub !== undefined,
       active: this.active,
       muted: this._muted,
       ctx: ac?.state ?? "none",
-      buf_ms: ac ? Math.round(this._sched.lead(ac.currentTime) * 1000) : 0,
+      buf_ms: clock ? Math.round(this._sched.lead(clock.currentTime) * 1000) : 0,
       rx: this._rx,
       played: this._played,
       dropped: this._dropped,
+      // A-163: какой вывод играет голос гостя — для живой проверки кнопок громкости.
+      route: this._route,
+      route_cfg: this._routeCfg,
+      ctx_src: out?.src ?? "none",
+      after_capture: out?.afterCapture ?? false,
+      latency_hint: out?.hint,
+      ctx_rate: ac?.sampleRate,
+      base_ms: ms(ac?.baseLatency),
+      out_ms: ms(ac?.outputLatency),
+      as_type: audioSessionType(),
     };
   }
 
   public setMuted(muted: boolean): void {
     this._muted = muted;
-    if (this._gain) this._gain.gain.value = muted ? 0 : 1;
+    for (const out of [this._own, this._call]) if (out) out.gain.gain.value = muted ? 0 : 1;
+  }
+
+  /** Опция карточки `guest_audio_route`; смена посреди разговора — со следующего куска. */
+  public setRoute(route: GuestAudioRoute, configured: GuestAudioRouteOption = route): void {
+    this._route = route;
+    this._routeCfg = configured;
+    this._syncCall();
+  }
+
+  /**
+   * Захват микрофона открыт (getUserMedia вернул живую дорожку) или закрывается.
+   * В режиме `call` открытие создаёт контекст голоса гостя, закрытие — закрывает
+   * его: следующий кусок играет в своём контексте.
+   */
+  public setCapture(open: boolean): void {
+    if (this._captureOpen === open) return;
+    this._captureOpen = open;
+    this._syncCall();
+    this._onChange();
   }
 
   /**
@@ -219,9 +332,11 @@ export class DownlinkPlayer {
     this._run = run;
     const starting = this._start(run).finally(() => {
       if (this._starting === starting) this._starting = undefined;
+      this._syncCall(); // запуск не удался — контекст `call` не нужен
       this._onChange();
     });
     this._starting = starting;
+    this._syncCall(); // захват уже открыт (карточку вернули посреди разговора)
     return starting;
   }
 
@@ -233,9 +348,11 @@ export class DownlinkPlayer {
     this._dropSub();
     this._detachReady();
     this._silence();
-    if (this._ac && this._ac.state === "running") {
+    this._syncCall(); // разговор кончился — контекст `call` закрывается
+    const own = this._own?.ac;
+    if (own && own.state === "running") {
       // Тишина между звонками: следующий ответ будит контекст в своём жесте.
-      this._ac.suspend().catch(() => undefined);
+      own.suspend().catch(() => undefined);
     }
     this._onChange();
   }
@@ -243,9 +360,8 @@ export class DownlinkPlayer {
   /** Карточку убрали со страницы: остановить и закрыть AudioContext. */
   public dispose(): void {
     this.stop();
-    const ac = this._ac;
-    this._ac = undefined;
-    this._gain = undefined;
+    const ac = this._own?.ac;
+    this._own = undefined;
     if (ac) {
       ac.removeEventListener("statechange", this._onChange);
       ac.close().catch(() => undefined);
@@ -321,30 +437,102 @@ export class DownlinkPlayer {
   }
 
   private _play(samples: Float32Array, rate: number): void {
-    const ac = this._ac;
-    const gain = this._gain;
+    const out = this._output();
     const frames = Math.round(samples.length / FRAME_BYTES);
     this._rx += frames;
     // Звук заблокирован — не копим: после тапа CTA играем с живого места.
-    if (!ac || !gain || ac.state !== "running" || samples.length === 0) {
+    if (!out || out.ac.state !== "running" || samples.length === 0) {
       this._dropped += frames;
       return;
     }
-    const at = this._sched.schedule(ac.currentTime, samples.length / rate);
+    if (out !== this._last) this._moveTo(out);
+    const ac = out.ac;
+    const duration = samples.length / rate;
+    const at = this._sched.schedule(ac.currentTime, duration);
     if (at === null) {
       this._dropped += frames;
       return;
     }
     this._played += frames;
+    out.end = Math.max(out.end, at + duration);
     const src = ac.createBufferSource();
     src.buffer = this._buffer(ac, samples, rate);
-    src.connect(gain);
+    src.connect(out.gain);
     src.onended = () => {
-      this._sources.delete(src);
+      out.sources.delete(src);
       src.disconnect();
     };
-    this._sources.add(src);
+    out.sources.add(src);
     src.start(at);
+  }
+
+  /**
+   * Вывод голоса гостя сейчас: контекст `call`, пока он есть и идёт; иначе (режим
+   * `media`, микрофона нет, не запустился, выключен, контекст ещё не запущен) — свой.
+   */
+  private _output(): Output | undefined {
+    if (this._call && this._call.ac.state === "running") return this._call;
+    return this._own;
+  }
+
+  /** Контекст `call` нужен, пока идёт разговор в режиме `call` с открытым захватом. */
+  private _syncCall(): void {
+    const want = this._route === "call" && this._captureOpen && this.engaged;
+    if (want && !this._call) this._openCall();
+    else if (!want && this._call) this._closeCall();
+  }
+
+  private _openCall(): void {
+    const Ctor = window.AudioContext
+      || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctor) return;
+    const ac = new Ctor({ latencyHint: CALL_LATENCY_HINT });
+    ac.addEventListener("statechange", () => this._emit(`call_ctx_${ac.state}`));
+    this._call = this._makeOutput(ac, "call", CALL_LATENCY_HINT, true);
+  }
+
+  /** Захват закрыт: заглушить куски в контексте `call` и закрыть его. */
+  private _closeCall(): void {
+    const out = this._call;
+    if (!out) return;
+    this._call = undefined;
+    this._silenceOutput(out);
+    out.ac.close().catch(() => undefined);
+    if (this._last === out) {
+      // Запас в контексте `call` заглушён — следующий кусок заново набирает target
+      // (не раньше хвоста своего контекста, см. _moveTo).
+      this._last = undefined;
+      this._sched.reset();
+      this._emit("dl_out_own");
+    }
+  }
+
+  /**
+   * Расписание переходит на другой вывод: живой прежний доигрывает свой запас, а
+   * новые куски встают и за ним, и за хвостом, ещё запланированным в самом `next`
+   * (свой контекст доигрывает, когда микрофон выключили сразу после перехода).
+   */
+  private _moveTo(next: Output): void {
+    const prev = this._last;
+    this._last = next;
+    if (prev) {
+      if (prev.ac.state === "running") this._sched.rebase(prev.ac.currentTime, next.ac.currentTime);
+      else this._sched.reset();
+      this._emit(`dl_out_${next.src}`);
+    }
+    this._sched.floor(next.end);
+  }
+
+  private _makeOutput(
+    ac: AudioContext,
+    src: Output["src"],
+    hint: AudioContextLatencyCategory,
+    afterCapture: boolean,
+  ): Output {
+    const gain = ac.createGain();
+    gain.gain.value = this._muted ? 0 : 1;
+    gain.connect(ac.destination);
+    return { ac, gain, src, hint, afterCapture, sources: new Set(), end: 0 };
   }
 
   private _buffer(ac: AudioContext, samples: Float32Array, rate: number): AudioBuffer {
@@ -365,18 +553,15 @@ export class DownlinkPlayer {
   }
 
   private _ensureContext(): AudioContext | undefined {
-    if (this._ac) return this._ac;
+    if (this._own) return this._own.ac;
     const Ctor = window.AudioContext
       || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Ctor) return undefined;
     const ac = new Ctor();
-    const gain = ac.createGain();
-    gain.gain.value = this._muted ? 0 : 1;
-    gain.connect(ac.destination);
+    // Без опций — как до A-163; `interactive` — значение latencyHint по умолчанию.
+    this._own = this._makeOutput(ac, "own", "interactive", this._captureOpen);
     ac.addEventListener("statechange", this._onChange);
     ac.addEventListener("statechange", () => this._emit(`ctx_${ac.state}`));
-    this._ac = ac;
-    this._gain = gain;
     return ac;
   }
 
@@ -420,7 +605,13 @@ export class DownlinkPlayer {
   }
 
   private _silence(): void {
-    for (const src of this._sources) {
+    for (const out of [this._own, this._call]) if (out) this._silenceOutput(out);
+    this._last = undefined;
+    this._sched.reset();
+  }
+
+  private _silenceOutput(out: Output): void {
+    for (const src of out.sources) {
       try {
         src.onended = null;
         src.stop();
@@ -429,8 +620,8 @@ export class DownlinkPlayer {
         /* ignore */
       }
     }
-    this._sources.clear();
-    this._sched.reset();
+    out.sources.clear();
+    out.end = 0;
   }
 
   private _emit(name: string): void {

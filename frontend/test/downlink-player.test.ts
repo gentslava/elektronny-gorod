@@ -10,6 +10,7 @@ import {
   base64ToBytes,
   decodeMulaw,
   mulawToPcm16,
+  resolveGuestAudioRoute,
   upsampleLinear,
 } from "../src/components/downlink-player.js";
 
@@ -130,12 +131,23 @@ class FakeAudioContext {
   public state: AudioContextState = "suspended";
   public currentTime = 0;
   public sampleRate = 48000;
+  public baseLatency?: number;
+  public outputLatency?: number;
   public destination = {};
   public readonly sources: FakeBufferSource[] = [];
-  public readonly gain = { gain: { value: 1 }, connect: (): void => {} };
+  public readonly gain = {
+    gain: { value: 1 },
+    connected: false,
+    connect(): void {
+      this.connected = true;
+    },
+    disconnect(): void {
+      this.connected = false;
+    },
+  };
   private _listeners: (() => void)[] = [];
   public closed = false;
-  constructor() {
+  constructor(public readonly options?: AudioContextOptions) {
     FakeAudioContext.all.push(this);
   }
   public createGain(): typeof this.gain {
@@ -525,5 +537,211 @@ describe("DownlinkPlayer", () => {
       expect(ctx().closed).toBe(true);
       expect(player.blocked).toBe(false);
     });
+  });
+
+  describe("guest_audio_route (A-163)", () => {
+    /** Ответили тапом (prime в жесте), подписка есть; свой контекст — первый. */
+    async function answered(): Promise<FakeAudioContext> {
+      player.prime();
+      await player.start();
+      const own = ctx();
+      own.currentTime = 1;
+      return own;
+    }
+
+    /** Захват открыт: контекст `call` создан; браузер его запустил к моменту `time`. */
+    function captureOpen(time = 5): FakeAudioContext {
+      const before = FakeAudioContext.all.length;
+      player.setCapture(true);
+      expect(FakeAudioContext.all).toHaveLength(before + 1);
+      const call = FakeAudioContext.all[before];
+      call.state = "running";
+      call.currentTime = time;
+      return call;
+    }
+
+    /** Интервалы [начало, конец) незаглушённых кусков контекста, по порядку. */
+    function intervals(ac: FakeAudioContext): [number, number][] {
+      return ac.sources
+        .filter((s) => !s.stopped)
+        .map((s): [number, number] => [s.startedAt!, s.startedAt! + s.buffer!.length / s.buffer!.sampleRate])
+        .sort((a, b) => a[0] - b[0]);
+    }
+
+    function expectSequential(list: [number, number][]): void {
+      for (let i = 1; i < list.length; i++) expect(list[i][0]).toBeGreaterThanOrEqual(list[i - 1][1] - 1e-9);
+    }
+
+    it("по умолчанию media: захват микрофона второго контекста не создаёт, голос в своём", async () => {
+      const events: string[] = [];
+      player.onEvent = (n) => events.push(n);
+      const own = await answered();
+      player.setCapture(true);
+      conn.emit(chunk());
+
+      expect(player.route).toBe("media");
+      expect(FakeAudioContext.all).toHaveLength(1);
+      expect(own.options).toBeUndefined(); // свой контекст — без опций, как до A-163
+      expect(own.sources[0].startedAt).toBeCloseTo(1 + JITTER_DEFAULTS.target);
+      expect(events.filter((e) => e.startsWith("dl_out"))).toEqual([]);
+      expect(player.stats()).toMatchObject({
+        route: "media", ctx_src: "own", after_capture: false, latency_hint: "interactive", ctx_rate: 48000,
+      });
+    });
+
+    it("call: до захвата голос сразу в своём контексте; захват открыт — новый контекст «playback», голос встык в нём", async () => {
+      player.setRoute("call");
+      const events: string[] = [];
+      player.onEvent = (n) => events.push(n);
+      const own = await answered();
+      expect(FakeAudioContext.all).toHaveLength(1); // без захвата второго контекста нет
+      conn.emit(chunk()); // микрофона ещё нет — без ожидания
+      expect(own.sources[0].startedAt).toBeCloseTo(1 + JITTER_DEFAULTS.target);
+
+      const call = captureOpen(5);
+      expect(call.options).toEqual({ latencyHint: "playback" });
+      call.baseLatency = 0.0101;
+      call.outputLatency = 0.042;
+      conn.emit(chunk());
+
+      expect(own.sources[0].stopped).toBe(false); // запас своего контекста доигрывает
+      // Встык за запасом своего контекста (0,12 с от его «сейчас»), на часах `call`.
+      expect(call.sources[0].startedAt).toBeCloseTo(5 + JITTER_DEFAULTS.target + 0.04);
+      expect(events).toContain("dl_out_call");
+      expect(player.stats()).toMatchObject({
+        route: "call", ctx_src: "call", after_capture: true, latency_hint: "playback",
+        ctx_rate: 48000, base_ms: 10, out_ms: 42, ctx: "running",
+      });
+    });
+
+    it("call: контекст ещё не запущен браузером — голос в своём, без пропуска", async () => {
+      player.setRoute("call");
+      const own = await answered();
+      player.setCapture(true);
+      const call = FakeAudioContext.all[1];
+      expect(call.state).toBe("suspended");
+      conn.emit(chunk());
+      expect(own.sources).toHaveLength(1);
+      expect(call.sources).toHaveLength(0);
+      expect(player.blocked).toBe(false);
+    });
+
+    it("call: микрофон выключили — контекст `call` закрыт, голос в своём; включили снова — новый контекст", async () => {
+      player.setRoute("call");
+      const events: string[] = [];
+      player.onEvent = (n) => events.push(n);
+      const own = await answered();
+      const call = captureOpen();
+      conn.emit(chunk());
+      expect(call.sources).toHaveLength(1);
+
+      player.setCapture(false);
+      expect(call.sources[0].stopped).toBe(true);
+      expect(call.closed).toBe(true);
+      expect(events).toContain("dl_out_own");
+      conn.emit(chunk());
+      expect(own.sources).toHaveLength(1);
+      expect(own.sources[0].startedAt).toBeCloseTo(1 + JITTER_DEFAULTS.target);
+      expect(player.stats()).toMatchObject({ ctx_src: "own", latency_hint: "interactive" });
+
+      const again = captureOpen(9);
+      expect(again).not.toBe(call);
+      conn.emit(chunk());
+      expect(again.sources).toHaveLength(1);
+      expect(player.stats()).toMatchObject({ ctx_src: "call", after_capture: true });
+    });
+
+    it("call: микрофон выключили, пока свой контекст доигрывает хвост — новые куски встают за хвостом (ревью R1)", async () => {
+      player.setRoute("call");
+      const own = await answered();
+      for (let i = 0; i < 4; i++) conn.emit(chunk()); // пачка после задержки: свой 1,08…1,24
+      own.currentTime = 1.04;
+      const call = captureOpen(5); // захват поднялся сразу после автостарта
+      conn.emit(chunk()); // в `call` 5,20…5,24, свой хвост доигрывает
+
+      own.currentTime = 1.05;
+      call.currentTime = 5.01;
+      player.setCapture(false); // тап «Микрофон»: MicController.stop()
+      own.currentTime = 1.08;
+      conn.emit(chunk());
+
+      const list = intervals(own);
+      expect(list).toHaveLength(5);
+      expectSequential(list);
+      expect(list[4][0]).toBeCloseTo(1.24); // встык за хвостом, без лишней паузы
+    });
+
+    it("call: смена опции посреди разговора — `call` закрыт, свой продолжает за своим хвостом", async () => {
+      player.setRoute("call");
+      const own = await answered();
+      for (let i = 0; i < 3; i++) conn.emit(chunk()); // свой 1,08…1,20
+      const call = captureOpen(5);
+      conn.emit(chunk()); // `call` 5,20…5,24
+      player.setRoute("media");
+      expect(call.closed).toBe(true);
+      own.currentTime = 1.1;
+      conn.emit(chunk());
+      expectSequential(intervals(own));
+      expect(intervals(own)[3][0]).toBeCloseTo(1.2);
+    });
+
+    it("call: отбой (ended) закрывает контекст `call`", async () => {
+      player.setRoute("call");
+      await answered();
+      const call = captureOpen();
+      conn.emit({ ended: true });
+      expect(call.closed).toBe(true);
+    });
+
+    it("call: «Звук» глушит оба контекста, в том числе созданный уже при выключенном звуке", async () => {
+      player.setRoute("call");
+      await answered();
+      player.setMuted(true);
+      const call = captureOpen();
+      expect(call.gain.gain.value).toBe(0);
+      expect(ctx().gain.gain.value).toBe(0);
+      player.setMuted(false);
+      expect(call.gain.gain.value).toBe(1);
+      expect(ctx().gain.gain.value).toBe(1);
+    });
+
+    it("call: dispose() закрывает и свой контекст, и контекст `call`", async () => {
+      player.setRoute("call");
+      const own = await answered();
+      const call = captureOpen();
+      conn.emit(chunk());
+      player.dispose();
+      expect(own.closed).toBe(true);
+      expect(call.closed).toBe(true);
+      expect(call.sources[0].stopped).toBe(true);
+    });
+
+    it("call: компактный вид (плеер не запущен) — захват контекста не создаёт", () => {
+      player.setRoute("call");
+      player.setCapture(true);
+      expect(FakeAudioContext.all).toHaveLength(0);
+    });
+  });
+});
+
+describe("resolveGuestAudioRoute", () => {
+  const UA = {
+    android: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36",
+    iphone: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148",
+    ipadDesktop: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15",
+    windows: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36",
+    mac: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/126.0 Safari/537.36",
+  };
+
+  it("auto: call только на Android", () => {
+    expect(resolveGuestAudioRoute("auto", UA.android)).toBe("call");
+    for (const ua of [UA.iphone, UA.ipadDesktop, UA.windows, UA.mac, ""]) {
+      expect(resolveGuestAudioRoute("auto", ua)).toBe("media");
+    }
+  });
+
+  it("явные media и call не зависят от устройства", () => {
+    expect(resolveGuestAudioRoute("media", UA.android)).toBe("media");
+    expect(resolveGuestAudioRoute("call", UA.iphone)).toBe("call");
   });
 });
