@@ -624,6 +624,59 @@ describe("DownlinkPlayer", () => {
       expect(player.stats()).toMatchObject({ ctx_src: "mic", after_capture: true });
     });
 
+    /** Интервалы [начало, конец) незаглушённых кусков контекста, по порядку. */
+    function intervals(ac: FakeAudioContext): [number, number][] {
+      return ac.sources
+        .filter((s) => !s.stopped)
+        .map((s): [number, number] => [s.startedAt!, s.startedAt! + s.buffer!.length / s.buffer!.sampleRate])
+        .sort((a, b) => a[0] - b[0]);
+    }
+
+    function expectSequential(list: [number, number][]): void {
+      for (let i = 1; i < list.length; i++) expect(list[i][0]).toBeGreaterThanOrEqual(list[i - 1][1] - 1e-9);
+    }
+
+    it("call: микрофон выключили, пока свой контекст доигрывает хвост — новые куски встают за хвостом (ревью R1)", async () => {
+      player.setRoute("call");
+      const own = await answered();
+      for (let i = 0; i < 4; i++) conn.emit(chunk()); // пачка после задержки: свой 1,08…1,24
+      own.currentTime = 1.04;
+      const mic = captureCtx(5);
+      player.setCaptureContext(mic as never); // захват поднялся сразу после автостарта
+      conn.emit(chunk()); // в контексте микрофона 5,20…5,24, свой хвост доигрывает
+
+      own.currentTime = 1.05;
+      mic.currentTime = 5.01;
+      player.setCaptureContext(undefined); // тап «Микрофон»: MicController.stop()
+      own.currentTime = 1.08;
+      conn.emit(chunk());
+
+      const own_ = intervals(own);
+      expect(own_).toHaveLength(5);
+      expectSequential(own_);
+      expect(own_[4][0]).toBeCloseTo(1.24); // встык за хвостом, без лишней паузы
+    });
+
+    it("call: свой → микрофон → свой при смене опции посреди разговора — без наложений в обоих контекстах", async () => {
+      player.setRoute("call");
+      const own = await answered();
+      for (let i = 0; i < 3; i++) conn.emit(chunk()); // свой 1,08…1,20
+      const mic = captureCtx(5);
+      player.setCaptureContext(mic as never);
+      for (let i = 0; i < 2; i++) conn.emit(chunk()); // микрофон 5,20…5,28
+      own.currentTime = 1.1;
+      mic.currentTime = 5.1;
+      player.setRoute("media");
+      conn.emit(chunk()); // свой: за хвостом микрофона на своих часах — 1,28…1,32
+      player.setRoute("call");
+      conn.emit(chunk()); // микрофон: за своим хвостом — 5,32…5,36
+
+      expectSequential(intervals(own));
+      expectSequential(intervals(mic));
+      expect(intervals(own)[3][0]).toBeCloseTo(1.28);
+      expect(intervals(mic)[2][0]).toBeCloseTo(5.32);
+    });
+
     it("call: контекст микрофона не запущен браузером (нет активации) — голос в своём контексте", async () => {
       player.setRoute("call");
       const own = await answered();

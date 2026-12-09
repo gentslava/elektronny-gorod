@@ -106,6 +106,11 @@ export class JitterScheduler {
     this._next = to + Math.max(0, this._next - from);
   }
 
+  /** Следующий кусок — не раньше `at` (хвост, уже запланированный в том же контексте). */
+  public floor(at: number): void {
+    if (at > this._next) this._next = at;
+  }
+
   /** Сколько звука уже запланировано вперёд от `now`, с (для диагностики). */
   public lead(now: number): number {
     return Math.max(0, this._next - now);
@@ -150,6 +155,8 @@ interface Output {
   /** Контекст создан, когда микрофон уже был захвачен. */
   afterCapture: boolean;
   sources: Set<AudioBufferSourceNode>;
+  /** Конец последнего запланированного куска, по часам `ac` (0 — ничего не запланировано). */
+  end: number;
 }
 
 /** мс из секунд AudioContext (`baseLatency`/`outputLatency`), если браузер их даёт. */
@@ -413,12 +420,14 @@ export class DownlinkPlayer {
     }
     if (out !== this._last) this._moveTo(out);
     const ac = out.ac;
-    const at = this._sched.schedule(ac.currentTime, samples.length / rate);
+    const duration = samples.length / rate;
+    const at = this._sched.schedule(ac.currentTime, duration);
     if (at === null) {
       this._dropped += frames;
       return;
     }
     this._played += frames;
+    out.end = Math.max(out.end, at + duration);
     const src = ac.createBufferSource();
     src.buffer = this._buffer(ac, samples, rate);
     src.connect(out.gain);
@@ -443,21 +452,27 @@ export class DownlinkPlayer {
     return this._own;
   }
 
-  /** Расписание переходит на другой вывод: живой прежний доигрывает свой запас. */
+  /**
+   * Расписание переходит на другой вывод: живой прежний доигрывает свой запас, а
+   * новые куски встают и за ним, и за хвостом, ещё запланированным в самом `next`
+   * (свой контекст доигрывает, когда микрофон выключили сразу после перехода).
+   */
   private _moveTo(next: Output): void {
     const prev = this._last;
     this._last = next;
-    if (!prev) return;
-    if (prev.ac.state === "running") this._sched.rebase(prev.ac.currentTime, next.ac.currentTime);
-    else this._sched.reset();
-    this._emit(`dl_out_${next.src}`);
+    if (prev) {
+      if (prev.ac.state === "running") this._sched.rebase(prev.ac.currentTime, next.ac.currentTime);
+      else this._sched.reset();
+      this._emit(`dl_out_${next.src}`);
+    }
+    this._sched.floor(next.end);
   }
 
   private _makeOutput(ac: AudioContext, src: Output["src"], afterCapture: boolean): Output {
     const gain = ac.createGain();
     gain.gain.value = this._muted ? 0 : 1;
     gain.connect(ac.destination);
-    return { ac, gain, src, afterCapture, sources: new Set() };
+    return { ac, gain, src, afterCapture, sources: new Set(), end: 0 };
   }
 
   /** Микрофон освобождён: заглушить куски в его контексте и снять свой gain. */
@@ -564,6 +579,7 @@ export class DownlinkPlayer {
       }
     }
     out.sources.clear();
+    out.end = 0;
   }
 
   private _emit(name: string): void {
