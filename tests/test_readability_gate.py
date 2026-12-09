@@ -131,10 +131,7 @@ class ReadabilityGateTests(unittest.TestCase):
         self._commit({second: _shared_block("two")})
         result = self._run(base)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("FAIL custom_components/elektronny_gorod/first.py:", result.stdout)
-        self.assertIn("2 copies", result.stdout)
-        self.assertIn("custom_components/elektronny_gorod/second.py:", result.stdout)
-        self.assertIn("(2 copies, was 0)", result.stdout)
+        self.assertIn("FAIL custom_components/elektronny_gorod/second.py:1: duplication 14 duplicated code lines (new)", result.stdout)
 
     def test_another_copy_of_a_legacy_clone_fails(self) -> None:
         source = PACKAGE / "example.py"
@@ -147,7 +144,16 @@ class ReadabilityGateTests(unittest.TestCase):
                 self._commit({source: legacy + _separator(2) + copy})
                 result = self._run(base)
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                self.assertIn("(3 copies, was 2)", result.stdout)
+                self.assertRegex(result.stdout, r"FAIL \S+/example.py:\d+: duplication \d+ duplicated code lines \(was 28\)")
+
+    def test_another_adjacent_copy_fails(self) -> None:
+        source = PACKAGE / "example.py"
+        legacy = "\n\n".join(_shared_block(name) for name in ("one", "two", "three"))
+        base = self._commit({source: legacy})
+        self._commit({source: legacy + "\n\n" + _shared_block("four")})
+        result = self._run(base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertRegex(result.stdout, r"FAIL \S+/example.py:1: duplication \d+ duplicated code lines \(was 42\)")
 
     def test_comments_in_both_copies_keep_legacy_status(self) -> None:
         first, second = PACKAGE / "first.py", PACKAGE / "second.py"
@@ -155,7 +161,7 @@ class ReadabilityGateTests(unittest.TestCase):
         self._commit({first: _commented_block("one"), second: _commented_block("two")})
         result = self._run(base)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("(2 copies, was 2)", result.stdout)
+        self.assertIn("legacy custom_components/elektronny_gorod/first.py:1: duplication 14 duplicated code lines (was 14)", result.stdout)
 
     def test_renamed_file_with_comment_keeps_legacy_status(self) -> None:
         first, second = PACKAGE / "first.py", PACKAGE / "second.py"
@@ -164,7 +170,7 @@ class ReadabilityGateTests(unittest.TestCase):
         self._commit({PACKAGE / "third.py": _commented_block("one")})
         result = self._run(base)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("(2 copies, was 2)", result.stdout)
+        self.assertIn("legacy custom_components/elektronny_gorod/third.py:", result.stdout)
 
     def test_comment_inside_legacy_clone_is_not_a_new_duplicate(self) -> None:
         first, second = PACKAGE / "first.py", PACKAGE / "second.py"

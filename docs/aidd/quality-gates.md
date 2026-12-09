@@ -102,7 +102,7 @@ Used by agents:
 | Owner | implementer; проверяет code-reviewer |
 | Required commands | `python3 .agents/hooks/check-readability.py <target-ref> HEAD` (нужен `npm ci --prefix frontend`) и `python3 .agents/hooks/check-python-complexity.py <target-ref> HEAD` |
 | Required evidence | вывод обеих проверок для candidate SHA; строки `legacy` перечисляют прежние нарушения в изменённых файлах |
-| Pass | ни одной строки `FAIL`: в изменённых файлах `custom_components/elektronny_gorod` и `frontend/src` файл не длиннее 500 строк кода, функция не длиннее 50, сложность TS не выше 10 (Python — гейт C901 не выше 9), нет нового клона jscpd; прежнее нарушение допустимо, пока его оценка не растёт |
+| Pass | ни одной строки `FAIL`: в изменённых файлах `custom_components/elektronny_gorod` и `frontend/src` файл не длиннее 500 строк кода, функция не длиннее 50, сложность TS не выше 10 (Python — гейт C901 не выше 9), не растёт число строк кода файла внутри клонов jscpd; прежнее нарушение допустимо, пока его оценка не растёт |
 | Fail | новое нарушение или рост прежнего; проверка не запускалась или завершилась с кодом 2 |
 | Stop | не замораживать candidate; упростить по подсказке отчёта: разделить модуль, вынести шаги в помощники, развести решения, объединить дубль. Найти, что упрощать, помогает `python3 .agents/hooks/check-readability.py --report [PATH ...]` |
 

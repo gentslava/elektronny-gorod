@@ -11,7 +11,7 @@ from __future__ import annotations
 import argparse
 import ast
 from collections import Counter
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 import hashlib
 import io
 import json
@@ -53,7 +53,8 @@ METRICS = {
     "py-complexity": Metric(
         9, "gated by check-python-complexity.py; flatten branches", gated=False,
     ),
-    "duplication": Metric(0, "move the shared fragment into one helper"),
+    "duplication": Metric(0, "move the shared code into one helper; `--report PATH` lists the blocks"),
+    "duplicate-blocks": Metric(0, "the duplicated blocks behind `duplication`", gated=False),
 }
 FUNCTION_METRICS = {"py-function-lines", "ts-function-lines", "ts-complexity"}
 COMMENT_LINE = re.compile(r"^\s*(#|//|/\*|\*)")
@@ -68,10 +69,6 @@ class Finding:
     line: int
     score: int
     label: str
-    # Duplication only: the clone's code without comments and indentation, and
-    # every copy of it as (path, first line, last line).
-    content: str = field(default="", compare=False)
-    copies: frozenset[tuple[str, int, int]] = field(default=frozenset(), compare=False)
 
     @property
     def over(self) -> bool:
@@ -204,7 +201,15 @@ def _clone_content(fragment: str) -> str:
     return "\n".join(" ".join(line.split()) for line in lines if line.strip())
 
 
+def _file_code_lines(root: Path, path: str) -> set[int]:
+    source = (root / path).read_text(encoding="utf-8")
+    if path.endswith(".py"):
+        return _code_lines(source, ast.parse(source, filename=path))
+    return {number for number, line in enumerate(source.splitlines(), 1) if line.strip() and not COMMENT_LINE.match(line)}
+
+
 def _measure_duplication(repo: Path, root: Path, scan: list[str]) -> list[Finding]:
+    """Per file, the code lines inside any clone (gated); per block, its copies (report)."""
     if not scan:
         return []
     jscpd = _node_tool(repo, ".bin/jscpd")
@@ -215,47 +220,27 @@ def _measure_duplication(repo: Path, root: Path, scan: list[str]) -> list[Findin
             cwd=root, check=True, capture_output=True, env={**os.environ, "JSCPD_NO_TIPS": "1"},
         )
         report = json.loads((Path(output) / "jscpd-report.json").read_text(encoding="utf-8"))
-    # One finding per duplicated code, whichever pairs jscpd reported it in.
-    groups: dict[str, tuple[set[tuple[str, int, int]], list[int]]] = {}
+    covered: dict[str, set[int]] = {}
+    blocks: dict[str, tuple[set[tuple[str, int]], list[int]]] = {}
     for clone in report["duplicates"]:
-        content = _clone_content(clone["fragment"])
-        if not content:
-            continue
-        copies, lines = groups.setdefault(content, (set(), [0]))
+        copies, lines = blocks.setdefault(_clone_content(clone["fragment"]), (set(), [0]))
         lines[0] = max(lines[0], clone["lines"])
         for side in (clone["firstFile"], clone["secondFile"]):
             path = Path(side["name"]).resolve().relative_to(root.resolve()).as_posix()
-            copies.add((path, side["start"], side["end"]))
+            copies.add((path, side["start"]))
+            covered.setdefault(path, set()).update(range(side["start"], side["end"] + 1))
     findings = []
-    for content, (copies, lines) in groups.items():
-        ordered = sorted(copies)
-        path, line, _ = ordered[0]
-        where = ", ".join(f"{other}:{start}" for other, start, _ in ordered[1:])
+    for path, lines in sorted(covered.items()):
+        code = sorted(lines & _file_code_lines(root, path))
+        findings.append(Finding("duplication", (path,), (path,), code[0] if code else 1, len(code), "duplicated code lines"))
+    for content, (copies, lines) in blocks.items():
+        (path, line), *others = sorted(copies)
         findings.append(Finding(
-            "duplication", (hashlib.sha256(content.encode()).hexdigest()[:12],),
-            tuple(dict.fromkeys(other for other, _, _ in ordered)), line, lines[0],
-            f"lines in {_count_copies(copies)} copies, also at {where}", content, frozenset(copies),
+            "duplicate-blocks", (hashlib.sha256(content.encode()).hexdigest()[:12],),
+            (path, *dict.fromkeys(other for other, _ in others)), line, lines[0],
+            "lines, also at " + ", ".join(f"{other}:{start}" for other, start in others),
         ))
     return findings
-
-
-def _count_copies(locations) -> int:
-    """Count copies, merging overlapping ranges of one file into one copy."""
-    count, last = 0, None
-    for path, start, end in sorted(locations):
-        if last is not None and last[0] == path and start <= last[1]:
-            last = (path, max(last[1], end))
-            continue
-        count, last = count + 1, (path, end)
-    return count
-
-
-def _copies(content: str, clones: list[Finding]) -> int:
-    """Copies of the code in a tree: every clone location whose code contains it."""
-    wrapped = f"\n{content}\n"
-    return _count_copies({
-        location for clone in clones if wrapped in f"\n{clone.content}\n" for location in clone.copies
-    })
 
 
 # --- Measuring a tree ----------------------------------------------------------
@@ -323,11 +308,7 @@ def _renamed(finding: Finding, renames: dict[str, str]) -> Finding:
 
 
 def compare(before: list[Finding], after: list[Finding], changed: set[str]):
-    """Yield (finding, history, failed) for violations in changed files.
-
-    Duplication compares how many copies of the code each tree holds, so comments,
-    shifted clone boundaries and file renames do not matter, while another copy does.
-    """
+    """Yield (finding, history, failed) for violations in changed files."""
     old = {(f.metric, f.ident): f.score for f in before if f.over}
     now = {(f.metric, f.ident) for f in after}
     # A function renamed without changing its score keeps its legacy status.
@@ -335,13 +316,8 @@ def compare(before: list[Finding], after: list[Finding], changed: set[str]):
         (f.metric, f.paths, f.score) for f in before
         if f.over and f.metric in FUNCTION_METRICS and (f.metric, f.ident) not in now
     )
-    clones = {tree: [f for f in findings if f.metric == "duplication"] for tree, findings in (("base", before), ("head", after))}
     for finding in after:
         if not (finding.over and METRICS[finding.metric].gated and changed.intersection(finding.paths)):
-            continue
-        if finding.metric == "duplication":
-            now, was = (_copies(finding.content, clones[tree]) for tree in ("head", "base"))
-            yield finding, f"{now} copies, was {was}", now > was
             continue
         previous = old.get((finding.metric, finding.ident))
         renamed = (finding.metric, finding.paths, finding.score)
