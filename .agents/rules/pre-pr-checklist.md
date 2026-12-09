@@ -1,6 +1,6 @@
 # Canonical rule: Pre-PR checklist (AIDD lifecycle enforcement)
 
-**Last reviewed:** 2026-08-11 (ADR-0015 candidate, publication and CI enforcement)
+**Last reviewed:** 2026-12-09 (READABILITY_OK: ратчет читаемости до freeze; 2026-08-11: ADR-0015 candidate, publication and CI enforcement)
 
 **Применимо к:** все нетривиальные feature/fix/process PR в этом проекте, перед обычным `gh pr create` или первым `git push` feature-ветки.
 
@@ -12,7 +12,7 @@
 
 ```
 implementation + TDD
-  → TESTS_PASS + SECURITY_PRECHECK_OK + DOCS_UPDATED + HISTORY_CLEAN
+  → TESTS_PASS + READABILITY_OK + SECURITY_PRECHECK_OK + DOCS_UPDATED + HISTORY_CLEAN
   → clean committed candidate freeze (base/head/tree)
   → independent code/profile reviews, включая SECURITY_OK
   ├─ findings → fixes → gates → new freeze → all required attestations
@@ -45,6 +45,7 @@ implementation + TDD
 До freeze завершить:
 
 - `TESTS_PASS`: `PYTHONPATH=. .venv/bin/pytest tests/ -q` зелёный;
+- `READABILITY_OK`: `python3 .agents/hooks/check-readability.py <target-ref> HEAD` и `python3 .agents/hooks/check-python-complexity.py <target-ref> HEAD` без `FAIL`; при красном — упростить код по отчёту `check-readability.py --report <изменённые файлы>`, а не поднимать предел;
 - `SECURITY_PRECHECK_OK`: secret/redaction checks зелёные, известных открытых Critical/Important security findings нет; это ещё **не** `SECURITY_OK`;
 - `DOCS_UPDATED`: maintenance rules применены, документация входит в candidate;
 - `HISTORY_CLEAN`: commit structure/rebase/squash завершены, последующий rewrite истории не запланирован.
@@ -117,7 +118,7 @@ Validator/root публикует PR comment с tuple, plan/spec revision, local
 Считается зелёным если:
 
 0. ✅ (Для bug-fix PR) `ROOT_CAUSE_CONFIRMED` — runtime diagnostic evidence в PR / audit; явно записана causal chain. См. [`diagnose-before-fix.md`](diagnose-before-fix.md).
-1. ✅ `TESTS_PASS`, `SECURITY_PRECHECK_OK`, `DOCS_UPDATED`, `HISTORY_CLEAN`.
+1. ✅ `TESTS_PASS`, `READABILITY_OK`, `SECURITY_PRECHECK_OK`, `DOCS_UPDATED`, `HISTORY_CLEAN`.
 2. ✅ `CANDIDATE_FROZEN`: clean committed base/head/tree зафиксирован.
 3. ✅ Каждый обязательный независимый reviewer выдал candidate-bound verdict.
 4. ✅ `REVIEW_OK` и, где требуется, post-freeze `SECURITY_OK`; открытых Critical/Important findings нет.
