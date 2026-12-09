@@ -67,6 +67,21 @@ export interface Strings {
     captionSlideHint: string;
     holdAriaSuffix: string;
   };
+  /** Учебный вызов: карточка гостя и метки карточки вызова. */
+  testCall: {
+    title: string;
+    call: string;
+    ringing: string;
+    active: string;
+    ended: string;
+    endedPreempted: string;
+    busy: string;
+    hangup: string;
+    mic: string;
+    label: string;
+    guestNotice: string;
+    openDisabled: string;
+  };
 }
 
 const RU: Strings = {
@@ -145,6 +160,20 @@ const RU: Strings = {
     captionSlideHint: "Сдвиньте, чтобы открыть дверь",
     holdAriaSuffix: "— удерживайте",
   },
+  testCall: {
+    title: "Учебный вызов",
+    call: "Позвонить (учебный вызов)",
+    ringing: "Звоним…",
+    active: "Разговор",
+    ended: "Завершено",
+    endedPreempted: "Завершено: прерван настоящим звонком",
+    busy: "Сейчас идёт другой вызов",
+    hangup: "Отбой",
+    mic: "Микрофон",
+    label: "Учебный вызов",
+    guestNotice: "Вы — гость учебного вызова",
+    openDisabled: "Учебный вызов — дверь не открывается",
+  },
 };
 
 const EN: Strings = {
@@ -222,6 +251,20 @@ const EN: Strings = {
     captionError: "Couldn’t open · Retry",
     captionSlideHint: "Slide to open the door",
     holdAriaSuffix: "— hold",
+  },
+  testCall: {
+    title: "Test call",
+    call: "Call (test call)",
+    ringing: "Calling…",
+    active: "In call",
+    ended: "Ended",
+    endedPreempted: "Ended: interrupted by a real call",
+    busy: "Another call is in progress",
+    hangup: "Hang up",
+    mic: "Microphone",
+    label: "Test call",
+    guestNotice: "You are the guest of a test call",
+    openDisabled: "Test call — the door will not open",
   },
 };
 

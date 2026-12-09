@@ -7,6 +7,7 @@ import { LitElement, css, html, nothing, type PropertyValues, type TemplateResul
 import { customElement, property, state } from "lit/decorators.js";
 
 import "./eg-event-history-card.js";
+import "./eg-intercom-test-call-card.js";
 import { type ActionKind, type CallPhase, type CallView, deriveView, toPhase } from "./state-machine.js";
 import { pickCameraEntity } from "./components/call-video.js";
 import { type StageState, mountsPlayer, resolveStageState } from "./components/call-stage.js";
