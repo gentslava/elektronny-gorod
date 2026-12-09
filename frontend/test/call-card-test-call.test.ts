@@ -17,7 +17,7 @@ type Card = HTMLElement & {
   setConfig(c: unknown): void;
   hass: unknown;
   _mic: { start: () => Promise<void>; queryPermission: () => Promise<string>; stop: () => void };
-  _downlink: { start: () => Promise<void> };
+  _downlink: { start: () => Promise<void>; stop: () => void };
 };
 
 const callService = vi.fn(async (..._args: unknown[]) => undefined);
@@ -236,12 +236,54 @@ describe("вкладка гостя", () => {
 
   it("флаг поставлен посреди разговора: плеер и микрофон гасятся", async () => {
     const c = await mountActive();
-    const stop = vi.fn();
-    c._mic.stop = stop;
+    const micStop = vi.fn();
+    const downlinkStop = vi.fn();
+    c._mic.stop = micStop;
+    c._downlink.stop = downlinkStop;
     setTestCallGuest("test-x");
     await flush();
-    expect(stop).toHaveBeenCalled();
+    expect(micStop).toHaveBeenCalled();
+    expect(downlinkStop).toHaveBeenCalled();
     expect(text(c.shadowRoot!)).toContain(s.testCall.guestNotice);
+  });
+
+  it("отказ «занято»: pending снят при идущем разговоре — звук и микрофон жителя вернулись", async () => {
+    const c = await mountActive();
+    const spies = spyStarts(c);
+    setTestCallGuest("pending");
+    await flush();
+    expect(spies.downlink).not.toHaveBeenCalled();
+    setTestCallGuest(undefined);
+    await flush();
+    expect(spies.downlink).toHaveBeenCalledTimes(1);
+    expect(spies.mic).toHaveBeenCalledTimes(1);
+    expect(text(c.shadowRoot!)).not.toContain(s.testCall.guestNotice);
+  });
+
+  it("возврат звука уважает выбор «Звук выкл.»", async () => {
+    const c = await mountActive();
+    spyStarts(c);
+    (c as unknown as { _muted: boolean })._muted = true;
+    setTestCallGuest("pending");
+    setTestCallGuest(undefined);
+    await flush();
+    expect((c as unknown as { _muted: boolean })._muted).toBe(true);
+  });
+
+  it("гость при ringing: кнопки «Принять» нет, у жителя в ringing — есть", async () => {
+    const guest = await mount("full", { [A]: { state: "ringing", attributes: { test: true, call_id: "test-x" } } });
+    expect(find(guest.shadowRoot!, ".circle.accept")).toBeDefined();
+    guest.remove();
+    setTestCallGuest("test-x");
+    const c = await mount("full", { [A]: { state: "ringing", attributes: { test: true, call_id: "test-x" } } });
+    expect(find(c.shadowRoot!, ".circle.accept")).toBeUndefined();
+  });
+
+  it("компактная раскладка: уведомление гостя и нет кнопки «Принять»", async () => {
+    setTestCallGuest("test-x");
+    const c = await mount("compact", { [A]: { state: "ringing", attributes: { test: true, call_id: "test-x" } } });
+    expect(text(c.shadowRoot!)).toContain(s.testCall.guestNotice);
+    expect(find(c.shadowRoot!, ".q-accept")).toBeUndefined();
   });
 });
 

@@ -135,6 +135,8 @@ export class EgIntercomCallCard extends LitElement {
   private _prevKey = ""; // "<call_state>|<phase>" активного домофона — для детекта переходов
   /** Карточку отсоединяли: при возврате согласовать звук, таймеры и диагностику с фазой. */
   private _detached = false;
+  /** Звук и микрофон сняты, потому что вкладка — гость; при уходе гостя их надо вернуть. */
+  private _guestHeld = false;
   /** Поколение входа в разговор: выход из него и отсоединение отменяют продолжение `_enterActive`. */
   private _activeGen = 0;
   private _tick?: number;
@@ -262,10 +264,17 @@ export class EgIntercomCallCard extends LitElement {
 
   /** Флаг гостя сменился: если вкладка стала гостем посреди разговора — снять звук и микрофон. */
   private _onGuestFlag = (): void => {
-    if (this._phase === "active" && this._isGuestTab) {
-      this._activeGen++;
-      this._mic.stop();
-      this._downlink.stop();
+    if (this._phase === "active") {
+      if (this._isGuestTab) {
+        this._guestHeld = true;
+        this._activeGen++;
+        this._mic.stop();
+        this._downlink.stop();
+      } else if (this._guestHeld && !this._detached) {
+        // Гость ушёл (отказ «занято», отбой), а разговор идёт: вернуть звук и микрофон жителя.
+        this._guestHeld = false;
+        void this._enterActive(true);
+      }
     }
     this.requestUpdate();
   };
@@ -404,6 +413,7 @@ export class EgIntercomCallCard extends LitElement {
   /** Вход в разговор. `resume` — карточку вернули посреди разговора: выбор «Звук» сохраняется. */
   private async _enterActive(resume = false): Promise<void> {
     const gen = ++this._activeGen;
+    this._guestHeld = this._isGuestTab;
     // Продолжение после await годно, только пока это тот же вход в разговор у
     // присоединённой карточки: иначе микрофон запустился бы у снятого элемента.
     const current = (): boolean => gen === this._activeGen && this.isConnected && this._phase === "active";
@@ -432,6 +442,7 @@ export class EgIntercomCallCard extends LitElement {
   }
 
   private _exitActive(): void {
+    this._guestHeld = false;
     this._activeGen++;
     this._mic.stop();
     this._downlink.stop();
@@ -728,6 +739,7 @@ export class EgIntercomCallCard extends LitElement {
         <div class="cx-info">
           <span class="cx-name" title=${this._intercomName}>${this._intercomName}</span>
           ${this._isTestCall ? html`<span class="test-label">${t(this._lang).testCall.title}</span>` : nothing}
+          ${this._isGuestTab ? html`<span class="test-label" role="status">${t(this._lang).testCall.guestNotice}</span>` : nothing}
           <span class="cx-status" style="--badge:${statusColor(phase)}">
             <span class="cx-dot" aria-hidden="true"></span>
             <span>${this._compactStatus(phase)}</span>
