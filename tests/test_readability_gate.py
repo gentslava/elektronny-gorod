@@ -94,6 +94,28 @@ class ReadabilityGateTests(unittest.TestCase):
         self.assertIn("ts-complexity 11 > 10 Function 'added' (new)", result.stdout)
         self.assertIn("legacy frontend/src/example.ts:1: ts-complexity 13 > 10 Function 'legacy' (was 13)", result.stdout)
 
+    def test_eslint_comments_cannot_hide_violations(self) -> None:
+        source = FRONTEND / "example.ts"
+        base = self._commit({source: "export const VALUE = 1;\n"})
+        for comment in (
+            "/* eslint-disable complexity, max-lines, max-lines-per-function */",
+            "// eslint-disable-next-line complexity",
+            "/* eslint complexity: off */",
+        ):
+            with self.subTest(comment=comment):
+                self._commit({source: f"{comment}\n{_ts_function('added', 12)}"})
+                result = self._run(base)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("FAIL frontend/src/example.ts:2: ts-complexity 13 > 10 Function 'added' (new)", result.stdout)
+
+    def test_typescript_rename_keeps_legacy_status(self) -> None:
+        source = FRONTEND / "example.ts"
+        base = self._commit({source: _ts_function("legacy", 12)})
+        self._commit({source: _ts_function("renamed", 12)})
+        result = self._run(base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("legacy frontend/src/example.ts:1: ts-complexity 13 > 10 Function 'renamed' (was 13)", result.stdout)
+
     def test_new_duplicate_fails(self) -> None:
         first, second = PACKAGE / "first.py", PACKAGE / "second.py"
         base = self._commit({first: _shared_block("one"), second: "VALUE = 1\n"})
@@ -102,6 +124,24 @@ class ReadabilityGateTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("FAIL custom_components/elektronny_gorod/first.py:", result.stdout)
         self.assertIn("lines repeated at custom_components/elektronny_gorod/second.py:", result.stdout)
+
+    def test_comment_inside_legacy_clone_is_not_a_new_duplicate(self) -> None:
+        first, second = PACKAGE / "first.py", PACKAGE / "second.py"
+        base = self._commit({first: _shared_block("one"), second: _shared_block("two")})
+        header, line, body = _shared_block("one").split("\n", 2)
+        self._commit({first: f"{header}\n    # Why the arithmetic is shared.\n{line}  # same as two()\n{body}"})
+        result = self._run(base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("legacy custom_components/elektronny_gorod/first.py:", result.stdout)
+
+    def test_code_after_docstring_on_the_same_line_counts(self) -> None:
+        source = PACKAGE / "example.py"
+        base = self._commit({source: "VALUE = 1\n"})
+        body = "".join(f"    value_{index} = {index}\n" for index in range(49))
+        self._commit({source: f'def packed():\n    """Docstring."""; value = 0\n{body}'})
+        result = self._run(base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("py-function-lines 51 > 50 packed (new)", result.stdout)
 
     def test_function_and_file_renames_keep_legacy_status(self) -> None:
         source = PACKAGE / "example.py"
@@ -116,7 +156,7 @@ class ReadabilityGateTests(unittest.TestCase):
 
     def test_report_lists_worst_first_with_limits(self) -> None:
         self._commit({PACKAGE / "example.py": _py_function("short", 10) + _py_function("long", 70) + _py_function("longer", 80)})
-        result = self._run("--report", "--top", "3")
+        result = self._run("--report", "--top", "1")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         report = result.stdout
         self.assertIn("== py-function-lines: limit 50, 2 over (gated)", report)

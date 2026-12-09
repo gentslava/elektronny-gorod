@@ -11,11 +11,12 @@ from __future__ import annotations
 import argparse
 import ast
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import hashlib
 import io
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -54,6 +55,9 @@ METRICS = {
     ),
     "duplication": Metric(0, "move the shared fragment into one helper"),
 }
+FUNCTION_METRICS = {"py-function-lines", "ts-function-lines", "ts-complexity"}
+COMMENT_LINE = re.compile(r"^\s*(#|//|/\*|\*)")
+TRAILING_COMMENT = re.compile(r"\s+(#|//)[^'\"`]*$")
 
 
 @dataclass(frozen=True)
@@ -64,6 +68,8 @@ class Finding:
     line: int
     score: int
     label: str
+    # Clone text without comments and indentation: identity across line shifts.
+    content: str = field(default="", compare=False)
 
     @property
     def over(self) -> bool:
@@ -82,16 +88,27 @@ def _git(*args: str, cwd: Path | None = None) -> bytes:
 # --- Python -----------------------------------------------------------------
 
 
-def _code_lines(source: str, tree: ast.Module) -> set[int]:
-    lines: set[int] = set()
-    for token in tokenize.generate_tokens(io.StringIO(source).readline):
-        if token.type not in SKIPPED_TOKENS:
-            lines.update(range(token.start[0], token.end[0] + 1))
+def _docstrings(tree: ast.Module) -> list[tuple[tuple[int, int], tuple[int, int]]]:
+    spans = []
     for node in ast.walk(tree):
         if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
-            first = node.body[0] if node.body else None
-            if ast.get_docstring(node, clean=False) is not None and first is not None:
-                lines.difference_update(range(first.lineno, (first.end_lineno or first.lineno) + 1))
+            if node.body and ast.get_docstring(node, clean=False) is not None:
+                value = node.body[0]
+                spans.append(((value.lineno, value.col_offset), (value.end_lineno, value.end_col_offset)))
+    return spans
+
+
+def _code_lines(source: str, tree: ast.Module) -> set[int]:
+    """Lines holding a code token; a docstring token alone does not make one."""
+    docstrings = _docstrings(tree)
+    lines: set[int] = set()
+    for token in tokenize.generate_tokens(io.StringIO(source).readline):
+        if token.type in SKIPPED_TOKENS or (
+            token.type == tokenize.STRING
+            and any(start <= token.start and token.end <= end for start, end in docstrings)
+        ):
+            continue
+        lines.update(range(token.start[0], token.end[0] + 1))
     return lines
 
 
@@ -179,6 +196,12 @@ def _measure_typescript(repo: Path, root: Path, paths: list[str]) -> list[Findin
     return findings
 
 
+def _clone_content(fragment: str) -> str:
+    """Code of a clone without comment lines, trailing comments and indentation."""
+    lines = (TRAILING_COMMENT.sub("", line) for line in fragment.splitlines() if not COMMENT_LINE.match(line))
+    return "\n".join(" ".join(line.split()) for line in lines if line.strip())
+
+
 def _measure_duplication(repo: Path, root: Path, scan: list[str]) -> list[Finding]:
     if not scan:
         return []
@@ -197,12 +220,13 @@ def _measure_duplication(repo: Path, root: Path, scan: list[str]) -> list[Findin
             (Path(side["name"]).resolve().relative_to(root.resolve()).as_posix(), side["start"])
             for side in (clone["firstFile"], clone["secondFile"])
         )
-        digest = hashlib.sha256(" ".join(clone["fragment"].split()).encode()).hexdigest()[:12]
+        content = _clone_content(clone["fragment"])
+        digest = hashlib.sha256(content.encode()).hexdigest()[:12]
         (first, line), (second, other) = sides
         occurrences[first, second, digest] += 1
         findings.append(Finding(
             "duplication", (first, second, digest, str(occurrences[first, second, digest])),
-            (first, second), line, clone["lines"], f"lines repeated at {second}:{other}",
+            (first, second), line, clone["lines"], f"lines repeated at {second}:{other}", content,
         ))
     return findings
 
@@ -271,6 +295,14 @@ def _renamed(finding: Finding, renames: dict[str, str]) -> Finding:
     return Finding(finding.metric, ident, paths, finding.line, finding.score, finding.label)
 
 
+def _legacy_clone(finding: Finding, clones: list[Finding]) -> int | None:
+    """A clone whose code the base already duplicated between the same files is legacy."""
+    return max(
+        (clone.score for clone in clones if clone.paths == finding.paths and finding.content in clone.content),
+        default=None,
+    )
+
+
 def compare(before: list[Finding], after: list[Finding], changed: set[str]):
     """Yield (finding, previous score or None, failed) for violations in changed files."""
     old = {(f.metric, f.ident): f.score for f in before if f.over}
@@ -278,14 +310,18 @@ def compare(before: list[Finding], after: list[Finding], changed: set[str]):
     # A function renamed without changing its score keeps its legacy status.
     vanished = Counter(
         (f.metric, f.paths, f.score) for f in before
-        if f.over and f.metric.endswith("function-lines") and (f.metric, f.ident) not in now
+        if f.over and f.metric in FUNCTION_METRICS and (f.metric, f.ident) not in now
     )
+    clones = [f for f in before if f.metric == "duplication"]
     for finding in after:
         if not (finding.over and METRICS[finding.metric].gated and changed.intersection(finding.paths)):
             continue
         previous = old.get((finding.metric, finding.ident))
-        if previous is None and vanished[finding.metric, finding.paths, finding.score]:
-            vanished[finding.metric, finding.paths, finding.score] -= 1
+        renamed = (finding.metric, finding.paths, finding.score)
+        if previous is None and finding.metric == "duplication":
+            previous = _legacy_clone(finding, clones)
+        elif previous is None and vanished[renamed]:
+            vanished[renamed] -= 1
             previous = finding.score
         yield finding, previous, previous is None or finding.score > previous
 
@@ -317,8 +353,11 @@ def report(repo: Path, prefixes: list[str], top: int) -> int:
         wanted = tuple(Path(p).resolve().relative_to(repo.resolve()).as_posix() for p in prefixes)
         findings = [f for f in findings if any(p.startswith(wanted) for p in f.paths)]
     for metric, spec in METRICS.items():
+        if metric == "py-complexity" and shutil.which("ruff") is None:
+            print(f"\n== {metric}: unavailable, install Ruff to see the scores")
+            continue
         ranked = sorted((f for f in findings if f.metric == metric), key=lambda f: -f.score)
-        shown = [f for i, f in enumerate(ranked) if f.over or i < top]
+        shown = [f for f in ranked if f.over] + [f for f in ranked if not f.over][:top]
         over = sum(f.over for f in ranked)
         gate = "gated" if spec.gated else "report only"
         print(f"\n== {metric}: limit {spec.limit}, {over} over ({gate}); {spec.advice}")

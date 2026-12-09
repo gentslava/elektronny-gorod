@@ -23,6 +23,14 @@ const eslint = new ESLint({
     {
       files: ["**/*.ts"],
       languageOptions: { parser: tseslint.parser },
+      // The measured file must not switch the measurement off: inline
+      // `eslint-disable` and `/* eslint */` comments are ignored, and so are
+      // the reports about them.
+      linterOptions: {
+        noInlineConfig: true,
+        reportUnusedDisableDirectives: "off",
+        reportUnusedInlineConfigs: "off",
+      },
       rules: {
         complexity: ["error", { max: 0 }],
         "max-lines": ["error", lines],
@@ -43,6 +51,9 @@ for (const path of files) {
   const source = readFileSync(join(root, path), "utf8");
   const [result] = await eslint.lintText(source, { filePath: join(root, path) });
   for (const message of result.messages) {
+    if (message.ruleId === null && message.severity === 1 && message.message.includes("noInlineConfig")) {
+      continue;
+    }
     const [metric, pattern] = PATTERNS[message.ruleId] ?? [];
     const match = pattern?.exec(message.message);
     if (!match) {
