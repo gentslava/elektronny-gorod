@@ -204,7 +204,7 @@ class DoorbellCallController:
         # общий стрим вызова ещё может быть удалён — учебный не стартует.
         self._pending_teardowns = 0
         # Поколение учебного вызова: меняется только при вытеснении учебного
-        # настоящим `ring`. Учебный ответ сверяет его после каждого `await`.
+        # настоящим `ring`. Учебный ответ сверяет его после подъёма моста.
         self._generation = 0
 
     # ---- трекинг активного вызова (из SIGNAL_DOORBELL) ----
@@ -561,13 +561,13 @@ class DoorbellCallController:
             try:
                 bridge = await self._setup_audio_bridge(call)
                 own_sinks = self._downlink_sinks  # приёмники этого ответа
+                # Единственное окно вытеснения учебного ответа — подъём моста:
+                # `TestCallPeer.accept` цикл событий не уступает.
                 if self._answer_is_stale(call, generation):
                     raise _StaleTestAnswer
                 if held_manager is not None:
                     # быстрый путь
                     ok = await held_manager.accept(on_downlink=self._dispatch_downlink)
-                    if self._answer_is_stale(call, generation):
-                        raise _StaleTestAnswer
                 else:
                     # Fallback: held не поднялся → register-on-answer (приём не регрессирует).
                     manager = SipManager(

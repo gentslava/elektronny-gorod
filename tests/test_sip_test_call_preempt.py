@@ -1,8 +1,8 @@
 """Настоящий FCM `ring` вытесняет учебный вызов в любой фазе (шаги 1–6 дизайна).
 
 Учебный собеседник (`TestCallPeer`) настоящий, SIP-сеть (`SipManager`), мост и
-go2rtc замоканы. Учебный ответ удерживается так же, как в регрессиях A-120
-(`_answering_controller`): на подъёме моста или внутри `accept` собеседника.
+go2rtc замоканы. Учебный ответ удерживается на подъёме моста — в реальном окне
+`await` (executor/`bridge.start`); `TestCallPeer.accept` точки переключения нет.
 Исход «настоящий» развилки (гварды `connecting` и разговора игнорируют `ring`)
 покрывают регрессии `tests/test_sip_call_controller.py`.
 """
@@ -101,25 +101,14 @@ def _media(
 
 
 async def _held_test_answer(
-    c: DoorbellCallController, gate: asyncio.Event, window: str, started: asyncio.Event
+    c: DoorbellCallController, started: asyncio.Event
 ) -> asyncio.Task:
-    """Учебный ответ, удержанный в окне `window`: `bridge` — подъём моста (гейт
-    в `_media`), `accept` — внутри `accept` собеседника."""
-    if window == "accept":
-        peer = c._manager
-        real_accept = peer.accept
-        reached = asyncio.Event()
+    """Учебный ответ, удержанный на подъёме моста (`bridge.start` ждёт гейт `_media`).
 
-        async def _accept(**kwargs) -> bool:
-            reached.set()
-            await gate.wait()
-            return await real_accept(**kwargs)
-
-        peer.accept = _accept
-    else:
-        reached = started
+    Это единственное окно учебного ответа: `TestCallPeer.accept` не уступает
+    цикл событий, вытеснение внутри него невозможно."""
     answer = asyncio.create_task(c.async_answer())
-    await asyncio.wait_for(reached.wait(), 1)
+    await asyncio.wait_for(started.wait(), 1)
     assert c._call_state == CALL_STATE_CONNECTING, "предпосылка: учебный ответ идёт"
     assert c._answer_lock.locked()
     return answer
@@ -133,65 +122,72 @@ def _is_hold_task(task: asyncio.Task) -> bool:
     return task.get_coro().__qualname__.endswith("._async_hold_current")
 
 
+def _expected_preemption(test_id: str, ac: str) -> list[dict]:
+    """Фазы после `ring` c2 панели `ac`, пока учебный шёл на панели A."""
+    ended = {
+        "place_id": "P",
+        "access_control_id": "A",
+        "state": CALL_STATE_ENDED,
+        "call_id": test_id,
+        "started_at": None,
+        "test": True,
+        "reason": TEST_END_REASON_PREEMPTED,
+    }
+    ringing = {
+        "place_id": "P",
+        "access_control_id": ac,
+        "state": CALL_STATE_RINGING,
+        "call_id": "c2",
+        "started_at": None,
+    }
+    if ac == "A":
+        return [ended, ringing]  # та же панель: сразу `ringing`, без `idle`
+    # Другая панель: панель учебного уходит в `idle` (A-121) — `ringing`
+    # снимает таймер её возврата из `ended`.
+    idle = {
+        "place_id": "P",
+        "access_control_id": "A",
+        "state": CALL_STATE_IDLE,
+        "call_id": None,
+        "started_at": None,
+    }
+    return [ended, idle, ringing]
+
+
 # ─── вытеснение в каждой фазе ───────────────────────────────────────────────
 
 
-@pytest.mark.parametrize(
-    "phase", ["ringing", "connecting_bridge", "connecting_accept", "active"]
-)
-async def test_real_ring_preempts_test_call(phase):
+@pytest.mark.parametrize("ac", ["B", "A"])
+@pytest.mark.parametrize("phase", ["ringing", "connecting", "active"])
+async def test_real_ring_preempts_test_call(phase, ac):
     c, tasks = _collecting_controller(go2rtc=_GO2RTC)
     gate = asyncio.Event()
     mgr = _sip_manager_mock()
     sink_ends: list[str] = []
     answer: asyncio.Task | None = None
     with patch(_MGR_PATH, return_value=mgr), _media(
-        start_gate=gate if phase == "connecting_bridge" else None
+        start_gate=gate if phase == "connecting" else None
     ) as (_bridges, _remove, started):
         test_id = c.start_test_call("P", "A")
         peer = c._manager
         if phase == "active":
             await c.async_answer()
-        elif phase.startswith("connecting_"):
-            answer = await _held_test_answer(
-                c, gate, phase.removeprefix("connecting_"), started
+            # Подписчик WS `intercom_downlink` достижим только в разговоре.
+            c.add_downlink_sink(
+                lambda _frame: None, on_end=lambda: sink_ends.append("end")
             )
-        c.add_downlink_sink(lambda _frame: None, on_end=lambda: sink_ends.append("end"))
+        elif phase == "connecting":
+            answer = await _held_test_answer(c, started)
         seen = len(_call_state_payloads(c._hass))
 
-        c.handle_signal(_ring(ac="B", call_id="c2"))
+        c.handle_signal(_ring(ac=ac, call_id="c2"))
 
-        assert _call_state_payloads(c._hass)[seen:] == [
-            {
-                "place_id": "P",
-                "access_control_id": "A",
-                "state": CALL_STATE_ENDED,
-                "call_id": test_id,
-                "started_at": None,
-                "test": True,
-                "reason": TEST_END_REASON_PREEMPTED,
-            },
-            # Панель учебного уходит в `idle` (A-121): `ringing` другой панели
-            # снимает таймер её возврата из `ended`.
-            {
-                "place_id": "P",
-                "access_control_id": "A",
-                "state": CALL_STATE_IDLE,
-                "call_id": None,
-                "started_at": None,
-            },
-            {
-                "place_id": "P",
-                "access_control_id": "B",
-                "state": CALL_STATE_RINGING,
-                "call_id": "c2",
-                "started_at": None,
-            },
-        ]
+        assert _call_state_payloads(c._hass)[seen:] == _expected_preemption(test_id, ac)
         assert c.current_call().call_id == "c2"
         assert _is_hold_task(tasks[-1]), "hold настоящего не поставлен"
         assert peer.finished
-        assert sink_ends == ["end"]
+        if phase == "active":
+            assert sink_ends == ["end"]
 
         gate.set()
         if answer is not None:
@@ -205,23 +201,18 @@ async def test_real_ring_preempts_test_call(phase):
     assert _sip_call_events(c._hass) == []
 
 
-@pytest.mark.parametrize("window", ["bridge", "accept"])
 @pytest.mark.parametrize("bridge_up", [True, False])
-async def test_preempted_test_answer_exits_locally_and_releases_lock(window, bridge_up):
+async def test_preempted_test_answer_exits_locally_and_releases_lock(bridge_up):
     c, tasks = _collecting_controller(go2rtc=_GO2RTC)
     gate = asyncio.Event()
     mgr = _sip_manager_mock()
-    sink_ends: list[str] = []
     with patch(_MGR_PATH, return_value=mgr), _media(
-        start_gate=gate if window == "bridge" else None, bridge_up=bridge_up
+        start_gate=gate, bridge_up=bridge_up
     ) as (bridges, remove, started):
         test_id = c.start_test_call("P", "A")
         peer = c._manager
-        answer = await _held_test_answer(c, gate, window, started)
-        if window == "bridge":
-            # Вытесненный на подъёме моста ответ к собеседнику уже не идёт.
-            peer.accept = AsyncMock(wraps=peer.accept)
-        c.add_downlink_sink(lambda _frame: None, on_end=lambda: sink_ends.append("end"))
+        answer = await _held_test_answer(c, started)
+        peer.accept = AsyncMock(wraps=peer.accept)
         clear = MagicMock(wraps=c._clear_uplink_sink)
         fail = MagicMock(wraps=c._fail_answer)
         rollback = AsyncMock(wraps=c._rollback_aborted_answer)
@@ -245,15 +236,13 @@ async def test_preempted_test_answer_exits_locally_and_releases_lock(window, bri
         clear.assert_called_once()  # только синхронным вытеснением
         fail.assert_not_called()
         rollback.assert_not_called()
+        peer.accept.assert_not_called()  # к вытесненному собеседнику не идёт
         if bridge_up:
             bridges[0].stop.assert_awaited_once()
-        if window == "bridge":
-            peer.accept.assert_not_called()
         remove.assert_not_awaited()
     assert c._bridge is None
-    assert c._downlink_sinks == []
+    assert c._downlink_sinks == [], "приёмник этого ответа не снят"
     assert c._uplink_sink is None
-    assert sink_ends == ["end"]
     assert c._manager is mgr
 
 
