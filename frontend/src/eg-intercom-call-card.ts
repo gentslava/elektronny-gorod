@@ -37,6 +37,7 @@ import { findVideos } from "./components/call-video.js";
 import { isCoarsePointer, type OpenAction, resolveOpenAction } from "./util/open-action.js";
 import { egTokens, statusColor } from "./theme/tokens.js";
 import { type Lang, langOf, t } from "./i18n.js";
+import { TEST_CALL_GUEST_EVENT, TEST_CALL_GUEST_PENDING, testCallGuest } from "./util/test-call-guest.js";
 
 interface HassLike {
   states: Record<string, { state: string; attributes: Record<string, unknown> }>;
@@ -210,6 +211,7 @@ export class EgIntercomCallCard extends LitElement {
    */
   public override connectedCallback(): void {
     super.connectedCallback();
+    window.addEventListener(TEST_CALL_GUEST_EVENT, this._onGuestFlag);
     if (!this._detached) return;
     this._detached = false;
     if (this._endedEntity) this._clearEnded(); // таймер удержания «завершён» снят при уходе
@@ -219,6 +221,7 @@ export class EgIntercomCallCard extends LitElement {
 
   public override disconnectedCallback(): void {
     super.disconnectedCallback();
+    window.removeEventListener(TEST_CALL_GUEST_EVENT, this._onGuestFlag);
     this._detached = true;
     this._activeGen++; // недождавшийся вход в разговор не запустит микрофон у снятой карточки
     this._diagStop("card_removed");
@@ -229,6 +232,43 @@ export class EgIntercomCallCard extends LitElement {
     if (this._openReset) clearTimeout(this._openReset);
     if (this._endedHide) clearTimeout(this._endedHide);
   }
+
+  /** Учебный вызов: атрибут `test` сенсора активного домофона. */
+  private get _isTestCall(): boolean {
+    const a = this._active;
+    return !!a && this.hass?.states[a.call_state]?.attributes?.["test"] === true;
+  }
+
+  /**
+   * Эта вкладка — гость учебного вызова: флаг окна `pending` (id ещё не известен) или равен
+   * `call_id` активного учебного вызова. Устаревший id прошлого вызова вкладку гостем не делает.
+   */
+  private get _isGuestTab(): boolean {
+    if (!this._isTestCall) return false;
+    const flag = testCallGuest();
+    if (flag === undefined) return false;
+    const a = this._active;
+    const id = a ? this.hass?.states[a.call_state]?.attributes?.["call_id"] : undefined;
+    return flag === TEST_CALL_GUEST_PENDING || flag === id;
+  }
+
+  /** Данные сервисов answer/hangup: `call_id` несёт только учебный вызов. */
+  private _callServiceData(): Record<string, unknown> | undefined {
+    if (!this._isTestCall) return undefined;
+    const a = this._active;
+    const id = a ? this.hass?.states[a.call_state]?.attributes?.["call_id"] : undefined;
+    return typeof id === "string" ? { call_id: id } : undefined;
+  }
+
+  /** Флаг гостя сменился: если вкладка стала гостем посреди разговора — снять звук и микрофон. */
+  private _onGuestFlag = (): void => {
+    if (this._phase === "active" && this._isGuestTab) {
+      this._activeGen++;
+      this._mic.stop();
+      this._downlink.stop();
+    }
+    this.requestUpdate();
+  };
 
   private _phaseOf(d: DoorbellCfg): CallPhase {
     const st = this.hass?.states[d.call_state]?.state;
@@ -370,11 +410,12 @@ export class EgIntercomCallCard extends LitElement {
     if (!resume) this._muted = false;
     // Голос гостя — отдельной подпиской, а не из видео. Компактный превью молчит,
     // как и раньше: рядом обычно полная карточка, двойной звук не нужен.
-    if (this._config.layout !== "compact") {
+    if (this._config.layout !== "compact" && !this._isGuestTab) {
       this._downlink.setMuted(this._muted);
       void this._downlink.start();
     }
     this._startTick();
+    if (this._isGuestTab) return; // эту вкладку занимает гость: плеер и микрофон здесь дали бы эхо
     if (this._config.mic === false) return; // микрофон отключён конфигом — не захватываем (privacy)
     this._micPerm = await this._mic.queryPermission();
     if (!current()) return;
@@ -434,12 +475,18 @@ export class EgIntercomCallCard extends LitElement {
     // WebView): голос гостя придёт позже, уже вне жеста.
     if (this._config.layout !== "compact") this._downlink.prime();
     this._diagStart("answer_tap");
-    void this.hass?.callService("elektronny_gorod", "answer");
+    const data = this._callServiceData();
+    void (data
+      ? this.hass?.callService("elektronny_gorod", "answer", data)
+      : this.hass?.callService("elektronny_gorod", "answer"));
   };
 
   private _hangup = (): void => {
     this._diagEvent("hangup_tap");
-    void this.hass?.callService("elektronny_gorod", "hangup");
+    const data = this._callServiceData();
+    void (data
+      ? this.hass?.callService("elektronny_gorod", "hangup", data)
+      : this.hass?.callService("elektronny_gorod", "hangup"));
   };
 
   private _toggleMute = (): void => {
@@ -459,6 +506,7 @@ export class EgIntercomCallCard extends LitElement {
   };
 
   private _open = async (): Promise<void> => {
+    if (this._isTestCall) return; // учебный вызов дверь не открывает, в том числе из начатого жеста
     const lock = this._active?.lock;
     if (!lock || !this.hass) return;
     this._openStatus = "opening";
@@ -523,7 +571,7 @@ export class EgIntercomCallCard extends LitElement {
 
   /** Причина баннера микрофона (или "none"): active + мик не захвачен + есть повод. */
   private get _micBanner(): MicBannerReason {
-    if (this._config.mic === false || this._phase !== "active" || this._micActive) return "none";
+    if (this._config.mic === false || this._phase !== "active" || this._micActive || this._isGuestTab) return "none";
     return micBannerReason(this._mic.secure, this._micPerm, this._mic.hasGrantedBefore());
   }
 
@@ -571,6 +619,9 @@ export class EgIntercomCallCard extends LitElement {
               const mb = this._micBanner;
               return mb !== "none" ? this._renderMicBanner(mb) : nothing;
             })()}
+            ${this._isGuestTab
+              ? html`<div class="guest-notice" role="status">${t(this._lang).testCall.guestNotice}</div>`
+              : nothing}
             <div class="open-area">
               ${view.showOpen ? this._renderOpen() : nothing}
             </div>
@@ -606,6 +657,7 @@ export class EgIntercomCallCard extends LitElement {
             <span class="dot" aria-hidden="true"></span>
             <span>${(t(this._lang).status as Partial<Record<CallPhase, string>>)[phase] ?? ""}</span>
           </span>
+          ${this._isTestCall ? html`<span class="test-label">${t(this._lang).testCall.title}</span>` : nothing}
           ${win
             ? html`<span class="countdown"><eg-icon name="timer"></eg-icon>${win.text}</span>`
             : showTimer
@@ -675,6 +727,7 @@ export class EgIntercomCallCard extends LitElement {
         </div>
         <div class="cx-info">
           <span class="cx-name" title=${this._intercomName}>${this._intercomName}</span>
+          ${this._isTestCall ? html`<span class="test-label">${t(this._lang).testCall.title}</span>` : nothing}
           <span class="cx-status" style="--badge:${statusColor(phase)}">
             <span class="cx-dot" aria-hidden="true"></span>
             <span>${this._compactStatus(phase)}</span>
@@ -682,9 +735,9 @@ export class EgIntercomCallCard extends LitElement {
         </div>
         <div class="cx-btns">
           ${view.showOpen && entity.lock
-            ? this._quickBtn("key-round", t(this._lang).open.slide, this._open, "q-open")
+            ? this._quickBtn("key-round", t(this._lang).open.slide, this._open, "q-open", this._isTestCall)
             : nothing}
-          ${view.actions.map((a) => this._quickAction(a))}
+          ${this._tabActions(view).map((a) => this._quickAction(a))}
         </div>
       </ha-card>
     `;
@@ -807,9 +860,16 @@ export class EgIntercomCallCard extends LitElement {
     label: string,
     onClick: () => void,
     cls: string,
+    disabled = false,
   ): TemplateResult {
     return html`
-      <button class="q-btn ${cls}" @click=${onClick} aria-label=${label}>
+      <button
+        class="q-btn ${cls}"
+        @click=${onClick}
+        aria-label=${label}
+        ?disabled=${disabled}
+        title=${disabled ? t(this._lang).testCall.openDisabled : nothing}
+      >
         <eg-icon name=${icon}></eg-icon>
       </button>
     `;
@@ -848,7 +908,8 @@ export class EgIntercomCallCard extends LitElement {
         .mode=${this._openAction}
         .status=${this._openStatus}
         .uiLang=${this._lang}
-        ?disabled=${!this._active?.lock}
+        ?disabled=${!this._active?.lock || this._isTestCall}
+        title=${this._isTestCall ? t(this._lang).testCall.openDisabled : nothing}
         @open=${this._open}
       ></eg-open-control>
     `;
@@ -869,9 +930,15 @@ export class EgIntercomCallCard extends LitElement {
     `;
   }
 
+  /** Действия вкладки: гостю учебного вызова не нужны «Принять», микрофон и звук (их ведёт карточка гостя). */
+  private _tabActions(view: CallView): ActionKind[] {
+    if (!this._isGuestTab) return view.actions;
+    return view.actions.filter((a) => a !== "accept" && a !== "mic" && a !== "sound");
+  }
+
   /** Ряд действий — из view.actions (порядок = слева-направо). */
   private _renderActions(view: CallView): TemplateResult {
-    return html`<div class="actions">${view.actions.map((a) => this._renderAction(a))}</div>`;
+    return html`<div class="actions">${this._tabActions(view).map((a) => this._renderAction(a))}</div>`;
   }
 
   private _renderAction(kind: ActionKind): TemplateResult | typeof nothing {
@@ -1180,6 +1247,16 @@ export class EgIntercomCallCard extends LitElement {
         transition: width 1s linear;
       }
       /* ---- баннер «нет доступа к микрофону» ---- */
+      .test-label {
+        color: var(--eg-warning);
+        font-weight: 600;
+      }
+      .guest-notice {
+        padding: calc(12px * var(--eg-scale, 1));
+        border-radius: var(--eg-r-md);
+        background: var(--eg-warning-bg);
+        text-align: center;
+      }
       .mic-banner {
         display: flex;
         align-items: center;
