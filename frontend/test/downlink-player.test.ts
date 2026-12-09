@@ -10,6 +10,7 @@ import {
   base64ToBytes,
   decodeMulaw,
   mulawToPcm16,
+  resolveGuestAudioRoute,
   upsampleLinear,
 } from "../src/components/downlink-player.js";
 
@@ -751,5 +752,27 @@ describe("DownlinkPlayer: WS-команда подписки параметри�
     await player.start();
     expect(conn.subs[0].msg).toEqual(cmd);
     expect(conn.subs[0].options).toEqual({ resubscribe: false });
+  });
+});
+
+describe("resolveGuestAudioRoute", () => {
+  const UA = {
+    android: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36",
+    iphone: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148",
+    ipadDesktop: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15",
+    windows: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36",
+    mac: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/126.0 Safari/537.36",
+  };
+
+  it("auto: call только на Android", () => {
+    expect(resolveGuestAudioRoute("auto", UA.android)).toBe("call");
+    for (const ua of [UA.iphone, UA.ipadDesktop, UA.windows, UA.mac, ""]) {
+      expect(resolveGuestAudioRoute("auto", ua)).toBe("media");
+    }
+  });
+
+  it("явные media и call не зависят от устройства", () => {
+    expect(resolveGuestAudioRoute("media", UA.android)).toBe("media");
+    expect(resolveGuestAudioRoute("call", UA.iphone)).toBe("call");
   });
 });
