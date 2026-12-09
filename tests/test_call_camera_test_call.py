@@ -474,3 +474,54 @@ async def test_late_test_delete_keeps_real_stream_across_entries(
     assert CALL_STREAM_NAME in net.streams, f"стрим записи B удалён: {net.ops}"
     await _finish(hass, entry_a, entry_b)
 
+
+
+async def test_timed_out_stream_open_keeps_test_build_tracked(
+    hass: HomeAssistant, mock_api, net: _Net, worker: _Worker,
+) -> None:
+    """Второе открытие сдалось по таймауту — сборка учебного всё ещё в учёте.
+
+    Ядро ждёт `stream_source()` под `asyncio.timeout` (`async_create_stream`):
+    открытие, пришедшее к идущей сборке, отменяется по таймауту, а сборка
+    живёт дальше и делает поздний DELETE. Пока она не кончилась, учебный не
+    стартует, а настоящий другой записи не публикует свой стрим."""
+    entry_a = await _setup(hass)
+    entry_b = _second_entry(mock_api)
+    entry_b.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry_b.entry_id)
+    await hass.async_block_till_done()
+    camera_a = _camera(hass, _call_entity_id(hass, entry_a))
+    cleanup = get_call_stream_cleanup(hass)
+
+    put_gate = asyncio.Event()
+    net.put_gate = put_gate
+    controller_a = _controller(hass, entry_a)
+    controller_a.start_test_call("P1", "AC1")
+    await controller_a.async_answer()
+    await _until(net.put_issued.is_set)  # сборка учебного (прогрев) на PUT
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(camera_a.stream_source(), 0.05)
+    assert cleanup.busy, "сборка ещё идёт, а учёт её отпустил"
+    assert cleanup.test_pending
+
+    await controller_a.async_hangup()
+    # Уборки учебного (контроллер A, камеры обеих записей) прошли.
+    await _until(lambda: sorted(net.ops) == ["delete:camera", "delete:camera", "delete:controller"])
+    assert cleanup.test_pending, "PUT сборки учебного ещё не вернулся"
+    net.put_gate = None
+
+    ring_b = {**_ring("c2"), "place_id": "P2", "access_control_id": "AC2"}
+    with _watch_wait_test(hass) as entered:
+        net.put_issued.clear()
+        await _real_answer(hass, entry_b, ring_b)
+        await _build_reached_fork(net, entered)
+        assert net.puts() == 0, f"PUT записи B до конца сборки учебного: {net.ops}"
+
+        put_gate.set()
+        await hass.async_block_till_done()
+
+    assert net.ops[3:] == ["put", "delete:camera", "put"], net.ops
+    assert CALL_STREAM_NAME in net.streams, f"стрим записи B удалён: {net.ops}"
+    assert not cleanup.busy
+    assert not cleanup.test_pending
+    await _finish(hass, entry_a, entry_b)

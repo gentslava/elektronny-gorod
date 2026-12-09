@@ -342,7 +342,10 @@ class ElektronnyGorodCallCamera(Camera):
             return cached[1]
         # dedup конкурентных сборок в пределах одного звонка (A-68-паттерн).
         if self._inflight_stream_future is not None:
-            result = await self._inflight_stream_future
+            # Отмена ожидающего (таймаут `async_create_stream` ядра) не трогает
+            # саму future: она — учёт сборки, которая идёт дальше, и её
+            # завершает только владелец.
+            result = await asyncio.shield(self._inflight_stream_future)
             # Пока ждали чужую сборку, звонок мог кончиться: URL ядру уже не нужен.
             return result if self._is_current(bridge) else None
         loop = asyncio.get_running_loop()
