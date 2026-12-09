@@ -462,4 +462,15 @@ describe("MicController: WS-команда подписки параметриз
     expect(conn.subscribes).toHaveLength(1);
     expect(conn.socket!.sent).toHaveLength(1);
   });
+
+  it("same command in a different key order keeps the subscription", async () => {
+    mic.setCommand({ type: T1.type, test_call_id: "t1" });
+    await mic.start();
+    mic.stop();
+    mic.setCommand({ test_call_id: "t1", type: T1.type });
+    await mic.start();
+    emitFrame();
+    expect(conn.subscribes).toHaveLength(1);
+    expect(conn.socket!.sent).toHaveLength(1);
+  });
 });

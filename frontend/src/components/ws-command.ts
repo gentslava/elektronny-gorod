@@ -9,7 +9,8 @@ export const UPLINK_COMMAND: WsCommand = { type: "elektronny_gorod/intercom_upli
 /** Голос гостя живого вызова. */
 export const DOWNLINK_COMMAND: WsCommand = { type: "elektronny_gorod/intercom_downlink" };
 
-/** Равенство команд по содержимому. */
+/** Равенство команд по содержимому, независимо от порядка ключей (значения — скаляры). */
 export function sameCommand(a: WsCommand, b: WsCommand): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+  const ka = Object.keys(a);
+  return ka.length === Object.keys(b).length && ka.every((k) => k in b && Object.is(a[k], b[k]));
 }
