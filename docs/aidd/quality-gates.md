@@ -1,4 +1,4 @@
-Status: Active Owner: Validator Agent Last reviewed: 2026-11-27 (UB-mode для Python review и Ruff в CI)
+Status: Active Owner: Validator Agent Last reviewed: 2026-12-09 (READABILITY_OK: ратчет длины файлов и функций, сложности TS и дублей; 2026-11-27: UB-mode для Python review и Ruff в CI)
 
 Source files:
 - весь репозиторий
@@ -94,6 +94,20 @@ Used by agents:
 | Fail | падающие тесты; pytest не запускался; тесты «исправлены» под сломанное поведение |
 | Stop | без TESTS_PASS не замораживать candidate; remote checks закрываются отдельным `CI_GREEN` после push |
 
+## READABILITY_OK
+
+| Поле | Значение |
+|---|---|
+| Purpose | Код остаётся простым и читаемым: новый или изменённый код укладывается в пределы длины, сложности и дублирования, прежние нарушения не растут |
+| Owner | implementer; проверяет code-reviewer |
+| Required commands | `python3 .agents/hooks/check-readability.py <target-ref> HEAD` (нужен `npm ci --prefix frontend`) и `python3 .agents/hooks/check-python-complexity.py <target-ref> HEAD` |
+| Required evidence | вывод обеих проверок для candidate SHA; строки `legacy` перечисляют прежние нарушения в изменённых файлах |
+| Pass | ни одной строки `FAIL`: в изменённых файлах `custom_components/elektronny_gorod` и `frontend/src` файл не длиннее 500 строк кода, функция не длиннее 50, сложность TS не выше 10 (Python — гейт C901 не выше 9), не растёт число строк кода файла внутри клонов jscpd; прежнее нарушение допустимо, пока его оценка не растёт |
+| Fail | новое нарушение или рост прежнего; проверка не запускалась или завершилась с кодом 2 |
+| Stop | не замораживать candidate; упростить по подсказке отчёта: разделить модуль, вынести шаги в помощники, развести решения, объединить дубль. Найти, что упрощать, помогает `python3 .agents/hooks/check-readability.py --report [PATH ...]` |
+
+Пределы, метрики и режимы описаны в [`.agents/hooks/README.md`](../../.agents/hooks/README.md#ратчет-читаемости). Подавить проверку нельзя: изменить предел можно только правкой гейта с независимым review.
+
 ## CANDIDATE_FROZEN
 
 | Поле | Значение |
@@ -101,7 +115,7 @@ Used by agents:
 | Purpose | Все implementation gates завершены, а review относится к immutable candidate |
 | Owner | implementer / Validator Agent |
 | Required evidence | пустой `git status --short`; merge-base SHA, head SHA и `HEAD^{tree}`; spec/plan revision |
-| Pass | candidate полностью committed; TESTS_PASS, SECURITY_PRECHECK_OK, DOCS_UPDATED и HISTORY_CLEAN завершены; все финальные reviewers получили один base/head/tree |
+| Pass | candidate полностью committed; TESTS_PASS, READABILITY_OK, SECURITY_PRECHECK_OK, DOCS_UPDATED и HISTORY_CLEAN завершены; все финальные reviewers получили один base/head/tree |
 | Fail | uncommitted changes; reviewer проверяет другой head/tree; после approval появился содержательный commit |
 | Stop | не выдавать `REVIEW_OK`; после любого fix повторить затронутые implementation gates, freeze и получить новую candidate-bound аттестацию каждого обязательного reviewer-а |
 
@@ -145,7 +159,7 @@ Used by agents:
 |---|---|
 | Purpose | Remote checks подтвердили уже опубликованный и одобренный candidate |
 | Owner | Validator / DevOps Agent |
-| Required evidence | Required GitHub checks текущего head SHA: Python Tests (pytest, Ruff с проверкой сложности в PR, pyright), Validate with hassfest, HACS Action; PR Pre-Release — когда workflow применим. Публикация пререлиза вынесена в `prerelease-publish.yaml` на событии `workflow_run` и **в PR checks не отображается** — её исход проверяется отдельно во вкладке Actions |
+| Required evidence | Required GitHub checks текущего head SHA: Python Tests (pytest, Ruff с проверкой сложности в PR, pyright), Readability (ратчет читаемости в PR), Validate with hassfest, HACS Action; PR Pre-Release — когда workflow применим. Публикация пререлиза вынесена в `prerelease-publish.yaml` на событии `workflow_run` и **в PR checks не отображается** — её исход проверяется отдельно во вкладке Actions |
 | Pass | все применимые required jobs success; корректно skipped conditional job допустим |
 | Fail | failure/cancelled/pending required job; checks относятся к старому head |
 | Stop | не merge-ить и не релизить до зелёного CI текущего candidate |
@@ -190,7 +204,7 @@ Used by agents:
 |---|---|
 | Purpose | Релиз готов к публикации |
 | Owner | Lead Architect / разработчик |
-| Required gates passed | TESTS_PASS + SECURITY_PRECHECK_OK + DOCS_UPDATED + HISTORY_CLEAN + CANDIDATE_FROZEN + REVIEW_OK + SECURITY_OK + REVIEW_EVIDENCE_PUBLISHED + CI_GREEN + AUDIT_DONE |
+| Required gates passed | TESTS_PASS + READABILITY_OK + SECURITY_PRECHECK_OK + DOCS_UPDATED + HISTORY_CLEAN + CANDIDATE_FROZEN + REVIEW_OK + SECURITY_OK + REVIEW_EVIDENCE_PUBLISHED + CI_GREEN + AUDIT_DONE |
 | Required evidence | CHANGELOG entry; обновлённый README, если есть user-facing изменения; брендинг |
 | Pass | все обязательные gates зелёные; нет открытых P0 |
 | Fail | хотя бы один обязательный gate красный |
@@ -207,6 +221,7 @@ Used by agents:
 | PLAN_APPROVED | implementation |
 | IMPLEMENTATION_STEP_OK | каждый commit |
 | TESTS_PASS | merge |
+| READABILITY_OK | candidate freeze + merge |
 | SECURITY_PRECHECK_OK | candidate freeze |
 | CANDIDATE_FROZEN | независимый review |
 | REVIEW_OK | merge |
