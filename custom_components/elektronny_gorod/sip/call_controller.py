@@ -128,6 +128,10 @@ class ActiveCall:
     test: bool = False
 
 
+class _StaleTestAnswer(Exception):
+    """Учебный ответ устарел: пока он ждал, настоящий `ring` вытеснил вызов."""
+
+
 def _is_test_leg(manager: object) -> bool:
     """Плечо — учебный собеседник, а не SIP-диалог с панелью."""
     return isinstance(manager, TestCallPeer)
@@ -199,6 +203,9 @@ class DoorbellCallController:
         # Фоновые уборки моста/стрима (remote BYE, отбой учебного): пока идут,
         # общий стрим вызова ещё может быть удалён — учебный не стартует.
         self._pending_teardowns = 0
+        # Поколение учебного вызова: меняется только при вытеснении учебного
+        # настоящим `ring`. Учебный ответ сверяет его после каждого `await`.
+        self._generation = 0
 
     # ---- трекинг активного вызова (из SIGNAL_DOORBELL) ----
     @callback
@@ -237,6 +244,11 @@ class DoorbellCallController:
         if dt_util.utcnow() >= active.deadline:
             LOGGER.info("SIP: протухший ring (дедлайн в прошлом) — игнор")
             return
+        if self._active is not None and self._active.test:
+            # Настоящий звонок всегда побеждает: учебный кончается до гвардов
+            # ниже, иначе они проигнорировали бы `ring` во время учебного ответа
+            # или разговора.
+            self._preempt_test_call()
         if _same_call(active, self._ending):
             # Отбой этого вызова ещё ждёт ACK, менеджер уже забран: без
             # гварда дубль поднял бы `ringing` и лишний REGISTER.
@@ -254,6 +266,26 @@ class DoorbellCallController:
             return
         self._begin_ringing(active)
         self._hass.async_create_task(task)
+
+    @callback
+    def _preempt_test_call(self) -> None:
+        """Настоящий `ring` вытесняет учебный вызов — синхронно, без сети.
+
+        Конец фазы публикуется, пока `_active` ещё учебный (адресно его
+        панели). Учебный ответ, если он идёт, увидит новое поколение и выйдет
+        сам: лок чужой задачи здесь не трогаем. Сеть — в фоне."""
+        self._generation += 1
+        self._emit_call_state(CALL_STATE_ENDED, reason=TEST_END_REASON_PREEMPTED)
+        self._cancel_call_timeout()
+        self._cancel_hold_timeout()
+        peer, self._manager = self._manager, None
+        if peer is not None:
+            peer.detach()
+        bridge, self._bridge = self._bridge, None
+        # Подписчики учебного разговора получают конец до `ringing` настоящего.
+        self._clear_uplink_sink()
+        self._active = None
+        self._schedule_teardown(bridge, test=True)
 
     @callback
     def _begin_ringing(self, active: ActiveCall) -> None:
@@ -509,9 +541,11 @@ class DoorbellCallController:
         `action-exceptions`): сервис `answer` отдаёт его вызывающему."""
         async with self._answer_lock:
             call, fcm_token = self._validate_answer_preconditions()
+            generation = self._generation
 
             self._emit_call_state(CALL_STATE_CONNECTING)
             bridge: AudioBridge | None = None
+            own_sinks: list[_DownlinkSink] = []
             self.downlink_packets = 0
             self._cancel_hold_timeout()
             held_manager = (
@@ -526,9 +560,14 @@ class DoorbellCallController:
             # и выводим фазу из `connecting` (P1-1 / A-122, `_fail_answer`).
             try:
                 bridge = await self._setup_audio_bridge(call)
+                own_sinks = self._downlink_sinks  # приёмники этого ответа
+                if self._answer_is_stale(call, generation):
+                    raise _StaleTestAnswer
                 if held_manager is not None:
                     # быстрый путь
                     ok = await held_manager.accept(on_downlink=self._dispatch_downlink)
+                    if self._answer_is_stale(call, generation):
+                        raise _StaleTestAnswer
                 else:
                     # Fallback: held не поднялся → register-on-answer (приём не регрессирует).
                     manager = SipManager(
@@ -548,6 +587,13 @@ class DoorbellCallController:
                         # его не вытесняют (как в `handle_signal` при разговоре).
                         self._manager = manager
                         self._active = call
+            except _StaleTestAnswer:
+                # Учебный вытеснен настоящим `ring`: фаза и общее состояние
+                # уже его, откатываем только своё и отпускаем лок.
+                await self._abandon_stale_answer(bridge, held_manager, own_sinks)
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN, translation_key="call_ended_during_answer"
+                ) from None
             except Exception as err:  # noqa: BLE001 — degrade: мост и held снять, экран живёт от FCM
                 LOGGER.warning("SIP answer: accept/register упал — снимаю мост (degrade)",
                                exc_info=True)
@@ -571,6 +617,28 @@ class DoorbellCallController:
             self._emit_call_state(CALL_STATE_ACTIVE)
             self._fire_call_state(True, test=call.test)
             self._schedule_call_timeout()
+
+    def _answer_is_stale(self, call: ActiveCall, generation: int) -> bool:
+        """Учебный ответ, чей вызов вытеснен, пока ответ ждал `await`."""
+        return call.test and generation != self._generation
+
+    async def _abandon_stale_answer(
+        self,
+        bridge: AudioBridge | None,
+        held_manager: Any,
+        own_sinks: list[_DownlinkSink],
+    ) -> None:
+        """Локальный откат устаревшего учебного ответа, без сети и чужого состояния.
+
+        Подписчики учебного разговора получили конец при вытеснении, поэтому
+        снимается только список этого ответа и без `on_end`; `_clear_uplink_sink`
+        тронул бы уже настоящий вызов. Мост не публиковался — стрим go2rtc
+        камера не собирала, DELETE не нужен."""
+        held_manager.detach()
+        if self._downlink_sinks is own_sinks:
+            self._downlink_sinks = []
+        if bridge is not None:
+            await bridge.stop()
 
     @callback
     def _fail_answer(self, call: ActiveCall) -> HomeAssistantError:
