@@ -141,17 +141,24 @@ export type DownlinkEvent =
 /**
  * Куда играет голос гостя (A-163, ADR-0018 Revised 2026-12-09). `media` — свой
  * AudioContext, разбуженный в тапе «Принять» (как до A-163). `call` — пока микрофон
- * захвачен, голос гостя играет в AudioContext микрофона: тот создан уже после
- * захвата, и на Android его вывод открыт в режиме разговора — кнопки громкости
- * регулируют именно его. Без захвата `call` играет как `media`.
+ * захвачен, голос гостя играет в отдельном AudioContext, созданном после захвата
+ * с `latencyHint: "playback"`. Другие параметры вывода — чтобы Chromium открыл
+ * новый поток, а не отдал уже открытый MEDIA-поток своего контекста: на Android
+ * новый поток в режиме разговора получает канал разговора, и кнопки громкости
+ * регулируют его (живой тест 2026-12-09). Без захвата `call` играет как `media`.
  */
 export type GuestAudioRoute = "media" | "call";
+
+/** Параметры вывода контекста голоса гостя в режиме `call` (см. GuestAudioRoute). */
+export const CALL_LATENCY_HINT: AudioContextLatencyCategory = "playback";
 
 /** Вывод голоса гостя: AudioContext, его gain и запланированные в нём куски. */
 interface Output {
   ac: AudioContext;
   gain: GainNode;
-  src: "own" | "mic";
+  src: "own" | "call";
+  /** `latencyHint`, с которым создан контекст. */
+  hint: AudioContextLatencyCategory;
   /** Контекст создан, когда микрофон уже был захвачен. */
   afterCapture: boolean;
   sources: Set<AudioBufferSourceNode>;
@@ -196,10 +203,10 @@ export class DownlinkPlayer {
 
   private _muted = false;
   private _route: GuestAudioRoute = "media";
-  // Свой контекст (будится в жесте) и вывод в контексте микрофона (режим `call`).
+  // Свой контекст (будится в жесте) и контекст режима `call` (живёт, пока захват открыт).
   private _own?: Output;
-  private _captureAc?: AudioContext;
-  private _mic?: Output;
+  private _captureOpen = false;
+  private _call?: Output;
   // Вывод, на часах которого сейчас расписание `_sched`.
   private _last?: Output;
   private readonly _sched = new JitterScheduler();
@@ -255,6 +262,7 @@ export class DownlinkPlayer {
       route: this._route,
       ctx_src: out?.src ?? "none",
       after_capture: out?.afterCapture ?? false,
+      latency_hint: out?.hint,
       ctx_rate: ac?.sampleRate,
       base_ms: ms(ac?.baseLatency),
       out_ms: ms(ac?.outputLatency),
@@ -264,23 +272,24 @@ export class DownlinkPlayer {
 
   public setMuted(muted: boolean): void {
     this._muted = muted;
-    for (const out of [this._own, this._mic]) if (out) out.gain.gain.value = muted ? 0 : 1;
+    for (const out of [this._own, this._call]) if (out) out.gain.gain.value = muted ? 0 : 1;
   }
 
   /** Опция карточки `guest_audio_route`; смена посреди разговора — со следующего куска. */
   public setRoute(route: GuestAudioRoute): void {
     this._route = route;
+    this._syncCall();
   }
 
   /**
-   * Микрофон захвачен (AudioContext микрофона) или освобождён (`undefined`).
-   * Вызывать до закрытия контекста микрофона: запланированные в нём куски
-   * глушатся сразу, следующий кусок играет в своём контексте.
+   * Захват микрофона открыт (getUserMedia вернул живую дорожку) или закрывается.
+   * В режиме `call` открытие создаёт контекст голоса гостя, закрытие — закрывает
+   * его: следующий кусок играет в своём контексте.
    */
-  public setCaptureContext(ac?: AudioContext): void {
-    if (this._captureAc === ac) return;
-    this._captureAc = ac;
-    this._dropMicOutput();
+  public setCapture(open: boolean): void {
+    if (this._captureOpen === open) return;
+    this._captureOpen = open;
+    this._syncCall();
     this._onChange();
   }
 
@@ -306,9 +315,11 @@ export class DownlinkPlayer {
     this._run = run;
     const starting = this._start(run).finally(() => {
       if (this._starting === starting) this._starting = undefined;
+      this._syncCall(); // запуск не удался — контекст `call` не нужен
       this._onChange();
     });
     this._starting = starting;
+    this._syncCall(); // захват уже открыт (карточку вернули посреди разговора)
     return starting;
   }
 
@@ -320,6 +331,7 @@ export class DownlinkPlayer {
     this._dropSub();
     this._detachReady();
     this._silence();
+    this._syncCall(); // разговор кончился — контекст `call` закрывается
     const own = this._own?.ac;
     if (own && own.state === "running") {
       // Тишина между звонками: следующий ответ будит контекст в своём жесте.
@@ -331,8 +343,6 @@ export class DownlinkPlayer {
   /** Карточку убрали со страницы: остановить и закрыть AudioContext. */
   public dispose(): void {
     this.stop();
-    // Контекст микрофона принадлежит MicController: снимаем в нём только свой gain.
-    this._dropMicOutput();
     const ac = this._own?.ac;
     this._own = undefined;
     if (ac) {
@@ -440,16 +450,44 @@ export class DownlinkPlayer {
   }
 
   /**
-   * Вывод голоса гостя сейчас: в режиме `call` — контекст микрофона, пока он идёт;
-   * иначе (режим `media`, микрофона нет, не запустился или выключен) — свой.
+   * Вывод голоса гостя сейчас: контекст `call`, пока он есть и идёт; иначе (режим
+   * `media`, микрофона нет, не запустился, выключен, контекст ещё не запущен) — свой.
    */
   private _output(): Output | undefined {
-    const cap = this._captureAc;
-    if (this._route === "call" && cap && cap.state === "running") {
-      this._mic ??= this._makeOutput(cap, "mic", true);
-      return this._mic;
-    }
+    if (this._call && this._call.ac.state === "running") return this._call;
     return this._own;
+  }
+
+  /** Контекст `call` нужен, пока идёт разговор в режиме `call` с открытым захватом. */
+  private _syncCall(): void {
+    const want = this._route === "call" && this._captureOpen && this.engaged;
+    if (want && !this._call) this._openCall();
+    else if (!want && this._call) this._closeCall();
+  }
+
+  private _openCall(): void {
+    const Ctor = window.AudioContext
+      || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctor) return;
+    const ac = new Ctor({ latencyHint: CALL_LATENCY_HINT });
+    ac.addEventListener("statechange", () => this._emit(`call_ctx_${ac.state}`));
+    this._call = this._makeOutput(ac, "call", CALL_LATENCY_HINT, true);
+  }
+
+  /** Захват закрыт: заглушить куски в контексте `call` и закрыть его. */
+  private _closeCall(): void {
+    const out = this._call;
+    if (!out) return;
+    this._call = undefined;
+    this._silenceOutput(out);
+    out.ac.close().catch(() => undefined);
+    if (this._last === out) {
+      // Запас в контексте `call` заглушён — следующий кусок заново набирает target
+      // (не раньше хвоста своего контекста, см. _moveTo).
+      this._last = undefined;
+      this._sched.reset();
+      this._emit("dl_out_own");
+    }
   }
 
   /**
@@ -468,30 +506,16 @@ export class DownlinkPlayer {
     this._sched.floor(next.end);
   }
 
-  private _makeOutput(ac: AudioContext, src: Output["src"], afterCapture: boolean): Output {
+  private _makeOutput(
+    ac: AudioContext,
+    src: Output["src"],
+    hint: AudioContextLatencyCategory,
+    afterCapture: boolean,
+  ): Output {
     const gain = ac.createGain();
     gain.gain.value = this._muted ? 0 : 1;
     gain.connect(ac.destination);
-    return { ac, gain, src, afterCapture, sources: new Set(), end: 0 };
-  }
-
-  /** Микрофон освобождён: заглушить куски в его контексте и снять свой gain. */
-  private _dropMicOutput(): void {
-    const out = this._mic;
-    if (!out) return;
-    this._mic = undefined;
-    this._silenceOutput(out);
-    try {
-      out.gain.disconnect();
-    } catch {
-      /* ignore */
-    }
-    if (this._last === out) {
-      // Запас в контексте микрофона заглушён — следующий кусок заново набирает target.
-      this._last = undefined;
-      this._sched.reset();
-      this._emit("dl_out_own");
-    }
+    return { ac, gain, src, hint, afterCapture, sources: new Set(), end: 0 };
   }
 
   private _buffer(ac: AudioContext, samples: Float32Array, rate: number): AudioBuffer {
@@ -517,7 +541,8 @@ export class DownlinkPlayer {
       || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Ctor) return undefined;
     const ac = new Ctor();
-    this._own = this._makeOutput(ac, "own", this._captureAc !== undefined);
+    // Без опций — как до A-163; `interactive` — значение latencyHint по умолчанию.
+    this._own = this._makeOutput(ac, "own", "interactive", this._captureOpen);
     ac.addEventListener("statechange", this._onChange);
     ac.addEventListener("statechange", () => this._emit(`ctx_${ac.state}`));
     return ac;
@@ -563,7 +588,7 @@ export class DownlinkPlayer {
   }
 
   private _silence(): void {
-    for (const out of [this._own, this._mic]) if (out) this._silenceOutput(out);
+    for (const out of [this._own, this._call]) if (out) this._silenceOutput(out);
     this._last = undefined;
     this._sched.reset();
   }

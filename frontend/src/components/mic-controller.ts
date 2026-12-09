@@ -104,12 +104,14 @@ export class MicController {
   /** События для диагностики звонка (запуск, подписка, переподписка, ошибки). */
   public onEvent?: (name: string) => void;
   /**
-   * Захват поднят (AudioContext микрофона, созданный после getUserMedia) или
-   * освобождается (`undefined`, до закрытия контекста). Голос гостя в режиме
-   * `guest_audio_route: call` играет в этом контексте (A-163).
+   * Захват открыт (`true`: getUserMedia вернул живую дорожку) или закрывается
+   * (`false`, до остановки дорожек). В режиме `guest_audio_route: call` голос гостя
+   * играет в контексте, созданном по этому сигналу (A-163).
    */
-  public onCapture?: (ac?: AudioContext) => void;
+  public onCapture?: (open: boolean) => void;
   private _sent = 0;
+  /** Открытие захвата объявлено через onCapture, закрытие — ещё нет. */
+  private _captureAnnounced = false;
 
   private _ctx?: AudioCtxRefs;
   // Slot-leak guard (S-UP-02): один binary-handler на соединение, переиспользуем
@@ -239,6 +241,7 @@ export class MicController {
       });
       res.stream = stream;
       if (cancelled()) return;
+      this._capture(true); // дорожка живая: Android уже в режиме разговора
       const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const ac = new Ctor();
       res.ac = ac;
@@ -274,7 +277,6 @@ export class MicController {
 
       if (this._startRes === res) this._startRes = undefined; // владелец теперь _ctx
       this._ctx = { ac, stream, node: capture, src };
-      this._capture(ac);
       this._emit("ul_on");
       this.active = true;
       this.lastError = "";
@@ -282,6 +284,7 @@ export class MicController {
       this._onChange();
     } catch (err) {
       if (cancelled()) return;
+      this._capture(false); // до остановки дорожек
       releaseCapture(res);
       this._fail(errorText(err));
     }
@@ -289,16 +292,14 @@ export class MicController {
 
   public stop(): void {
     if (this.engaged) this._emit("ul_stop");
+    this._capture(false); // до остановки дорожек
     this._run = undefined; // незавершённый запуск больше не владелец
     this._starting = undefined;
     if (this._startRes) releaseCapture(this._startRes);
     this._startRes = undefined;
     const c = this._ctx;
     this._ctx = undefined;
-    if (c) {
-      this._capture(undefined); // голос гостя уходит из контекста до его закрытия
-      releaseCapture(c);
-    }
+    if (c) releaseCapture(c);
     this.active = false;
     if (this._wUrl) {
       try {
@@ -380,9 +381,12 @@ export class MicController {
     }
   }
 
-  private _capture(ac?: AudioContext): void {
+  /** Сообщить об открытии или закрытии захвата — один раз на каждое изменение. */
+  private _capture(open: boolean): void {
+    if (this._captureAnnounced === open) return;
+    this._captureAnnounced = open;
     try {
-      this.onCapture?.(ac);
+      this.onCapture?.(open);
     } catch {
       /* голос гостя не мешает микрофону */
     }

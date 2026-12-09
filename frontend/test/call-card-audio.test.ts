@@ -38,7 +38,7 @@ class FakeAudioContext {
   /** Сколько кусков голоса гостя запланировано в этом контексте. */
   public played = 0;
   private _listeners: (() => void)[] = [];
-  constructor() {
+  constructor(public readonly options?: AudioContextOptions) {
     FakeAudioContext.all.push(this);
     order.push("ctx");
   }
@@ -292,9 +292,10 @@ describe("guest_audio_route: голос гостя в канале разгов�
     expect(() => el.setConfig({ call_state: SENSOR, guest_audio_route: "media" })).not.toThrow();
   });
 
-  it("по умолчанию (media): микрофон включён, голос гостя — в контексте, разбуженном тапом", async () => {
+  it("по умолчанию (media): микрофон включён — третьего контекста нет, голос гостя в контексте тапа", async () => {
     await answer({});
     await micOn();
+    expect(FakeAudioContext.all).toHaveLength(2); // свой и контекст микрофона
     const [own, mic] = FakeAudioContext.all;
     mic.state = "running"; // браузер запустил контекст микрофона
     conn.onDownlink!(chunk);
@@ -302,36 +303,50 @@ describe("guest_audio_route: голос гостя в канале разгов�
     expect(mic.played).toBe(0);
   });
 
-  it("call: голос гостя играет в контексте, созданном после захвата микрофона", async () => {
+  it("call: голос гостя — в отдельном контексте «playback», созданном после захвата, не в контексте микрофона", async () => {
     await answer({ guest_audio_route: "call" });
     conn.onDownlink!(chunk); // до захвата — сразу в своём контексте, без ожидания
     expect(FakeAudioContext.all[0].played).toBe(1);
 
     await micOn();
-    const [own, mic] = FakeAudioContext.all;
+    // свой (тап) → захват → контекст голоса гостя → контекст микрофона
+    expect(order).toEqual(["ctx", "gum", "ctx", "ctx"]);
+    const [own, call, mic] = FakeAudioContext.all;
+    expect(own.options).toBeUndefined();
+    expect(call.options).toEqual({ latencyHint: "playback" });
+    expect(mic.options).toBeUndefined();
+    call.state = "running"; // браузер запустил контекст
     mic.state = "running";
     conn.onDownlink!(chunk);
 
-    expect(order).toEqual(["ctx", "gum", "ctx"]); // свой (тап) → захват → контекст микрофона
-    expect(mic.played).toBe(1);
+    expect(call.played).toBe(1);
+    expect(mic.played).toBe(0);
     expect(own.played).toBe(1);
   });
 
-  it("call: микрофон выключили — голос гостя продолжается в своём контексте, захват освобождён", async () => {
+  it("call: микрофон выключили — контекст голоса закрыт, голос в своём; включили снова — новый контекст", async () => {
     await answer({ guest_audio_route: "call" });
     await micOn();
-    const [own, mic] = FakeAudioContext.all;
-    mic.state = "running";
+    const [own, call, mic] = FakeAudioContext.all;
+    call.state = "running";
     conn.onDownlink!(chunk);
-    expect(mic.played).toBe(1);
+    expect(call.played).toBe(1);
 
     button(s.action.micOff)!.click();
     await flush();
     expect(tracks.every((tr) => tr.stopped)).toBe(true);
     expect(mic.state).toBe("closed");
+    expect(call.state).toBe("closed");
     conn.onDownlink!(chunk);
     expect(own.played).toBe(1);
     expect(own.state).toBe("running");
+
+    await micOn();
+    const again = FakeAudioContext.all[3];
+    expect(again.options).toEqual({ latencyHint: "playback" });
+    again.state = "running";
+    conn.onDownlink!(chunk);
+    expect(again.played).toBe(1);
   });
 
   it("call: микрофон не дали — голос гостя играет как в media, сразу", async () => {
@@ -349,7 +364,9 @@ describe("guest_audio_route: голос гостя в канале разгов�
   it("диагностика: в снимке голоса гостя — маршрут и вывод", async () => {
     await answer({ guest_audio_route: "call" });
     const snap = logs.map((l) => JSON.parse(String(l.message).slice(DIAG_PREFIX.length))).pop();
-    expect(snap.dl).toMatchObject({ route: "call", ctx_src: "own", after_capture: false, ctx_rate: 48000 });
+    expect(snap.dl).toMatchObject({
+      route: "call", ctx_src: "own", after_capture: false, latency_hint: "interactive", ctx_rate: 48000,
+    });
   });
 });
 

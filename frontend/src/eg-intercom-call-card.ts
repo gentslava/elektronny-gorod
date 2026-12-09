@@ -165,9 +165,9 @@ export class EgIntercomCallCard extends LitElement {
 
   constructor() {
     super();
-    // Захват микрофона поднят/освобождён — плеер голоса гостя знает об этом всегда
-    // (диагностика `after_capture`), а играет в контексте микрофона только в `call`.
-    this._mic.onCapture = (ac) => this._downlink.setCaptureContext(ac);
+    // Захват микрофона открыт/закрыт — плеер голоса гостя знает об этом всегда
+    // (диагностика `after_capture`), а отдельный контекст создаёт только в `call`.
+    this._mic.onCapture = (open) => this._downlink.setCapture(open);
   }
 
   public setConfig(config: CardConfig): void {

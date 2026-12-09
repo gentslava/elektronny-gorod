@@ -362,31 +362,42 @@ describe("MicController: один владелец запуска захвата
     expect(conn.socket!.sent).toHaveLength(0);
   });
 
-  describe("onCapture: контекст захвата для голоса гостя (A-163)", () => {
-    it("отдаёт контекст после getUserMedia, а при stop() — undefined до закрытия контекста", async () => {
-      const seen: { ac?: unknown; tracksLive: boolean; closed?: boolean }[] = [];
-      mic.onCapture = (ac) =>
-        seen.push({ ac, tracksLive: tracks.some((t) => !t.stopped), closed: contexts[0]?.closed });
-      await mic.start();
-      expect(seen).toEqual([{ ac: contexts[0], tracksLive: true, closed: false }]);
-
-      mic.stop();
-      expect(seen[1]).toEqual({ ac: undefined, tracksLive: true, closed: false });
-      expect(contexts[0].closed).toBe(true);
-      expect(tracks.every((t) => t.stopped)).toBe(true);
-    });
-
-    it("отменённый запуск контекст не отдаёт", async () => {
-      const seen: unknown[] = [];
-      mic.onCapture = (ac) => seen.push(ac);
+  describe("onCapture: сигнал «захват открыт/закрыт» для голоса гостя (A-163)", () => {
+    it("true — сразу после getUserMedia с живой дорожкой, false — при stop() до остановки дорожек", async () => {
+      const seen: { open: boolean; tracksLive: boolean }[] = [];
+      mic.onCapture = (open) => seen.push({ open, tracksLive: tracks.some((t) => !t.stopped) });
       const reply = deferred();
       conn.replies = [() => reply.promise];
       const started = mic.start();
       await flush();
-      mic.stop();
+      // Подписка uplink ещё в полёте, а захват уже открыт.
+      expect(seen).toEqual([{ open: true, tracksLive: true }]);
       reply.resolve({ handler_id: 1 });
       await started;
+
+      mic.stop();
+      mic.stop(); // повторный stop() второго сигнала не даёт
+      expect(seen).toEqual([{ open: true, tracksLive: true }, { open: false, tracksLive: true }]);
+      expect(tracks.every((t) => t.stopped)).toBe(true);
+    });
+
+    it("отказ getUserMedia — сигнала нет", async () => {
+      const seen: boolean[] = [];
+      mic.onCapture = (open) => seen.push(open);
+      vi.stubGlobal("navigator", {
+        mediaDevices: { getUserMedia: async () => Promise.reject(new Error("NotAllowedError")) },
+      });
+      await mic.start();
       expect(seen).toEqual([]);
+    });
+
+    it("сбой после захвата (отказ подписки) — открытие и закрытие", async () => {
+      const seen: boolean[] = [];
+      mic.onCapture = (open) => seen.push(open);
+      conn.replies = [() => Promise.reject({ code: "no_active_call", message: "Нет активного вызова" })];
+      await mic.start();
+      expect(seen).toEqual([true, false]);
+      expect(mic.active).toBe(false);
     });
   });
 });
