@@ -591,23 +591,7 @@ class DoorbellCallController:
                     ok = await held_manager.accept(on_downlink=self._dispatch_downlink)
                 else:
                     # Fallback: held не поднялся → register-on-answer (приём не регрессирует).
-                    manager = SipManager(
-                        fcm_token,
-                        uplink_provider=self._pull_uplink,
-                        on_ended=self._schedule_audio_cleanup,
-                        on_cancelled=self._on_ring_cancelled,
-                    )
-                    ok = await manager.async_answer(
-                        lambda: self._mint(call),
-                        on_downlink=self._dispatch_downlink,
-                        fcm_call_id=call.call_id,
-                    )
-                    if ok:
-                        # Поднят разговор с вызовом, который принял пользователь:
-                        # ring другой панели и FCM `ended` за время REGISTER/INVITE
-                        # его не вытесняют (как в `handle_signal` при разговоре).
-                        self._manager = manager
-                        self._active = call
+                    ok = await self._answer_by_register(call, fcm_token)
             except _StaleTestAnswer:
                 # Учебный вытеснен настоящим `ring`: фаза и общее состояние
                 # уже его, откатываем только своё и отпускаем лок.
@@ -622,11 +606,7 @@ class DoorbellCallController:
                 await self._rollback_aborted_answer(bridge, held_manager)
                 raise failure from err
             except BaseException:
-                if self._active is call:
-                    self._emit_call_state(CALL_STATE_ERROR, reason=TEST_END_REASON_ERROR)
-                    self._active = None
-                elif self._call_state == CALL_STATE_CONNECTING:
-                    self._emit_call_state(CALL_STATE_ERROR, reason=TEST_END_REASON_ERROR)
+                self._end_cancelled_answer(call)
                 await self._rollback_aborted_answer(bridge, held_manager)
                 raise
 
@@ -638,6 +618,38 @@ class DoorbellCallController:
             self._emit_call_state(CALL_STATE_ACTIVE)
             self._fire_call_state(True, test=call.test)
             self._schedule_call_timeout()
+
+    async def _answer_by_register(
+        self, call: ActiveCall, fcm_token: str | None
+    ) -> bool:
+        """Fallback ответа: held не поднялся → register-on-answer новым SipManager."""
+        manager = SipManager(
+            fcm_token,
+            uplink_provider=self._pull_uplink,
+            on_ended=self._schedule_audio_cleanup,
+            on_cancelled=self._on_ring_cancelled,
+        )
+        ok = await manager.async_answer(
+            lambda: self._mint(call),
+            on_downlink=self._dispatch_downlink,
+            fcm_call_id=call.call_id,
+        )
+        if ok:
+            # Поднят разговор с вызовом, который принял пользователь:
+            # ring другой панели и FCM `ended` за время REGISTER/INVITE
+            # его не вытесняют (как в `handle_signal` при разговоре).
+            self._manager = manager
+            self._active = call
+        return ok
+
+    @callback
+    def _end_cancelled_answer(self, call: ActiveCall) -> None:
+        """Отменённый ответ (отмена задачи сервиса) выводит фазу из `connecting`."""
+        if self._active is call:
+            self._emit_call_state(CALL_STATE_ERROR, reason=TEST_END_REASON_ERROR)
+            self._active = None
+        elif self._call_state == CALL_STATE_CONNECTING:
+            self._emit_call_state(CALL_STATE_ERROR, reason=TEST_END_REASON_ERROR)
 
     def _answer_is_stale(self, call: ActiveCall, generation: int) -> bool:
         """Учебный ответ, чей вызов вытеснен, пока ответ ждал `await`."""
@@ -843,15 +855,33 @@ class DoorbellCallController:
         Фаза учебного вызова несёт `"test": True`, терминальная — ещё `reason`;
         `idle` признака не несёт. У настоящего `reason` в payload не попадает.
         """
-        if state == self._call_state and (
+        if self._is_repeated_phase(state):
+            return
+        self._remember_phase(state)
+        payload = self._call_state_payload(state, reason)
+        self._hass.bus.async_fire(EVENT_CALL_STATE, payload)
+        if payload.get("test") and state in (CALL_STATE_ENDED, CALL_STATE_ERROR):
+            LOGGER.info(
+                "Учебный вызов: завершён (ac=%s, причина=%s)", self._last_ac, reason
+            )
+        self._rearm_phase_watchdogs(state)
+
+    def _is_repeated_phase(self, state: str) -> bool:
+        """Та же фаза того же вызова (identity-aware дедуп, A-89)."""
+        return state == self._call_state and (
             self._active is None
             or (
                 self._active.place_id == self._last_place_id
                 and self._active.access_control_id == self._last_ac
                 and self._active.call_id == self._last_call_id
             )
-        ):
-            return
+        )
+
+    @callback
+    def _remember_phase(self, state: str) -> None:
+        """Закешировать ids активного вызова, начало разговора и саму фазу.
+
+        `idle` сбрасывает признак учебного: он живёт до конца снятия вызова."""
         call = self._active
         if call is not None:
             self._last_ac = call.access_control_id
@@ -863,6 +893,11 @@ class DoorbellCallController:
         elif state in (CALL_STATE_ENDED, CALL_STATE_ERROR):
             self._call_started_at = None
         self._call_state = state
+        if state == CALL_STATE_IDLE:
+            self._last_test = False
+
+    def _call_state_payload(self, state: str, reason: str | None) -> dict[str, Any]:
+        """Payload EVENT_CALL_STATE из закешированных ids; учебный — с `test`/`reason`."""
         payload: dict[str, Any] = {
             "place_id": self._last_place_id,
             "access_control_id": self._last_ac,
@@ -870,19 +905,16 @@ class DoorbellCallController:
             "call_id": self._last_call_id,
             "started_at": self._call_started_at,
         }
-        if state == CALL_STATE_IDLE:
-            self._last_test = False
-        elif self._last_test:
+        if self._last_test:
             payload["test"] = True
             if reason is not None:
                 payload["reason"] = reason
-        self._hass.bus.async_fire(EVENT_CALL_STATE, payload)
-        if payload.get("test") and state in (CALL_STATE_ENDED, CALL_STATE_ERROR):
-            LOGGER.info(
-                "Учебный вызов: завершён (ac=%s, причина=%s)", self._last_ac, reason
-            )
-        # Watchdog'и фаз (A-72): вне `ringing` снять ring-таймаут; терминал
-        # (`ended`/`error`) — запланировать возврат в `idle`, иначе фаза залипает.
+        return payload
+
+    @callback
+    def _rearm_phase_watchdogs(self, state: str) -> None:
+        """Watchdog'и фаз (A-72): вне `ringing` снять ring-таймаут; терминал
+        (`ended`/`error`) — запланировать возврат в `idle`, иначе фаза залипает."""
         if state != CALL_STATE_RINGING:
             self._cancel_ring_timeout()
         if state in (CALL_STATE_ENDED, CALL_STATE_ERROR):
