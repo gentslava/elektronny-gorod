@@ -30,12 +30,14 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
+from uuid import uuid4
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import dt as dt_util
 
+from ..call_stream_barrier import get_call_stream_cleanup
 from ..const import (
     CALL_STATE_ACTIVE,
     CALL_STATE_CONNECTING,
@@ -51,6 +53,7 @@ from ..const import (
 from ..go2rtc import remove_audio_stream
 from .bridge import AudioBridge, detect_lan_ip
 from .manager import SipManager
+from .test_call_peer import TestCallPeer
 from .uplink import UplinkSink
 
 # mint SIP-кредов — на критическом пути hold/ответа. Общий REST-таймаут `http.py`
@@ -85,6 +88,14 @@ _RING_GRACE_SEC = 3.0
 # показать финальный экран (её hold ~2.5с), затем сенсор чистится, не залипая (A-72).
 _IDLE_RESET_SEC = 6.0
 
+# Учебный вызов: `call_id` с префиксом и причина конца в `EVENT_CALL_STATE`.
+TEST_CALL_ID_PREFIX = "test-"
+TEST_END_REASON_HANGUP = "hangup"  # всё, что идёт через `async_hangup`
+TEST_END_REASON_GUEST_HANGUP = "guest_hangup"  # отбой гостя до и после ответа
+TEST_END_REASON_TIMEOUT = "timeout"  # окно ответа истекло
+TEST_END_REASON_ERROR = "error"  # ответ не удался
+TEST_END_REASON_PREEMPTED = "preempted"  # прерван настоящим звонком
+
 
 @dataclass
 class Go2RtcConfig:
@@ -113,6 +124,13 @@ class ActiveCall:
     place_id: str
     access_control_id: str
     deadline: datetime
+    # Учебный вызов: собеседник внутри HA, событий звонка нет.
+    test: bool = False
+
+
+def _is_test_leg(manager: object) -> bool:
+    """Плечо — учебный собеседник, а не SIP-диалог с панелью."""
+    return isinstance(manager, TestCallPeer)
 
 
 def _same_call(a: ActiveCall | None, b: ActiveCall | None) -> bool:
@@ -151,7 +169,7 @@ class DoorbellCallController:
         # Инвариант: плечо в `_manager` принадлежит `_active`. Hold ставит плечо
         # только для всё ещё активного вызова; ответ делает свой вызов активным,
         # а звонок другой панели во время ответа игнорируется.
-        self._manager: SipManager | None = None
+        self._manager: SipManager | TestCallPeer | None = None
         self._bridge: AudioBridge | None = None
         # Приёмники downlink текущего разговора (ADR-0018): мост/счётчик ставит
         # ответ, WS-подписчики добавляются и снимаются сами. Пусто вне разговора.
@@ -176,7 +194,11 @@ class DoorbellCallController:
         self._last_ac: str | None = None
         self._last_place_id: str | None = None
         self._last_call_id: str | None = None
+        self._last_test = False
         self._call_started_at: str | None = None
+        # Фоновые уборки моста/стрима (remote BYE, отбой учебного): пока идут,
+        # общий стрим вызова ещё может быть удалён — учебный не стартует.
+        self._pending_teardowns = 0
 
     # ---- трекинг активного вызова (из SIGNAL_DOORBELL) ----
     @callback
@@ -230,6 +252,12 @@ class DoorbellCallController:
         task = self._start_or_switch_ring_task(active)
         if task is None:
             return
+        self._begin_ringing(active)
+        self._hass.async_create_task(task)
+
+    @callback
+    def _begin_ringing(self, active: ActiveCall) -> None:
+        """Сделать вызов активным и опубликовать `ringing` (настоящий и учебный)."""
         displaced = self._displaced_panel()
         self._active = active
         if displaced is not None and displaced != (
@@ -250,7 +278,6 @@ class DoorbellCallController:
             )
         self._emit_call_state(CALL_STATE_RINGING)
         self._schedule_ring_timeout()  # страховка залипшего ringing (нет `ended`)
-        self._hass.async_create_task(task)
 
     @callback
     def _displaced_panel(self) -> tuple[str | None, str | None] | None:
@@ -355,6 +382,60 @@ class DoorbellCallController:
             return None
         return self._active
 
+    # ---- учебный вызов ----
+    @property
+    def idle_for_test_call(self) -> bool:
+        """Контроллер полностью свободен для учебного вызова.
+
+        `current_call()` и `in_conversation` для этого мало: держимое плечо
+        переживает дедлайн окна ответа до ring-таймаута, а отбой и фоновая
+        уборка идут уже без активного вызова."""
+        return (
+            self._active is None
+            and self._ending is None
+            and self._manager is None
+            and self._bridge is None
+            and not self._answer_lock.locked()
+            and self._pending_teardowns == 0
+        )
+
+    @callback
+    def start_test_call(self, place_id: str, access_control_id: str) -> str:
+        """Учебный вызов на панель: собеседник держит плечо, фаза `ringing`.
+
+        Допуск (`idle_for_test_call` всех записей) проверяет вызывающий в том же
+        шаге цикла событий. Мимо `SIGNAL_DOORBELL` и без `EVENT_SIP_CALL`."""
+        call_id = TEST_CALL_ID_PREFIX + uuid4().hex
+        call = ActiveCall(
+            call_id=call_id,
+            place_id=place_id,
+            access_control_id=access_control_id,
+            deadline=self._compute_deadline(None),
+            test=True,
+        )
+        self._manager = TestCallPeer(
+            uplink_provider=self._pull_uplink,
+            on_ended=self._schedule_audio_cleanup,
+            on_cancelled=self._on_ring_cancelled,
+        )
+        LOGGER.info("Учебный вызов: старт (ac=%s)", access_control_id)
+        self._begin_ringing(call)
+        self._schedule_hold_timeout()
+        return call_id
+
+    def live_test_call(self, call_id: str) -> tuple[TestCallPeer, str] | None:
+        """Собеседник и фаза идущего учебного вызова с этим `call_id`, иначе None."""
+        call, manager = self._active, self._manager
+        if (
+            call is None
+            or not call.test
+            or call.call_id != call_id
+            or not isinstance(manager, TestCallPeer)
+        ):
+            return None
+        assert self._call_state is not None  # учебный уже опубликовал `ringing`
+        return manager, self._call_state
+
     # ---- register-on-ring: hold ----
     async def _async_hold_current(self) -> None:
         """На ring: mint → register_and_hold (держим INVITE). Degrade при ошибке."""
@@ -395,13 +476,14 @@ class DoorbellCallController:
             self._schedule_hold_timeout()
 
     # ---- сервисы answer / hangup ----
-    def _validate_answer_preconditions(self) -> tuple[ActiveCall, str]:
+    def _validate_answer_preconditions(self) -> tuple[ActiveCall, str | None]:
         """Check under `_answer_lock` whether `async_answer` may proceed.
 
         Вызов мог кончиться, пока ответ ждал лок, — та же причина, что у
         сервиса без звонка. Без FCM-токена REGISTER не отправить (push-params),
         для человека это та же несостоявшаяся связь. Идущий разговор
-        проверяется первым: окно ответа могло истечь, а разговор — нет."""
+        проверяется первым: окно ответа могло истечь, а разговор — нет.
+        Учебному токен не нужен: REGISTER нет, плечо держит собеседник."""
         if self.in_conversation:
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="call_already_active"
@@ -411,6 +493,8 @@ class DoorbellCallController:
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="no_active_call"
             )
+        if call.test:
+            return call, None
         fcm_token = self._fcm_token_getter()
         if not fcm_token:
             raise HomeAssistantError(
@@ -472,10 +556,10 @@ class DoorbellCallController:
                 raise failure from err
             except BaseException:
                 if self._active is call:
-                    self._emit_call_state(CALL_STATE_ERROR)
+                    self._emit_call_state(CALL_STATE_ERROR, reason=TEST_END_REASON_ERROR)
                     self._active = None
                 elif self._call_state == CALL_STATE_CONNECTING:
-                    self._emit_call_state(CALL_STATE_ERROR)
+                    self._emit_call_state(CALL_STATE_ERROR, reason=TEST_END_REASON_ERROR)
                 await self._rollback_aborted_answer(bridge, held_manager)
                 raise
 
@@ -485,7 +569,7 @@ class DoorbellCallController:
                 raise failure
             self._bridge = bridge
             self._emit_call_state(CALL_STATE_ACTIVE)
-            self._fire_call_state(True)
+            self._fire_call_state(True, test=call.test)
             self._schedule_call_timeout()
 
     @callback
@@ -501,7 +585,7 @@ class DoorbellCallController:
             return ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="call_ended_during_answer"
             )
-        self._emit_call_state(CALL_STATE_ERROR)
+        self._emit_call_state(CALL_STATE_ERROR, reason=TEST_END_REASON_ERROR)
         return HomeAssistantError(
             translation_domain=DOMAIN, translation_key="answer_failed"
         )
@@ -557,6 +641,9 @@ class DoorbellCallController:
             # `_active` — его гасить и забывать нельзя.
             call = self._active
             had_call = manager is not None or bridge is not None or call is not None
+            # Признак операции, а не контроллера: к концу отбоя `_active` может
+            # быть уже настоящим вызовом другой панели.
+            test = (call is not None and call.test) or _is_test_leg(manager)
             self._clear_uplink_sink()
             if had_call:
                 # Гасим экран всегда, когда было что снимать. Под `manager is
@@ -566,8 +653,8 @@ class DoorbellCallController:
                 # ring-таймаута, а второе нажатие отвечало «нет вызова».
                 # До сети: `_emit_call_state` читает ids из `_active`, а он
                 # ещё наш; сбой сети ниже экран уже не оставит звонить.
-                self._emit_call_state(CALL_STATE_ENDED)
-                self._fire_call_state(False)
+                self._emit_call_state(CALL_STATE_ENDED, reason=TEST_END_REASON_HANGUP)
+                self._fire_call_state(False, test=test)
             self._ending = call
             try:
                 if manager is not None:
@@ -582,7 +669,11 @@ class DoorbellCallController:
                 self._ending = None
                 if self._active is call:
                     self._active = None  # вызов окончен — не висит до idle-reset
-                await self._teardown_audio_bridge(bridge)
+                if test:
+                    # Сеть учебного не держит лок: настоящий звонок её не ждёт.
+                    self._schedule_teardown(bridge, test=True)
+                else:
+                    await self._teardown_audio_bridge(bridge)
             return had_call
 
     @callback
@@ -607,9 +698,9 @@ class DoorbellCallController:
             manager, self._manager = self._manager, None
             self._clear_uplink_sink()
             await manager.async_hangup()
-            self._emit_call_state(CALL_STATE_ENDED)
+            self._emit_call_state(CALL_STATE_ENDED, reason=TEST_END_REASON_TIMEOUT)
             self._active = None  # держимый снят — вызов окончен
-            self._fire_call_state(False)
+            self._fire_call_state(False, test=_is_test_leg(manager))
 
     async def _async_switch_caller(self, old_manager: SipManager) -> None:
         """A-89: смена активного звонящего. Снимаем СТАРЫЙ держимый (release SIP/RTP-
@@ -635,12 +726,16 @@ class DoorbellCallController:
             return await self._api.mint_sip_device(call.place_id, call.access_control_id)
 
     @callback
-    def _fire_call_state(self, active: bool) -> None:
-        """Сигнал шины о старте/конце SIP (UI: active=false → off + чистка хелпера)."""
+    def _fire_call_state(self, active: bool, *, test: bool) -> None:
+        """Сигнал шины о старте/конце SIP (UI: active=false → off + чистка хелпера).
+
+        Учебный вызов молчит: `test` решает завершаемая операция по своим объектам."""
+        if test:
+            return
         self._hass.bus.async_fire(EVENT_SIP_CALL, {"active": active})
 
     @callback
-    def _emit_call_state(self, state: str) -> None:
+    def _emit_call_state(self, state: str, *, reason: str | None = None) -> None:
         """Опубликовать фазу вызова на EVENT_CALL_STATE → sensor.*_call_state.
 
         Параллельно EVENT_SIP_CALL (тот гоняет input_boolean dismiss). Bus-event,
@@ -649,6 +744,9 @@ class DoorbellCallController:
         Дедуп **identity-aware** (A-89): та же фаза, но ДРУГОЙ вызов (смена звонящего
         holding→ring другого домофона: RINGING→RINGING) обязан эмититься — иначе
         sensor нового домофона (фильтр по своим ac/place) не получит событие.
+
+        Фаза учебного вызова несёт `"test": True`, терминальная — ещё `reason`;
+        `idle` признака не несёт. У настоящего `reason` в payload не попадает.
         """
         if state == self._call_state and (
             self._active is None
@@ -664,21 +762,30 @@ class DoorbellCallController:
             self._last_ac = call.access_control_id
             self._last_place_id = call.place_id
             self._last_call_id = call.call_id
+            self._last_test = call.test
         if state == CALL_STATE_ACTIVE:
             self._call_started_at = dt_util.utcnow().isoformat()
         elif state in (CALL_STATE_ENDED, CALL_STATE_ERROR):
             self._call_started_at = None
         self._call_state = state
-        self._hass.bus.async_fire(
-            EVENT_CALL_STATE,
-            {
-                "place_id": self._last_place_id,
-                "access_control_id": self._last_ac,
-                "state": state,
-                "call_id": self._last_call_id,
-                "started_at": self._call_started_at,
-            },
-        )
+        payload: dict[str, Any] = {
+            "place_id": self._last_place_id,
+            "access_control_id": self._last_ac,
+            "state": state,
+            "call_id": self._last_call_id,
+            "started_at": self._call_started_at,
+        }
+        if state == CALL_STATE_IDLE:
+            self._last_test = False
+        elif self._last_test:
+            payload["test"] = True
+            if reason is not None:
+                payload["reason"] = reason
+        self._hass.bus.async_fire(EVENT_CALL_STATE, payload)
+        if payload.get("test") and state in (CALL_STATE_ENDED, CALL_STATE_ERROR):
+            LOGGER.info(
+                "Учебный вызов: завершён (ac=%s, причина=%s)", self._last_ac, reason
+            )
         # Watchdog'и фаз (A-72): вне `ringing` снять ring-таймаут; терминал
         # (`ended`/`error`) — запланировать возврат в `idle`, иначе фаза залипает.
         if state != CALL_STATE_RINGING:
@@ -691,13 +798,14 @@ class DoorbellCallController:
     @callback
     def _on_ring_cancelled(self) -> None:
         """Держимый вызов отменён (CANCEL: сброс панели / ответ на др. устройстве) →
-        мгновенный dismiss экрана. Моста ещё нет (не отвечали) — только сигнал."""
+        мгновенный dismiss экрана. Моста ещё нет (не отвечали) — только сигнал.
+        У учебного так звучит отбой гостя до ответа."""
         self._cancel_hold_timeout()
-        self._manager = None
+        manager, self._manager = self._manager, None
         self._clear_uplink_sink()
-        self._emit_call_state(CALL_STATE_ENDED)
+        self._emit_call_state(CALL_STATE_ENDED, reason=TEST_END_REASON_GUEST_HANGUP)
         self._active = None  # CANCEL — вызов окончен, не путаем следующий
-        self._fire_call_state(False)
+        self._fire_call_state(False, test=_is_test_leg(manager))
 
     @callback
     def _schedule_call_timeout(self) -> None:
@@ -760,8 +868,10 @@ class DoorbellCallController:
         if self._manager is not None and self._manager.holding:
             self._hass.async_create_task(self._async_release_held())
         else:
-            self._emit_call_state(CALL_STATE_ENDED)
-            self._fire_call_state(False)
+            self._emit_call_state(CALL_STATE_ENDED, reason=TEST_END_REASON_TIMEOUT)
+            self._fire_call_state(
+                False, test=self._active is not None and self._active.test
+            )
         self._active = None
 
     @callback
@@ -846,7 +956,9 @@ class DoorbellCallController:
         return bridge
 
     async def _rollback_aborted_answer(
-        self, bridge: AudioBridge | None, held_manager: SipManager | None,
+        self,
+        bridge: AudioBridge | None,
+        held_manager: SipManager | TestCallPeer | None,
     ) -> None:
         """Локально откатить неудачный/отменённый answer без remote DELETE."""
         mgr_to_release = (
@@ -878,17 +990,38 @@ class DoorbellCallController:
 
     @callback
     def _schedule_audio_cleanup(self) -> None:
-        """on_ended от SipManager (remote BYE): снять мост + сигнал конца SIP."""
+        """on_ended от SipManager (remote BYE): снять мост + сигнал конца SIP.
+
+        У учебного так звучит отбой гостя в разговоре."""
         self._cancel_call_timeout()
         self._cancel_hold_timeout()
-        self._manager = None
+        manager, self._manager = self._manager, None
+        test = _is_test_leg(manager)
         bridge, self._bridge = self._bridge, None
         self._clear_uplink_sink()
-        self._emit_call_state(CALL_STATE_ENDED)
+        self._emit_call_state(CALL_STATE_ENDED, reason=TEST_END_REASON_GUEST_HANGUP)
         self._active = None  # remote BYE — разговор окончен
-        self._fire_call_state(False)
-        if bridge is not None:
-            self._hass.async_create_task(self._teardown_audio_bridge(bridge))
+        self._fire_call_state(False, test=test)
+        self._schedule_teardown(bridge, test=test)
+
+    @callback
+    def _schedule_teardown(self, bridge: AudioBridge | None, *, test: bool) -> None:
+        """Снять мост и стрим вызова фоновой задачей, учтя её до конца.
+
+        Уборку учебного ещё видит общий учёт стрима: настоящий вызов не
+        опубликует свой стрим, пока поздний DELETE учебного может его удалить."""
+        if bridge is None:
+            return
+        self._pending_teardowns += 1
+        task = self._hass.async_create_task(self._run_teardown(bridge))
+        if test:
+            get_call_stream_cleanup(self._hass).track_test(task)
+
+    async def _run_teardown(self, bridge: AudioBridge) -> None:
+        try:
+            await self._teardown_audio_bridge(bridge)
+        finally:
+            self._pending_teardowns -= 1
 
     # ---- uplink-микрофон (Phase C, ADR-0013) ----
     @callback
