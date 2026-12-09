@@ -332,6 +332,50 @@ describe("карточка гостя учебного вызова", () => {
     expect(testCallGuest()).toBeUndefined();
   });
 
+  it("removal during a call does not hang up and closes the audio context", async () => {
+    await mount();
+    await call();
+    phase("ringing");
+    phase("active");
+    await flush();
+    const ctx = FakeAudioContext.all[0];
+    card!.remove();
+    await flush();
+    expect(conn.sent.some((m) => m.type === P + "hangup")).toBe(false);
+    expect(ctx.state).toBe("closed");
+    expect(testCallGuest()).toBeUndefined();
+  });
+
+  it("removal after the call ended also closes the audio context", async () => {
+    await mount();
+    await call();
+    phase("ringing");
+    phase("ended");
+    await flush();
+    const ctx = FakeAudioContext.all[0];
+    card!.remove();
+    await flush();
+    expect(ctx.state).toBe("closed");
+  });
+
+  it("reconnect during active resumes the same call and re-subscribes both audio paths", async () => {
+    await mount();
+    await call();
+    phase("ringing");
+    phase("active");
+    await flush();
+    conn.reconnect();
+    await flush();
+    phase("active"); // снимок resume
+    await flush();
+    expect(conn.subs.filter((x) => x.msg.type === P + "start")).toHaveLength(1);
+    expect(conn.subs.filter((x) => x.msg.type === P + "resume").map((x) => x.msg.test_call_id)).toEqual(["t1"]);
+    const audio = conn.subs.filter((x) => x.msg.type === P + "guest_audio");
+    expect(audio.length).toBeGreaterThanOrEqual(2);
+    expect(audio.every((x) => x.msg.test_call_id === "t1")).toBe(true);
+    expect(statusText()).toBe(s.active);
+  });
+
   it("diagnostics carry role guest and no ids", async () => {
     await mount();
     await call();

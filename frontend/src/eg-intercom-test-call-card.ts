@@ -101,9 +101,19 @@ export class EgIntercomTestCallCard extends LitElement {
 
   public override disconnectedCallback(): void {
     super.disconnectedCallback();
-    // Вкладка ушла: вызов без гостя никому не нужен, а флаг и звук снимаются.
-    if (this._id && (this._phase === "ringing" || this._phase === "active")) this._sendHangup(this._id);
-    if (this._phase === "ringing" || this._phase === "active") this._finish("ended", undefined, "removed");
+    // Удаление карточки вызов не завершает (только явный отбой, житель, настоящий звонок,
+    // открытие двери или страховки): снимаются локальные звук, микрофон и подписки.
+    // Флаг гостя снимается: эта вкладка больше не гость, звук гостя не играет.
+    if (this._phase === "ringing" || this._phase === "active") this._phase = "ended";
+    this._subGen++;
+    this._dropSub();
+    this._mic.stop();
+    this._downlink.dispose(); // закрывает и AudioContext, созданный в жесте
+    this._readyConn?.removeEventListener?.("ready", this._onReady);
+    this._readyConn = undefined;
+    this._id = undefined;
+    setTestCallGuest(undefined);
+    this._diagStop("removed");
   }
 
   private get _lang(): Lang {
@@ -196,7 +206,7 @@ export class EgIntercomTestCallCard extends LitElement {
     void this._mic.start();
   }
 
-  private _finish(phase: "ended" | "busy", reason?: string, event?: string): void {
+  private _finish(phase: "ended" | "busy", reason?: string): void {
     this._subGen++; // события и ответы прежней подписки больше не нужны
     this._dropSub();
     this._mic.stop();
@@ -207,7 +217,7 @@ export class EgIntercomTestCallCard extends LitElement {
     this._reason = reason;
     this._id = undefined;
     setTestCallGuest(undefined);
-    this._diagStop(event ?? (reason ? `end_${reason}` : phase));
+    this._diagStop(reason ? `end_${reason}` : phase);
   }
 
   /** WS переподключён: вернуться к идущему вызову; нового вызова не создаём никогда. */
