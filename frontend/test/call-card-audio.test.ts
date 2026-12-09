@@ -290,6 +290,32 @@ describe("guest_audio_route: голос гостя в канале разгов�
     expect(() => el.setConfig({ call_state: SENSOR, guest_audio_route: "speaker" })).toThrow(/guest_audio_route/);
     expect(() => el.setConfig({ call_state: SENSOR, guest_audio_route: "call" })).not.toThrow();
     expect(() => el.setConfig({ call_state: SENSOR, guest_audio_route: "media" })).not.toThrow();
+    expect(() => el.setConfig({ call_state: SENSOR, guest_audio_route: "auto" })).not.toThrow();
+  });
+
+  describe("auto: канал по устройству", () => {
+    const ANDROID = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36";
+    const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148";
+
+    function routeOf(userAgent: string, cfg?: string): { route: string; route_cfg: string } {
+      vi.stubGlobal("navigator", { ...navigator, userAgent });
+      const el = document.createElement("eg-intercom-call-card") as Card;
+      el.setConfig({ call_state: SENSOR, ...(cfg ? { guest_audio_route: cfg } : {}) } as never);
+      const snap = (el as unknown as { _downlink: { stats(): { route: string; route_cfg: string } } })._downlink.stats();
+      return { route: snap.route, route_cfg: snap.route_cfg };
+    }
+
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("по умолчанию Android — call, iPhone — media", () => {
+      expect(routeOf(ANDROID)).toEqual({ route: "call", route_cfg: "auto" });
+      expect(routeOf(IPHONE)).toEqual({ route: "media", route_cfg: "auto" });
+    });
+
+    it("явное значение перекрывает устройство", () => {
+      expect(routeOf(ANDROID, "media")).toEqual({ route: "media", route_cfg: "media" });
+      expect(routeOf(IPHONE, "call")).toEqual({ route: "call", route_cfg: "call" });
+    });
   });
 
   it("по умолчанию (media): микрофон включён — третьего контекста нет, голос гостя в контексте тапа", async () => {

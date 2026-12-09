@@ -149,6 +149,20 @@ export type DownlinkEvent =
  */
 export type GuestAudioRoute = "media" | "call";
 
+/** Значение опции карточки `guest_audio_route`: `auto` выбирает канал по устройству. */
+export type GuestAudioRouteOption = GuestAudioRoute | "auto";
+
+/**
+ * Канал голоса гостя по опции и User-Agent. `auto` — `call` на Android (кнопки громкости
+ * регулируют голос гостя), `media` везде ещё: на iPhone `call` даёт очень тихий звук
+ * (iOS отдаёт контекст, созданный после захвата микрофона, в тихий тракт разговора),
+ * на macOS и Windows оба работают (живой тест 2026-12-09).
+ */
+export function resolveGuestAudioRoute(route: GuestAudioRouteOption, userAgent: string): GuestAudioRoute {
+  if (route !== "auto") return route;
+  return /Android/i.test(userAgent) ? "call" : "media";
+}
+
 /** Параметры вывода контекста голоса гостя в режиме `call` (см. GuestAudioRoute). */
 export const CALL_LATENCY_HINT: AudioContextLatencyCategory = "playback";
 
@@ -203,6 +217,7 @@ export class DownlinkPlayer {
 
   private _muted = false;
   private _route: GuestAudioRoute = "media";
+  private _routeCfg: GuestAudioRouteOption = "media";
   // Свой контекст (будится в жесте) и контекст режима `call` (живёт, пока захват открыт).
   private _own?: Output;
   private _captureOpen = false;
@@ -260,6 +275,7 @@ export class DownlinkPlayer {
       dropped: this._dropped,
       // A-163: какой вывод играет голос гостя — для живой проверки кнопок громкости.
       route: this._route,
+      route_cfg: this._routeCfg,
       ctx_src: out?.src ?? "none",
       after_capture: out?.afterCapture ?? false,
       latency_hint: out?.hint,
@@ -276,8 +292,9 @@ export class DownlinkPlayer {
   }
 
   /** Опция карточки `guest_audio_route`; смена посреди разговора — со следующего куска. */
-  public setRoute(route: GuestAudioRoute): void {
+  public setRoute(route: GuestAudioRoute, configured: GuestAudioRouteOption = route): void {
     this._route = route;
+    this._routeCfg = configured;
     this._syncCall();
   }
 
