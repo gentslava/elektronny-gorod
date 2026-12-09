@@ -1,0 +1,75 @@
+name: Readability
+
+# Ратчет читаемости (.agents/hooks/check-readability.py) мерит и Python-пакет,
+# и карточки frontend/src: TypeScript и дубли меряются Node-инструментами из
+# frontend/node_modules, поэтому job ставит оба рантайма. Отдельный workflow,
+# а не job в python-tests.yaml: фильтр путей там только питоновый, и правка
+# одних карточек не должна гонять pytest и pyright.
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - 'custom_components/**'
+      - 'frontend/src/**'
+      - 'frontend/package.json'
+      - 'frontend/package-lock.json'
+      - '.agents/hooks/check-readability.py'
+      - '.agents/hooks/readability-ts.mjs'
+      - 'tests/test_readability_gate.py'
+      - '.github/workflows/readability.yaml'
+  pull_request:
+    paths:
+      - 'custom_components/**'
+      - 'frontend/src/**'
+      - 'frontend/package.json'
+      - 'frontend/package-lock.json'
+      - '.agents/hooks/check-readability.py'
+      - '.agents/hooks/readability-ts.mjs'
+      - 'tests/test_readability_gate.py'
+      - '.github/workflows/readability.yaml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  readability:
+    name: readability (ratchet)
+    runs-on: ubuntu-latest
+    steps:
+      # Полная история: проверка ищет общую базу PR и выгружает её дерево.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install ESLint and jscpd
+        run: npm ci --prefix frontend
+
+      - name: Test readability gate
+        run: python tests/test_readability_gate.py
+
+      # Без PR сравнивать не с чем, поэтому на push и dispatch только отчёт.
+      - name: Check readability delta
+        if: github.event_name == 'pull_request'
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python .agents/hooks/check-readability.py "$PR_BASE_SHA" "$PR_HEAD_SHA"
+
+      - name: Readability report
+        if: ${{ !cancelled() }}
+        run: python .agents/hooks/check-readability.py --report --top 5
