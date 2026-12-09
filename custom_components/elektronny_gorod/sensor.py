@@ -342,7 +342,7 @@ class ElektronnyGorodDaysToBlockSensor(
         self.async_write_ha_state()
 
 
-def call_state_unique_id(place_id: str, access_control_id: str) -> str:
+def call_state_unique_id(place_id: str, access_control_id: str | int) -> str:
     """Стабильный unique_id сенсора фазы вызова домофона."""
     return f"{DOMAIN}_call_state_{place_id}_{access_control_id}"
 

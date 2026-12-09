@@ -591,6 +591,9 @@ class DoorbellCallController:
                     ok = await held_manager.accept(on_downlink=self._dispatch_downlink)
                 else:
                     # Fallback: held не поднялся → register-on-answer (приём не регрессирует).
+                    # Только настоящий вызов: собеседник учебного держит плечо, пока
+                    # вызов жив, а токен проверка вернула для каждого настоящего.
+                    assert fcm_token is not None
                     ok = await self._answer_by_register(call, fcm_token)
             except _StaleTestAnswer:
                 # Учебный вытеснен настоящим `ring`: фаза и общее состояние
@@ -619,9 +622,7 @@ class DoorbellCallController:
             self._fire_call_state(True, test=call.test)
             self._schedule_call_timeout()
 
-    async def _answer_by_register(
-        self, call: ActiveCall, fcm_token: str | None
-    ) -> bool:
+    async def _answer_by_register(self, call: ActiveCall, fcm_token: str) -> bool:
         """Fallback ответа: held не поднялся → register-on-answer новым SipManager."""
         manager = SipManager(
             fcm_token,
@@ -809,7 +810,9 @@ class DoorbellCallController:
             self._active = None  # держимый снят — вызов окончен
             self._fire_call_state(False, test=_is_test_leg(manager))
 
-    async def _async_switch_caller(self, old_manager: SipManager) -> None:
+    async def _async_switch_caller(
+        self, old_manager: SipManager | TestCallPeer
+    ) -> None:
         """A-89: смена активного звонящего. Снимаем СТАРЫЙ держимый (release SIP/RTP-
         порты) и поднимаем held нового вызова. `self._active`/`self._manager` уже
         выставлены под новый вызов в `handle_signal` (active=новый, manager=None),
@@ -818,7 +821,10 @@ class DoorbellCallController:
         последовательно (не вложенно) — self-deadlock'а нет. В окне release→hold
         `self._manager is None`, поэтому параллельный ring уходит в else-ветку
         `_async_hold_current`, а не в switch; дубль-hold отсекается гвардом в начале
-        `_async_hold_current` (`if self._manager is not None: return`)."""
+        `_async_hold_current` (`if self._manager is not None: return`).
+
+        Старым бывает и учебный собеседник: ring-таймаут учебного обнуляет
+        `_active` сразу, а плечо снимает задачей `_async_release_held`."""
         async with self._answer_lock:
             self._cancel_hold_timeout()  # старый hold-таймаут снят — новый переставит
             try:
