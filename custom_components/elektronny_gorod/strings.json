@@ -272,11 +272,23 @@
   "services": {
     "answer": {
       "name": "Answer doorbell call",
-      "description": "Answer the currently ringing intercom call and start two-way audio."
+      "description": "Answer the currently ringing intercom call and start two-way audio.",
+      "fields": {
+        "call_id": {
+          "name": "Call ID",
+          "description": "Identifier of the call to answer. If that call has already ended, the action is refused instead of answering another one."
+        }
+      }
     },
     "hangup": {
       "name": "Hang up doorbell call",
-      "description": "End the active intercom call."
+      "description": "End the active intercom call.",
+      "fields": {
+        "call_id": {
+          "name": "Call ID",
+          "description": "Identifier of the call to end. If that call has already ended, the action is refused instead of ending another one."
+        }
+      }
     },
     "create_home_invite": {
       "name": "Invite to the home",
@@ -403,6 +415,9 @@
     },
     "fcm_listener_not_stopped": {
       "message": "The doorbell push receiver did not stop, so the entry was not unloaded. Restart Home Assistant."
+    },
+    "call_not_current": {
+      "message": "The call this action was meant for has already ended."
     }
   }
 }

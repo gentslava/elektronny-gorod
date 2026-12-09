@@ -414,6 +414,14 @@ class DoorbellCallController:
             return None
         return self._active
 
+    def call_by_id(self, call_id: str) -> ActiveCall | None:
+        """Активный вызов с этим `call_id`; окно ответа не проверяется.
+
+        Разговор живёт дольше окна ответа, а адресный отбой должен его снять."""
+        if self._active is not None and self._active.call_id == call_id:
+            return self._active
+        return None
+
     # ---- учебный вызов ----
     @property
     def idle_for_test_call(self) -> bool:
@@ -508,14 +516,24 @@ class DoorbellCallController:
             self._schedule_hold_timeout()
 
     # ---- сервисы answer / hangup ----
-    def _validate_answer_preconditions(self) -> tuple[ActiveCall, str | None]:
+    def _validate_answer_preconditions(
+        self, call_id: str | None = None
+    ) -> tuple[ActiveCall, str | None]:
         """Check under `_answer_lock` whether `async_answer` may proceed.
 
         Вызов мог кончиться, пока ответ ждал лок, — та же причина, что у
         сервиса без звонка. Без FCM-токена REGISTER не отправить (push-params),
         для человека это та же несостоявшаяся связь. Идущий разговор
         проверяется первым: окно ответа могло истечь, а разговор — нет.
-        Учебному токен не нужен: REGISTER нет, плечо держит собеседник."""
+        Учебному токен не нужен: REGISTER нет, плечо держит собеседник.
+
+        Адресный ответ (`call_id`) сверяется раньше всего: пока он ждал лок,
+        на место вызова мог прийти другой, и чужой идущий разговор не должен
+        подменить причину на `call_already_active`."""
+        if call_id is not None and self.call_by_id(call_id) is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="call_not_current"
+            )
         if self.in_conversation:
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="call_already_active"
@@ -534,13 +552,16 @@ class DoorbellCallController:
             )
         return call, fcm_token
 
-    async def async_answer(self) -> None:
+    async def async_answer(self, *, call_id: str | None = None) -> None:
         """Ответить: accept держимого INVITE, либо fallback register-on-answer.
+
+        `call_id` — адресный ответ: если к моменту взятия лока активен другой
+        вызов, отказ `call_not_current`, настоящий звонок не принимается.
 
         Отказ — переведённое исключение с причиной (правило Silver
         `action-exceptions`): сервис `answer` отдаёт его вызывающему."""
         async with self._answer_lock:
-            call, fcm_token = self._validate_answer_preconditions()
+            call, fcm_token = self._validate_answer_preconditions(call_id)
             generation = self._generation
 
             self._emit_call_state(CALL_STATE_CONNECTING)

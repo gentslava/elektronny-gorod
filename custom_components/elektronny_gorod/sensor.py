@@ -342,6 +342,11 @@ class ElektronnyGorodDaysToBlockSensor(
         self.async_write_ha_state()
 
 
+def call_state_unique_id(place_id: str, access_control_id: str) -> str:
+    """Стабильный unique_id сенсора фазы вызова домофона."""
+    return f"{DOMAIN}_call_state_{place_id}_{access_control_id}"
+
+
 class ElektronnyGorodCallStateSensor(SensorEntity):
     """Фаза вызова домофона (idle/ringing/connecting/active/ended/error).
 
@@ -377,8 +382,8 @@ class ElektronnyGorodCallStateSensor(SensorEntity):
         self._name: str = lock_info["name"]
         self._attr_native_value = CALL_STATE_IDLE
         self._extra: dict[str, Any] = {}
-        self._attr_unique_id = (
-            f"{DOMAIN}_call_state_{self._place_id}_{self._access_control_id}"
+        self._attr_unique_id = call_state_unique_id(
+            self._place_id, self._access_control_id
         )
         # Тот же device, что у lock/event/intercom-camera этого домофона (см. event.py).
         self._attr_device_info = intercom_device_info(
@@ -414,6 +419,8 @@ class ElektronnyGorodCallStateSensor(SensorEntity):
             "access_control_id": self._access_control_id,
             "place_id": self._place_id,
         }
+        if data.get("test"):
+            self._extra["test"] = True
         self.async_write_ha_state()
 
     @property

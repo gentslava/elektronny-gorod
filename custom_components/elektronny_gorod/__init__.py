@@ -88,9 +88,16 @@ SERVICE_HANGUP = "hangup"
 SERVICE_LIST_TEMPORARY_ACCESS = "list_temporary_access"
 SERVICE_REVOKE_TEMPORARY_ACCESS = "revoke_temporary_access"
 
+ATTR_CALL_ID = "call_id"
 ATTR_TTL = "ttl"
 ATTR_ACCESS_CONTROL_IDS = "access_control_ids"
 ATTR_PASS_ID = "pass_id"
+
+# `ALLOW_EXTRA`: до схемы сервисы принимали любые поля, и вызовы из
+# автоматизаций с лишними полями не должны начать отвергаться.
+_CALL_ACTION_SCHEMA = vol.Schema(
+    {vol.Optional(ATTR_CALL_ID): cv.string}, extra=vol.ALLOW_EXTRA
+)
 
 PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
@@ -327,8 +334,24 @@ def _loaded_controllers(hass: HomeAssistant) -> list[DoorbellCallController]:
     return controllers
 
 
-async def _service_answer(hass: HomeAssistant, _call: ServiceCall) -> None:
+def _call_not_current() -> ServiceValidationError:
+    return ServiceValidationError(
+        translation_domain=DOMAIN, translation_key="call_not_current"
+    )
+
+
+async def _service_answer(hass: HomeAssistant, call: ServiceCall) -> None:
     controllers = _loaded_controllers(hass)
+    call_id: str | None = call.data.get(ATTR_CALL_ID)
+    if call_id is not None:
+        # Адресный ответ учебному вызову: чужой вызов (и даже настоящий, что
+        # пришёл на его место) принять нельзя. Повторная сверка под локом —
+        # в самом контроллере.
+        for controller in controllers:
+            if controller.call_by_id(call_id) is not None:
+                await controller.async_answer(call_id=call_id)
+                return
+        raise _call_not_current()
     for controller in controllers:
         if controller.current_call() is not None:
             # Отказ (связь не поднялась, уже идёт разговор, гость повесил
@@ -350,7 +373,19 @@ async def _service_answer(hass: HomeAssistant, _call: ServiceCall) -> None:
     )
 
 
-async def _service_hangup(hass: HomeAssistant, _call: ServiceCall) -> None:
+async def _service_hangup(hass: HomeAssistant, call: ServiceCall) -> None:
+    call_id: str | None = call.data.get(ATTR_CALL_ID)
+    if call_id is not None:
+        # Адресный отбой: только контроллер этого вызова, к глобальной
+        # семантике («снять всё») не переходим.
+        for controller in _loaded_controllers(hass):
+            expected = controller.call_by_id(call_id)
+            if expected is None:
+                continue
+            if await controller.async_hangup(expected=expected):
+                return
+            break
+        raise _call_not_current()
     # Спрашиваем контроллер, было ли что снимать, а не «идёт ли вызов»:
     # `current_call()` гаснет по истечении окна ответа, а разговор живёт
     # дальше. Отбой по этому признаку отказывался завершать живой
@@ -717,8 +752,12 @@ def _async_register_services(hass: HomeAssistant) -> None:
     async def _revoke_temporary_access(call: ServiceCall) -> None:
         await _service_revoke_temporary_access(hass, call)
 
-    hass.services.async_register(DOMAIN, SERVICE_ANSWER, _answer)
-    hass.services.async_register(DOMAIN, SERVICE_HANGUP, _hangup)
+    hass.services.async_register(
+        DOMAIN, SERVICE_ANSWER, _answer, schema=_CALL_ACTION_SCHEMA
+    )
+    hass.services.async_register(
+        DOMAIN, SERVICE_HANGUP, _hangup, schema=_CALL_ACTION_SCHEMA
+    )
     hass.services.async_register(
         DOMAIN,
         SERVICE_CREATE_HOME_INVITE,

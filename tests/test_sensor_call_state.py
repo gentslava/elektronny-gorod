@@ -10,13 +10,18 @@ DoorbellCallController). Проверяем без SIP — ручным `hass.bu
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+)
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 
 from custom_components.elektronny_gorod.const import (
     CONF_ACCESS_TOKEN,
@@ -26,6 +31,8 @@ from custom_components.elektronny_gorod.const import (
     DOMAIN,
     EVENT_CALL_STATE,
 )
+from custom_components.elektronny_gorod.sensor import call_state_unique_id
+from custom_components.elektronny_gorod.sip.call_controller import _IDLE_RESET_SEC
 from custom_components.elektronny_gorod.user_agent import UserAgent
 
 _UID = "elektronny_gorod_call_state_P1_AC1"
@@ -202,3 +209,56 @@ async def test_displaced_ringing_sensor_transitions_idle_then_can_ring_again(
         assert hass.states.get(eid_a).state == "ringing"
         assert hass.states.get(eid_b).state == "idle"
         controller._cancel_ring_timeout()
+
+
+async def test_test_call_sets_test_attribute(hass: HomeAssistant, mock_api):
+    """Учебный вызов помечен атрибутом `test`."""
+    entity_id = await _setup(hass)
+    hass.bus.async_fire(EVENT_CALL_STATE, {
+        "place_id": "P1", "access_control_id": "AC1", "state": "ringing",
+        "call_id": "T1", "started_at": None, "test": True,
+    })
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).attributes["test"] is True
+
+
+async def test_real_call_has_no_test_attribute(hass: HomeAssistant, mock_api):
+    """Следом настоящий вызов: ключа `test` нет, а не `False`."""
+    entity_id = await _setup(hass)
+    hass.bus.async_fire(EVENT_CALL_STATE, {
+        "place_id": "P1", "access_control_id": "AC1", "state": "ringing",
+        "call_id": "T1", "started_at": None, "test": True,
+    })
+    await hass.async_block_till_done()
+    hass.bus.async_fire(EVENT_CALL_STATE, {
+        "place_id": "P1", "access_control_id": "AC1", "state": "ringing",
+        "call_id": "C1", "started_at": None,
+    })
+    await hass.async_block_till_done()
+    assert "test" not in hass.states.get(entity_id).attributes
+
+
+async def test_test_attribute_cleared_on_idle_reset(hass: HomeAssistant, mock_api):
+    """Настоящий контроллер: после учебного вызова возврат в `idle` снимает `test`."""
+    entity_id = await _setup(hass)
+    controller = next(iter(hass.data[f"{DOMAIN}_sip"].values()))
+
+    controller.start_test_call("P1", "AC1")
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == "ringing"
+    assert hass.states.get(entity_id).attributes["test"] is True
+
+    await controller.async_hangup()
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == "ended"
+    assert hass.states.get(entity_id).attributes["test"] is True
+
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=_IDLE_RESET_SEC + 1))
+    await hass.async_block_till_done()
+    state = hass.states.get(entity_id)
+    assert state.state == "idle"
+    assert "test" not in state.attributes
+
+
+def test_call_state_unique_id_matches_entity():
+    assert call_state_unique_id("P1", "AC1") == _UID

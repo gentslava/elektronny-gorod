@@ -12,6 +12,7 @@ from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+import probatio as vol
 from aiohttp import ClientTimeout
 from pytest_homeassistant_custom_component.common import (
     async_capture_events,
@@ -25,6 +26,7 @@ from homeassistant.util import dt as dt_util
 from custom_components.elektronny_gorod import (
     SERVICE_ANSWER,
     SERVICE_HANGUP,
+    _CALL_ACTION_SCHEMA,
     _async_register_services,
 )
 from custom_components.elektronny_gorod.const import DOMAIN, EVENT_CALL_STATE
@@ -33,9 +35,11 @@ from custom_components.elektronny_gorod.sip.call_controller import (
     Go2RtcConfig,
 )
 
+from test_sip_test_call import _GO2RTC, _MGR_PATH, _settle, _sip_manager_mock
+from test_sip_test_call_preempt import _held_test_answer, _media
+
 _SIP_DATA = f"{DOMAIN}_sip"
 _CC = "custom_components.elektronny_gorod.sip.call_controller"
-_MGR_PATH = f"{_CC}.SipManager"
 
 
 def _ring() -> dict:
@@ -83,6 +87,7 @@ def _controller(*, ringing: bool = False, live: bool | None = None) -> MagicMock
     controller = MagicMock()
     controller.current_call.return_value = object() if ringing else None
     controller.in_conversation = False
+    controller.call_by_id.return_value = None
     controller.async_answer = AsyncMock(return_value=True)
     controller.async_hangup = AsyncMock(
         return_value=ringing if live is None else live
@@ -319,6 +324,7 @@ async def test_refusal_message_is_translated() -> None:
             "answer_failed",
             "call_already_active",
             "call_ended_during_answer",
+            "call_not_current",
         ):
             assert exceptions.get(key, {}).get("message"), f"{name}: {key}"
 
@@ -519,3 +525,198 @@ async def test_hangup_survives_a_hung_go2rtc(hass: HomeAssistant, make_controlle
     (timeout,) = go2rtc.timeouts
     assert timeout is not None and timeout.total is not None
     assert timeout.total <= 10
+
+
+# ─── адресные answer/hangup по call_id (учебный вызов) ─────────────────────
+
+
+def _addressed_controller(hass: HomeAssistant) -> DoorbellCallController:
+    api = MagicMock()
+    api.mint_sip_device = AsyncMock(
+        return_value={"login": "l", "password": "p", "realm": "r"}
+    )
+    return DoorbellCallController(hass, api, lambda: "FCMTOK", go2rtc=_GO2RTC)
+
+
+@pytest.fixture
+def addressed(hass: HomeAssistant):
+    """Фабрика настоящих контроллеров с go2rtc; таймеры гасятся и при падении."""
+    made: list[DoorbellCallController] = []
+
+    def _make() -> DoorbellCallController:
+        controller = _addressed_controller(hass)
+        made.append(controller)
+        return controller
+
+    yield _make
+    for controller in made:
+        controller.shutdown()
+
+
+def _ring_c2() -> dict:
+    """Настоящий звонок другой панели, пришедший на место учебного."""
+    return {
+        "event_type": "ring",
+        "place_id": "P",
+        "access_control_id": "B",
+        "attributes": {"call_id": "c2"},
+    }
+
+
+async def _service_call(hass: HomeAssistant, service: str, data: dict) -> None:
+    await hass.services.async_call(DOMAIN, service, data, blocking=True)
+
+
+@pytest.mark.parametrize("order", ["ring_then_service", "service_then_ring"])
+async def test_answer_with_stale_test_call_id_refused(
+    hass: HomeAssistant, addressed, order: str
+) -> None:
+    """Устаревший `call_id` не принимает настоящий звонок, пришедший на его место."""
+    controller = addressed()
+    other = _controller(ringing=False)
+    other.call_by_id.return_value = None
+    mgr = _sip_manager_mock()
+    gate = asyncio.Event()
+    _register(hass, controller, other)
+    with patch(_MGR_PATH, return_value=mgr), _media(
+        start_gate=gate if order == "service_then_ring" else None
+    ) as (_bridges, _remove, started):
+        test_id = controller.start_test_call("P", "A")
+        if order == "ring_then_service":
+            controller.handle_signal(_ring_c2())
+            with pytest.raises(ServiceValidationError) as err:
+                await _service_call(hass, SERVICE_ANSWER, {"call_id": test_id})
+        else:
+            held = await _held_test_answer(controller, started)
+            service = asyncio.create_task(
+                _service_call(hass, SERVICE_ANSWER, {"call_id": test_id})
+            )
+            await _settle()
+            controller.handle_signal(_ring_c2())
+            gate.set()
+            with pytest.raises(ServiceValidationError):
+                await held
+            with pytest.raises(ServiceValidationError) as err:
+                await service
+        await hass.async_block_till_done()
+
+    assert err.value.translation_key == "call_not_current"
+    mgr.accept.assert_not_awaited()
+    assert controller.current_call().call_id == "c2"
+    assert controller._call_state == "ringing"
+    other.async_answer.assert_not_awaited()
+
+
+@pytest.mark.parametrize("order", ["ring_then_service", "service_then_ring"])
+async def test_hangup_with_stale_test_call_id_refused(
+    hass: HomeAssistant, addressed, order: str
+) -> None:
+    """Устаревший `call_id` не снимает настоящий звонок; чужие записи не тронуты."""
+    controller = addressed()
+    other = _controller(ringing=True)
+    other.call_by_id.return_value = None
+    mgr = _sip_manager_mock()
+    gate = asyncio.Event()
+    _register(hass, controller, other)
+    with patch(_MGR_PATH, return_value=mgr), _media(
+        start_gate=gate if order == "service_then_ring" else None
+    ) as (_bridges, _remove, started):
+        test_id = controller.start_test_call("P", "A")
+        if order == "ring_then_service":
+            controller.handle_signal(_ring_c2())
+            with pytest.raises(ServiceValidationError) as err:
+                await _service_call(hass, SERVICE_HANGUP, {"call_id": test_id})
+        else:
+            held = await _held_test_answer(controller, started)
+            service = asyncio.create_task(
+                _service_call(hass, SERVICE_HANGUP, {"call_id": test_id})
+            )
+            await _settle()
+            controller.handle_signal(_ring_c2())
+            gate.set()
+            with pytest.raises(ServiceValidationError):
+                await held
+            with pytest.raises(ServiceValidationError) as err:
+                await service
+        await hass.async_block_till_done()
+
+    assert err.value.translation_key == "call_not_current"
+    mgr.async_end.assert_not_awaited()
+    mgr.async_hangup.assert_not_awaited()
+    assert controller.current_call().call_id == "c2"
+    other.async_hangup.assert_not_awaited()
+
+
+async def test_answer_and_hangup_with_matching_test_call_id(
+    hass: HomeAssistant, addressed
+) -> None:
+    """Учебный принимается и завершается адресно по своему `call_id`."""
+    controller = addressed()
+    _register(hass, controller)
+    with _media() as (_bridges, _remove, _started):
+        test_id = controller.start_test_call("P", "A")
+        await _service_call(hass, SERVICE_ANSWER, {"call_id": test_id})
+        assert controller.in_conversation
+
+        await _service_call(hass, SERVICE_HANGUP, {"call_id": test_id})
+        await hass.async_block_till_done()
+
+    assert not controller.in_conversation
+    assert controller.call_by_id(test_id) is None
+
+
+async def test_hangup_with_call_id_finds_its_controller_among_many(
+    hass: HomeAssistant, addressed
+) -> None:
+    """Две записи: отбой по `call_id` снимает только вызов своей записи."""
+    first, second = addressed(), addressed()
+    _register(hass, first, second)
+    with _media() as (_bridges, _remove, _started):
+        first_id = first.start_test_call("P", "A")
+        second_id = second.start_test_call("P", "B")
+
+        await _service_call(hass, SERVICE_HANGUP, {"call_id": second_id})
+        await hass.async_block_till_done()
+
+    assert second.call_by_id(second_id) is None
+    assert first.call_by_id(first_id) is not None
+
+
+def test_call_actions_registered_with_schema(hass: HomeAssistant) -> None:
+    _register(hass, _controller())
+    services = hass.services.async_services()[DOMAIN]
+    assert services[SERVICE_ANSWER].schema is _CALL_ACTION_SCHEMA
+    assert services[SERVICE_HANGUP].schema is _CALL_ACTION_SCHEMA
+
+
+async def test_call_actions_keep_accepting_unknown_fields(
+    hass: HomeAssistant,
+) -> None:
+    """Вызовы из автоматизаций с лишними полями работают, как до схемы."""
+    ringing = _controller(ringing=True)
+    ringing.call_by_id.return_value = object()
+    other = _controller(ringing=False, live=True)
+    _register(hass, ringing, other)
+
+    await _service_call(hass, SERVICE_ANSWER, {"foo": 1})
+    ringing.async_answer.assert_awaited_once_with()
+
+    await _service_call(hass, SERVICE_HANGUP, {"foo": 1})
+    ringing.async_hangup.assert_awaited_once_with()
+    other.async_hangup.assert_awaited_once_with()
+
+    ringing.async_answer.reset_mock()
+    await _service_call(hass, SERVICE_ANSWER, {"call_id": "t", "foo": 1})
+    ringing.async_answer.assert_awaited_once_with(call_id="t")
+
+
+@pytest.mark.parametrize("service", [SERVICE_ANSWER, SERVICE_HANGUP])
+async def test_call_id_must_be_a_string(hass: HomeAssistant, service: str) -> None:
+    controller = _controller(ringing=True)
+    _register(hass, controller)
+
+    with pytest.raises(vol.Invalid):
+        await _service_call(hass, service, {"call_id": ["x"]})
+
+    controller.async_answer.assert_not_awaited()
+    controller.async_hangup.assert_not_awaited()
