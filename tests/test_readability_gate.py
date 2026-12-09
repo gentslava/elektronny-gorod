@@ -32,6 +32,15 @@ def _shared_block(name: str) -> str:
     return f"def {name}(total, offset, scale):\n{body}    return total\n"
 
 
+def _commented_block(name: str) -> str:
+    header, line, body = _shared_block(name).split("\n", 2)
+    return f"{header}\n    # Why the arithmetic is shared.\n{line}  # same as the other copy\n{body}"
+
+
+def _separator(index: int) -> str:
+    return f"\n\nSEPARATOR_{index} = {{'kind': {index}, 'name': 'separator {index}'}}\n\n\n"
+
+
 @unittest.skipUnless(
     shutil.which("node") and (NODE_MODULES / ".bin/jscpd").exists() and (NODE_MODULES / "eslint").exists(),
     "requires `npm ci --prefix frontend`",
@@ -123,13 +132,44 @@ class ReadabilityGateTests(unittest.TestCase):
         result = self._run(base)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("FAIL custom_components/elektronny_gorod/first.py:", result.stdout)
-        self.assertIn("lines repeated at custom_components/elektronny_gorod/second.py:", result.stdout)
+        self.assertIn("2 copies", result.stdout)
+        self.assertIn("custom_components/elektronny_gorod/second.py:", result.stdout)
+        self.assertIn("(2 copies, was 0)", result.stdout)
+
+    def test_another_copy_of_a_legacy_clone_fails(self) -> None:
+        source = PACKAGE / "example.py"
+        legacy = _shared_block("one") + _separator(1) + _shared_block("two")
+        base = self._commit({source: legacy})
+        whole = _shared_block("three")
+        part = "".join(whole.splitlines(keepends=True)[:9]) + "    return total\n"
+        for name, copy in (("whole", whole), ("part", part)):
+            with self.subTest(copy=name):
+                self._commit({source: legacy + _separator(2) + copy})
+                result = self._run(base)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("(3 copies, was 2)", result.stdout)
+
+    def test_comments_in_both_copies_keep_legacy_status(self) -> None:
+        first, second = PACKAGE / "first.py", PACKAGE / "second.py"
+        base = self._commit({first: _shared_block("one"), second: _shared_block("two")})
+        self._commit({first: _commented_block("one"), second: _commented_block("two")})
+        result = self._run(base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("(2 copies, was 2)", result.stdout)
+
+    def test_renamed_file_with_comment_keeps_legacy_status(self) -> None:
+        first, second = PACKAGE / "first.py", PACKAGE / "second.py"
+        base = self._commit({first: _shared_block("one"), second: _shared_block("two")})
+        self._git("mv", str(first), str(PACKAGE / "third.py"))
+        self._commit({PACKAGE / "third.py": _commented_block("one")})
+        result = self._run(base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("(2 copies, was 2)", result.stdout)
 
     def test_comment_inside_legacy_clone_is_not_a_new_duplicate(self) -> None:
         first, second = PACKAGE / "first.py", PACKAGE / "second.py"
         base = self._commit({first: _shared_block("one"), second: _shared_block("two")})
-        header, line, body = _shared_block("one").split("\n", 2)
-        self._commit({first: f"{header}\n    # Why the arithmetic is shared.\n{line}  # same as two()\n{body}"})
+        self._commit({first: _commented_block("one")})
         result = self._run(base)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("legacy custom_components/elektronny_gorod/first.py:", result.stdout)

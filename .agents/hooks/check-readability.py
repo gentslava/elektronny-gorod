@@ -11,7 +11,7 @@ from __future__ import annotations
 import argparse
 import ast
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import hashlib
 import io
 import json
@@ -68,8 +68,10 @@ class Finding:
     line: int
     score: int
     label: str
-    # Clone text without comments and indentation: identity across line shifts.
+    # Duplication only: the clone's code without comments and indentation, and
+    # every copy of it as (path, first line, last line).
     content: str = field(default="", compare=False)
+    copies: frozenset[tuple[str, int, int]] = field(default=frozenset(), compare=False)
 
     @property
     def over(self) -> bool:
@@ -213,22 +215,47 @@ def _measure_duplication(repo: Path, root: Path, scan: list[str]) -> list[Findin
             cwd=root, check=True, capture_output=True, env={**os.environ, "JSCPD_NO_TIPS": "1"},
         )
         report = json.loads((Path(output) / "jscpd-report.json").read_text(encoding="utf-8"))
-    occurrences: Counter[tuple[str, str, str]] = Counter()
-    findings = []
+    # One finding per duplicated code, whichever pairs jscpd reported it in.
+    groups: dict[str, tuple[set[tuple[str, int, int]], list[int]]] = {}
     for clone in report["duplicates"]:
-        sides = sorted(
-            (Path(side["name"]).resolve().relative_to(root.resolve()).as_posix(), side["start"])
-            for side in (clone["firstFile"], clone["secondFile"])
-        )
         content = _clone_content(clone["fragment"])
-        digest = hashlib.sha256(content.encode()).hexdigest()[:12]
-        (first, line), (second, other) = sides
-        occurrences[first, second, digest] += 1
+        if not content:
+            continue
+        copies, lines = groups.setdefault(content, (set(), [0]))
+        lines[0] = max(lines[0], clone["lines"])
+        for side in (clone["firstFile"], clone["secondFile"]):
+            path = Path(side["name"]).resolve().relative_to(root.resolve()).as_posix()
+            copies.add((path, side["start"], side["end"]))
+    findings = []
+    for content, (copies, lines) in groups.items():
+        ordered = sorted(copies)
+        path, line, _ = ordered[0]
+        where = ", ".join(f"{other}:{start}" for other, start, _ in ordered[1:])
         findings.append(Finding(
-            "duplication", (first, second, digest, str(occurrences[first, second, digest])),
-            (first, second), line, clone["lines"], f"lines repeated at {second}:{other}", content,
+            "duplication", (hashlib.sha256(content.encode()).hexdigest()[:12],),
+            tuple(dict.fromkeys(other for other, _, _ in ordered)), line, lines[0],
+            f"lines in {_count_copies(copies)} copies, also at {where}", content, frozenset(copies),
         ))
     return findings
+
+
+def _count_copies(locations) -> int:
+    """Count copies, merging overlapping ranges of one file into one copy."""
+    count, last = 0, None
+    for path, start, end in sorted(locations):
+        if last is not None and last[0] == path and start <= last[1]:
+            last = (path, max(last[1], end))
+            continue
+        count, last = count + 1, (path, end)
+    return count
+
+
+def _copies(content: str, clones: list[Finding]) -> int:
+    """Copies of the code in a tree: every clone location whose code contains it."""
+    wrapped = f"\n{content}\n"
+    return _count_copies({
+        location for clone in clones if wrapped in f"\n{clone.content}\n" for location in clone.copies
+    })
 
 
 # --- Measuring a tree ----------------------------------------------------------
@@ -292,19 +319,15 @@ def _renamed(finding: Finding, renames: dict[str, str]) -> Finding:
         return finding
     ident = tuple(renames.get(part, part) for part in finding.ident)
     paths = tuple(renames.get(path, path) for path in finding.paths)
-    return Finding(finding.metric, ident, paths, finding.line, finding.score, finding.label)
-
-
-def _legacy_clone(finding: Finding, clones: list[Finding]) -> int | None:
-    """A clone whose code the base already duplicated between the same files is legacy."""
-    return max(
-        (clone.score for clone in clones if clone.paths == finding.paths and finding.content in clone.content),
-        default=None,
-    )
+    return replace(finding, ident=ident, paths=paths)
 
 
 def compare(before: list[Finding], after: list[Finding], changed: set[str]):
-    """Yield (finding, previous score or None, failed) for violations in changed files."""
+    """Yield (finding, history, failed) for violations in changed files.
+
+    Duplication compares how many copies of the code each tree holds, so comments,
+    shifted clone boundaries and file renames do not matter, while another copy does.
+    """
     old = {(f.metric, f.ident): f.score for f in before if f.over}
     now = {(f.metric, f.ident) for f in after}
     # A function renamed without changing its score keeps its legacy status.
@@ -312,18 +335,21 @@ def compare(before: list[Finding], after: list[Finding], changed: set[str]):
         (f.metric, f.paths, f.score) for f in before
         if f.over and f.metric in FUNCTION_METRICS and (f.metric, f.ident) not in now
     )
-    clones = [f for f in before if f.metric == "duplication"]
+    clones = {tree: [f for f in findings if f.metric == "duplication"] for tree, findings in (("base", before), ("head", after))}
     for finding in after:
         if not (finding.over and METRICS[finding.metric].gated and changed.intersection(finding.paths)):
             continue
+        if finding.metric == "duplication":
+            now, was = (_copies(finding.content, clones[tree]) for tree in ("head", "base"))
+            yield finding, f"{now} copies, was {was}", now > was
+            continue
         previous = old.get((finding.metric, finding.ident))
         renamed = (finding.metric, finding.paths, finding.score)
-        if previous is None and finding.metric == "duplication":
-            previous = _legacy_clone(finding, clones)
-        elif previous is None and vanished[renamed]:
+        if previous is None and vanished[renamed]:
             vanished[renamed] -= 1
             previous = finding.score
-        yield finding, previous, previous is None or finding.score > previous
+        history = "new" if previous is None else f"was {previous}"
+        yield finding, history, previous is None or finding.score > previous
 
 
 def check(repo: Path, base: str, head: str) -> int:
@@ -335,10 +361,9 @@ def check(repo: Path, base: str, head: str) -> int:
             before = [_renamed(f, renames) for f in measure(repo, _export(repo, merge_base, Path(old)))]
             after = measure(repo, _export(repo, head, Path(new)))
         results = sorted(compare(before, after, changed), key=lambda r: (not r[2], r[0].metric, -r[0].score))
-        for finding, previous, regression in results:
+        for finding, history, regression in results:
             failed |= regression
             status = "FAIL" if regression else "legacy"
-            history = "new" if previous is None else f"was {previous}"
             print(f"{status} {finding.describe()} ({history}); {METRICS[finding.metric].advice}")
     print(f"Readability compared {len(changed)} file(s) from {merge_base[:12]} to {head[:12]}.")
     return int(failed)
